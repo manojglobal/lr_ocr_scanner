@@ -25,7 +25,7 @@ void main() {
   });
 
   group('AppConfigService & Centralized Server URL Tests', () {
-    test('1. Default base URL is http://192.168.1.3:8000 when no backend replies on Wi-Fi and Auto mode is on by default', () async {
+    test('1. Default base URL is http://192.168.1.4:8000 when no backend replies on Wi-Fi and Auto mode is on by default', () async {
       final config = AppConfigService.instance;
       config.allowDiscoveryInTests = true;
       config.udpDiscoverOverride = (_) async => null;
@@ -33,11 +33,11 @@ void main() {
       config.localIpv4ListOverride = () async => [];
       await config.initialize();
 
-      expect(AppConfigService.defaultServerUrl, equals('http://192.168.1.3:8000'));
+      expect(AppConfigService.defaultServerUrl, equals('http://192.168.1.4:8000'));
       expect(AppConfigService.isPrivateLanUrl(AppConfigService.defaultServerUrl), isTrue);
       expect(config.isAutoMode, isTrue);
-      expect(config.baseUrl, equals('http://192.168.1.3:8000'));
-      expect(config.wsUrl, equals('ws://192.168.1.3:8000/ws'));
+      expect(config.baseUrl, equals('http://192.168.1.4:8000'));
+      expect(config.wsUrl, equals('ws://192.168.1.4:8000/ws'));
     });
 
     test('1b. Fresh startup auto-discovers and connects to same-Wi-Fi backend automatically', () async {
@@ -51,6 +51,25 @@ void main() {
       expect(config.isLocalLanActive, isTrue);
       expect(config.baseUrl, equals('http://192.168.1.44:8000'));
       expect(config.wsUrl, equals('ws://192.168.1.44:8000/ws'));
+    });
+
+    test('1c. Auto mode upgrades stale cached LAN IP to active defaultServerUrl in Tier 1', () async {
+      SharedPreferences.setMockInitialValues({
+        AppConfigService.prefKeyServerUrl: 'http://192.168.1.3:8000',
+        AppConfigService.prefKeyServerMode: 'auto',
+      });
+      final config = AppConfigService.instance;
+      config.allowDiscoveryInTests = true;
+      config.udpDiscoverOverride = (_) async => null;
+      config.localIpv4ListOverride = () async => [];
+      config.probeCandidateOverride = (url, _) async {
+        if (url == AppConfigService.defaultServerUrl) return url;
+        return null;
+      };
+      await config.initialize();
+
+      expect(config.baseUrl, equals('http://192.168.1.4:8000'));
+      expect(config.wsUrl, equals('ws://192.168.1.4:8000/ws'));
     });
 
     test('2. Hydrates custom saved URL from SharedPreferences and locks manual priority', () async {

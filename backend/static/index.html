@@ -910,11 +910,23 @@
 
               </div>
 
-              <div class="sm:col-span-2">
+              <div class="sm:col-span-2 relative">
 
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Customer Name *</label>
 
-                <input type="text" id="edit_customer" list="manifestCustomerList" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
+                <div class="relative">
+
+                  <input type="text" id="edit_customer" placeholder="Search or select customer from ManiFest..." autocomplete="off" class="w-full px-2.5 py-1.5 pr-8 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
+
+                  <button type="button" id="btn_toggle_edit_customer" class="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1" title="Toggle customer options">
+
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+
+                  </button>
+
+                </div>
+
+                <div id="edit_customer_dropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg z-50 divide-y divide-slate-100 text-xs"></div>
 
               </div>
 
@@ -1350,11 +1362,23 @@
 
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
 
-                <div class="sm:col-span-2">
+                <div class="sm:col-span-2 relative">
 
                   <label class="block text-[11px] font-bold text-slate-600 mb-0.5">Customer Name *</label>
 
-                  <input type="text" id="custom_customer" list="manifestCustomerList" oninput="onCustomerSelectedWeb()" placeholder="Select or enter customer from ManiFest" class="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg outline-none font-semibold text-slate-800 focus:border-sky-500 shadow-xs" />
+                  <div class="relative">
+
+                    <input type="text" id="custom_customer" oninput="onCustomerSelectedWeb()" placeholder="Select or enter customer from ManiFest" autocomplete="off" class="w-full px-2.5 py-1.5 pr-8 text-xs bg-white border border-slate-300 rounded-lg outline-none font-semibold text-slate-800 focus:border-sky-500 shadow-xs" />
+
+                    <button type="button" id="btn_toggle_custom_customer" class="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1" title="Toggle customer options">
+
+                      <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+
+                    </button>
+
+                  </div>
+
+                  <div id="custom_customer_dropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg z-50 divide-y divide-slate-100 text-xs"></div>
 
                   <datalist id="manifestCustomerList">
 
@@ -1704,7 +1728,9 @@
 
             <i data-lucide="building-2" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
 
-            <input type="text" id="filterCustomer" list="batchCustomerDatalist" oninput="handleSingleFilterInput('filterCustomer')" placeholder="Customer..." class="w-full text-xs bg-transparent outline-none text-slate-800 placeholder-slate-400 pr-5" />
+            <input type="text" id="filterCustomer" autocomplete="off" oninput="handleSingleFilterInput('filterCustomer')" placeholder="Customer..." class="w-full text-xs bg-transparent outline-none text-slate-800 placeholder-slate-400 pr-5" />
+
+            <div id="filterCustomer_dropdown" class="hidden absolute left-0 right-0 top-full mt-1 max-h-48 overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg z-50 divide-y divide-slate-100 text-xs"></div>
 
             <datalist id="batchCustomerDatalist"></datalist>
 
@@ -10529,16 +10555,50 @@
 
     }
 
+    let batchCustomerFilterOptionsWeb = [];
+
     function escapeHtmlStr(str) {
       return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function positionDropdownWeb(inputEl, dd) {
+      if (!inputEl || !dd) return;
+      dd.classList.remove('bottom-full', 'mb-1');
+      dd.classList.add('top-full', 'mt-1');
+      const rect = inputEl.getBoundingClientRect();
+      const scrollParent = inputEl.closest('.overflow-y-auto');
+      const bottomLimit = scrollParent
+        ? Math.min(window.innerHeight, scrollParent.getBoundingClientRect().bottom)
+        : window.innerHeight;
+      const topLimit = scrollParent
+        ? Math.max(0, scrollParent.getBoundingClientRect().top)
+        : 0;
+      const spaceBelow = bottomLimit - rect.bottom;
+      const spaceAbove = rect.top - topLimit;
+      const ddHeight = Math.min(dd.scrollHeight || 192, 224);
+      if (spaceBelow < ddHeight + 8 && spaceAbove > spaceBelow) {
+        dd.classList.remove('top-full', 'mt-1');
+        dd.classList.add('bottom-full', 'mb-1');
+      }
     }
 
     function handleDropdownKeynav(e, dropdownId, selectFn) {
       const dd = document.getElementById(dropdownId);
       if (!dd || dd.classList.contains('hidden')) return;
 
+      if (e.key === 'Tab') {
+        dd.classList.add('hidden');
+        return;
+      }
+
       const items = Array.from(dd.querySelectorAll('[data-val]'));
-      if (items.length === 0) return;
+      if (items.length === 0) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          dd.classList.add('hidden');
+        }
+        return;
+      }
 
       let currentIndex = items.findIndex(el => el.classList.contains('bg-sky-100'));
 
@@ -10575,43 +10635,30 @@
       }
     }
 
+    function getCustomerOptionsWeb() {
+      if (!masterCustomersMapping || typeof masterCustomersMapping !== 'object') return [];
+      return Object.keys(masterCustomersMapping).filter(Boolean).sort();
+    }
+
     function renderVehicleTypeDropdown(query = '', isTyping = false) {
-      const dd = document.getElementById('vehtype_dropdown');
-      if (!dd) return;
-      const q = (query || '').trim().toLowerCase();
       const list = masterVehicleTypes.length > 0 ? masterVehicleTypes : [];
-      let filtered = q ? list.filter(item => item.toLowerCase().includes(q)) : list;
-
-      if (!isTyping && filtered.length === 0 && list.length > 0) {
-        filtered = list;
-      }
-
-      const displayItems = filtered.slice(0, 7);
-
-      if (displayItems.length === 0) {
-        dd.innerHTML = `<div class="px-3 py-2 text-slate-400 italic text-[11px] text-center">No matching vehicle types found</div>`;
-      } else {
-        dd.innerHTML = displayItems.map((item, idx) => `
-          <div class="vehtype-item px-3 py-1.5 hover:bg-sky-50 hover:text-sky-700 cursor-pointer text-slate-700 select-none transition-colors" data-index="${idx}" data-val="${item.replace(/"/g, '&quot;')}">
-            ${escapeHtmlStr(item)}
-          </div>
-        `).join('');
-
-        dd.querySelectorAll('.vehtype-item').forEach(el => {
-          el.addEventListener('mousedown', (e) => {
-            e.preventDefault();
-            selectVehicleType(el.getAttribute('data-val'));
-          });
-        });
-      }
-      dd.classList.remove('hidden');
+      renderSearchableDropdownWeb({
+        dropdownId: 'vehtype_dropdown',
+        inputId: 'edit_vehtype',
+        itemClass: 'vehtype-item',
+        options: list,
+        query,
+        isTyping,
+        maxItems: Math.max(list.length, 200),
+        emptyText: 'No matching vehicle types found',
+        onSelect: (val) => selectVehicleType(val),
+      });
     }
 
     function selectVehicleType(val) {
-      const input = document.getElementById('edit_vehtype');
-      if (input) input.value = val;
-      hideVehicleTypeDropdown();
-      if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem();
+      selectSearchableOptionWeb('edit_vehtype', 'vehtype_dropdown', val, () => {
+        if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem();
+      });
     }
 
     function hideVehicleTypeDropdown() {
@@ -10619,38 +10666,25 @@
       if (dd) dd.classList.add('hidden');
     }
 
-    function renderGoodsDropdown(query = '') {
-      const dd = document.getElementById('goods_dropdown');
-      if (!dd) return;
-      const q = (query || '').trim().toLowerCase();
+    function renderGoodsDropdown(query = '', isTyping = false) {
       const list = masterGoodsList.length > 0 ? masterGoodsList : [];
-      const filtered = q ? list.filter(item => item.toLowerCase().includes(q)) : list;
-      const displayItems = filtered.slice(0, 50);
-
-      if (displayItems.length === 0) {
-        dd.innerHTML = `<div class="px-3 py-2 text-slate-400 italic text-[11px] text-center">No matching goods found (keep typing or press Enter)</div>`;
-      } else {
-        dd.innerHTML = displayItems.map((item, idx) => `
-          <div class="goods-item px-3 py-1.5 hover:bg-sky-50 hover:text-sky-700 cursor-pointer text-slate-700 select-none transition-colors" data-index="${idx}" data-val="${item.replace(/"/g, '&quot;')}">
-            ${escapeHtmlStr(item)}
-          </div>
-        `).join('');
-
-        dd.querySelectorAll('.goods-item').forEach(el => {
-          el.addEventListener('mousedown', (e) => {
-            e.preventDefault();
-            selectGoods(el.getAttribute('data-val'));
-          });
-        });
-      }
-      dd.classList.remove('hidden');
+      renderSearchableDropdownWeb({
+        dropdownId: 'goods_dropdown',
+        inputId: 'edit_goods',
+        itemClass: 'goods-item',
+        options: list,
+        query,
+        isTyping,
+        maxItems: 100,
+        emptyText: 'No matching goods found (keep typing or press Enter)',
+        onSelect: (val) => selectGoods(val),
+      });
     }
 
     function selectGoods(val) {
-      const input = document.getElementById('edit_goods');
-      if (input) input.value = val;
-      hideGoodsDropdown();
-      if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem();
+      selectSearchableOptionWeb('edit_goods', 'goods_dropdown', val, () => {
+        if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem();
+      });
     }
 
     function hideGoodsDropdown() {
@@ -10663,24 +10697,41 @@
       return (masterBookingCounterRecords || []).map(r => r.counter_name || r.counter).filter(Boolean);
     }
 
-    function renderSearchableDropdownWeb({ dropdownId, inputId, itemClass, options, query = '', isTyping = false, maxItems = 50, emptyText = 'No matching options found', onSelect }) {
+    function renderSearchableDropdownWeb({ dropdownId, inputId, itemClass, options, query = '', isTyping = false, maxItems = 100, emptyText = 'No matching options found', onSelect }) {
       const dd = document.getElementById(dropdownId);
       if (!dd) return;
       const list = Array.isArray(options) ? options : [];
       const q = (query || '').trim().toLowerCase();
-      let filtered = q ? list.filter(item => String(item).toLowerCase().includes(q)) : list;
+      let filtered;
+      if (q) {
+        const prefixMatches = [];
+        const substringMatches = [];
+        for (const item of list) {
+          const s = String(item);
+          const lower = s.toLowerCase();
+          if (lower.startsWith(q)) {
+            prefixMatches.push(s);
+          } else if (lower.includes(q)) {
+            substringMatches.push(s);
+          }
+        }
+        filtered = prefixMatches.concat(substringMatches);
+      } else {
+        filtered = list;
+      }
+
       if (!isTyping && filtered.length === 0 && list.length > 0) {
         filtered = list;
       }
       const displayItems = filtered.slice(0, maxItems);
       const inputEl = document.getElementById(inputId);
-      const activeVal = inputEl ? inputEl.value : '';
+      const activeVal = inputEl ? inputEl.value.trim().toLowerCase() : '';
 
       if (displayItems.length === 0) {
         dd.innerHTML = `<div class="px-3 py-2 text-slate-400 italic text-[11px] text-center">${escapeHtmlStr(emptyText)}</div>`;
       } else {
         dd.innerHTML = displayItems.map((item, idx) => {
-          const isSelected = activeVal && activeVal === item;
+          const isSelected = activeVal && activeVal === String(item).trim().toLowerCase();
           return `<div class="${itemClass} px-3 py-1.5 hover:bg-sky-50 hover:text-sky-700 cursor-pointer select-none transition-colors ${isSelected ? 'bg-sky-50 text-sky-700 font-semibold' : 'text-slate-700'}" data-index="${idx}" data-val="${escapeHtmlStr(item)}">${escapeHtmlStr(item)}</div>`;
         }).join('');
 
@@ -10692,18 +10743,105 @@
         });
       }
       dd.classList.remove('hidden');
+      positionDropdownWeb(inputEl, dd);
     }
 
     function selectSearchableOptionWeb(inputId, dropdownId, val, onAfterSelect = null) {
       const input = document.getElementById(inputId);
       if (input) {
-        input.value = val;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
+        input._suppressDropdownOpen = true;
+        try {
+          input.value = val;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+        } finally {
+          input._suppressDropdownOpen = false;
+        }
       }
       const dd = document.getElementById(dropdownId);
       if (dd) dd.classList.add('hidden');
       if (typeof onAfterSelect === 'function') onAfterSelect(val);
+    }
+
+    function syncCustomerAcrossFormsWeb(val, { triggerDepartmentRefresh = true } = {}) {
+      const cleanVal = (val || '').trim();
+      const editCustEl = document.getElementById('edit_customer');
+      const customCustEl = document.getElementById('custom_customer');
+      if (editCustEl && editCustEl.value !== val) editCustEl.value = val;
+      if (customCustEl && customCustEl.value !== val) customCustEl.value = val;
+      if (activeItem && activeItem.data) {
+        activeItem.data['Customer Name *'] = cleanVal;
+        activeItem.data['Customer Name'] = cleanVal;
+        activeItem.data['Customer'] = cleanVal;
+        activeItem.data['customer'] = cleanVal;
+      }
+      if (triggerDepartmentRefresh && typeof onCustomerSelectedWeb === 'function') {
+        onCustomerSelectedWeb();
+      }
+    }
+
+    function renderEditCustomerDropdownWeb(query = '', isTyping = false) {
+      const opts = getCustomerOptionsWeb();
+      renderSearchableDropdownWeb({
+        dropdownId: 'edit_customer_dropdown',
+        inputId: 'edit_customer',
+        itemClass: 'edit-customer-item',
+        options: opts,
+        query,
+        isTyping,
+        maxItems: Math.max(opts.length, 100),
+        emptyText: 'No matching customers found',
+        onSelect: (val) => selectEditCustomerWeb(val),
+      });
+    }
+
+    function selectEditCustomerWeb(val) {
+      selectSearchableOptionWeb('edit_customer', 'edit_customer_dropdown', val, () => {
+        syncCustomerAcrossFormsWeb(val);
+        if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem();
+      });
+    }
+
+    function renderCustomCustomerDropdownWeb(query = '', isTyping = false) {
+      const opts = getCustomerOptionsWeb();
+      renderSearchableDropdownWeb({
+        dropdownId: 'custom_customer_dropdown',
+        inputId: 'custom_customer',
+        itemClass: 'custom-customer-item',
+        options: opts,
+        query,
+        isTyping,
+        maxItems: Math.max(opts.length, 100),
+        emptyText: 'No matching customers found',
+        onSelect: (val) => selectCustomCustomerWeb(val),
+      });
+    }
+
+    function selectCustomCustomerWeb(val) {
+      selectSearchableOptionWeb('custom_customer', 'custom_customer_dropdown', val, () => {
+        syncCustomerAcrossFormsWeb(val);
+      });
+    }
+
+    function renderFilterCustomerDropdownWeb(query = '', isTyping = false) {
+      const opts = Array.isArray(batchCustomerFilterOptionsWeb) ? batchCustomerFilterOptionsWeb : [];
+      renderSearchableDropdownWeb({
+        dropdownId: 'filterCustomer_dropdown',
+        inputId: 'filterCustomer',
+        itemClass: 'filter-customer-item',
+        options: opts,
+        query,
+        isTyping,
+        maxItems: Math.max(opts.length, 100),
+        emptyText: 'No matching customers in list',
+        onSelect: (val) => selectFilterCustomerWeb(val),
+      });
+    }
+
+    function selectFilterCustomerWeb(val) {
+      selectSearchableOptionWeb('filterCustomer', 'filterCustomer_dropdown', val, () => {
+        if (typeof handleSingleFilterInput === 'function') handleSingleFilterInput('filterCustomer');
+      });
     }
 
     function renderDepartmentDropdownWeb(query = '', isTyping = false) {
@@ -10782,20 +10920,37 @@
       });
     }
 
-    function bindSearchableDropdownWeb({ inputId, toggleId, dropdownId, renderFn, selectFn, getOptions }) {
+    function bindSearchableDropdownWeb({ inputId, toggleId = null, dropdownId, renderFn, selectFn, getOptions, matchExactCaseInsensitive = true, extraTreatAsAll = null, onInputSync = null }) {
       const inp = document.getElementById(inputId);
-      const toggle = document.getElementById(toggleId);
+      const toggle = toggleId ? document.getElementById(toggleId) : null;
       const openAllOrFiltered = () => {
         const opts = getOptions();
         const cur = inp ? inp.value : '';
-        const isExact = opts.some(o => o === cur);
-        renderFn(isExact ? '' : cur, false);
+        const curTrimLower = cur.trim().toLowerCase();
+        const isExact = matchExactCaseInsensitive
+          ? opts.some(o => String(o).trim().toLowerCase() === curTrimLower)
+          : opts.some(o => o === cur);
+        const treatAll = isExact || (typeof extraTreatAsAll === 'function' && extraTreatAsAll(cur));
+        renderFn(treatAll ? '' : cur, false);
       };
       if (inp && !inp._searchBound) {
         inp._searchBound = true;
-        inp.addEventListener('click', openAllOrFiltered);
-        inp.addEventListener('focus', openAllOrFiltered);
-        inp.addEventListener('input', () => renderFn(inp.value, true));
+        inp.addEventListener('focus', () => {
+          inp._openedAtFocusTs = Date.now();
+          openAllOrFiltered();
+        });
+        inp.addEventListener('click', () => {
+          if (inp._openedAtFocusTs && (Date.now() - inp._openedAtFocusTs) < 150) {
+            return;
+          }
+          openAllOrFiltered();
+        });
+        inp.addEventListener('input', () => {
+          if (typeof onInputSync === 'function') onInputSync(inp.value);
+          if (!inp._suppressDropdownOpen) {
+            renderFn(inp.value, true);
+          }
+        });
         inp.addEventListener('keydown', (e) => handleDropdownKeynav(e, dropdownId, selectFn));
       }
       if (toggle && !toggle._searchBound) {
@@ -10807,11 +10962,11 @@
           if (dd && !dd.classList.contains('hidden')) {
             dd.classList.add('hidden');
           } else {
-            renderFn('', false);
             if (inp) {
+              inp._openedAtFocusTs = Date.now();
               inp.focus();
-              inp.select();
             }
+            renderFn('', false);
           }
         });
       }
@@ -10880,101 +11035,44 @@
     }
 
     function initSearchableDropdownsWeb() {
-      const vehInput = document.getElementById('edit_vehtype');
-      const vehToggle = document.getElementById('btn_toggle_vehtype');
-      const goodsInput = document.getElementById('edit_goods');
-      const goodsToggle = document.getElementById('btn_toggle_goods');
+      bindSearchableDropdownWeb({
+        inputId: 'edit_customer',
+        toggleId: 'btn_toggle_edit_customer',
+        dropdownId: 'edit_customer_dropdown',
+        renderFn: renderEditCustomerDropdownWeb,
+        selectFn: selectEditCustomerWeb,
+        getOptions: getCustomerOptionsWeb,
+        onInputSync: (val) => syncCustomerAcrossFormsWeb(val),
+      });
 
-      if (vehInput && !vehInput._searchBound) {
-        vehInput._searchBound = true;
-        vehInput.addEventListener('click', () => {
-          const val = vehInput.value.trim().toLowerCase();
-          if (val === 'market' || !masterVehicleTypes.some(t => t.toLowerCase().includes(val))) {
-            renderVehicleTypeDropdown('', false);
-          } else {
-            renderVehicleTypeDropdown(vehInput.value, false);
-          }
-        });
-        vehInput.addEventListener('input', () => {
-          renderVehicleTypeDropdown(vehInput.value, true);
-        });
-        vehInput.addEventListener('focus', () => {
-          const val = vehInput.value.trim().toLowerCase();
-          if (val === 'market' || !masterVehicleTypes.some(t => t.toLowerCase().includes(val))) {
-            renderVehicleTypeDropdown('', false);
-          } else {
-            renderVehicleTypeDropdown(vehInput.value, false);
-          }
-        });
-        vehInput.addEventListener('keydown', (e) => {
-          handleDropdownKeynav(e, 'vehtype_dropdown', selectVehicleType);
-        });
-      }
+      bindSearchableDropdownWeb({
+        inputId: 'custom_customer',
+        toggleId: 'btn_toggle_custom_customer',
+        dropdownId: 'custom_customer_dropdown',
+        renderFn: renderCustomCustomerDropdownWeb,
+        selectFn: selectCustomCustomerWeb,
+        getOptions: getCustomerOptionsWeb,
+        onInputSync: (val) => syncCustomerAcrossFormsWeb(val, { triggerDepartmentRefresh: false }),
+      });
 
-      if (vehToggle && !vehToggle._searchBound) {
-        vehToggle._searchBound = true;
-        vehToggle.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const dd = document.getElementById('vehtype_dropdown');
-          if (dd && !dd.classList.contains('hidden')) {
-            hideVehicleTypeDropdown();
-          } else {
-            renderVehicleTypeDropdown('', false);
-            if (vehInput) {
-              vehInput.focus();
-              vehInput.select();
-            }
-          }
-        });
-      }
+      bindSearchableDropdownWeb({
+        inputId: 'edit_vehtype',
+        toggleId: 'btn_toggle_vehtype',
+        dropdownId: 'vehtype_dropdown',
+        renderFn: renderVehicleTypeDropdown,
+        selectFn: selectVehicleType,
+        getOptions: () => (masterVehicleTypes.length > 0 ? masterVehicleTypes : []),
+        extraTreatAsAll: (cur) => (cur || '').trim().toLowerCase() === 'market',
+      });
 
-      if (goodsInput && !goodsInput._searchBound) {
-        goodsInput._searchBound = true;
-        goodsInput.addEventListener('click', () => {
-          renderGoodsDropdown(goodsInput.value);
-        });
-        goodsInput.addEventListener('input', () => {
-          renderGoodsDropdown(goodsInput.value);
-        });
-        goodsInput.addEventListener('focus', () => {
-          renderGoodsDropdown(goodsInput.value);
-        });
-        goodsInput.addEventListener('keydown', (e) => {
-          handleDropdownKeynav(e, 'goods_dropdown', selectGoods);
-        });
-      }
-
-      if (goodsToggle && !goodsToggle._searchBound) {
-        goodsToggle._searchBound = true;
-        goodsToggle.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const dd = document.getElementById('goods_dropdown');
-          if (dd && !dd.classList.contains('hidden')) {
-            hideGoodsDropdown();
-          } else {
-            renderGoodsDropdown(goodsInput ? goodsInput.value : '');
-            if (goodsInput) goodsInput.focus();
-          }
-        });
-      }
-
-      const editCust = document.getElementById('edit_customer');
-      if (editCust && !editCust._syncBound) {
-        editCust._syncBound = true;
-        editCust.addEventListener('input', () => {
-          const val = editCust.value.trim();
-          const custCust = document.getElementById('custom_customer');
-          if (custCust) custCust.value = val;
-          if (activeItem && activeItem.data) {
-            activeItem.data['Customer Name *'] = val;
-            activeItem.data['Customer Name'] = val;
-            activeItem.data['Customer'] = val;
-            activeItem.data['customer'] = val;
-          }
-        });
-      }
+      bindSearchableDropdownWeb({
+        inputId: 'edit_goods',
+        toggleId: 'btn_toggle_goods',
+        dropdownId: 'goods_dropdown',
+        renderFn: renderGoodsDropdown,
+        selectFn: selectGoods,
+        getOptions: () => (masterGoodsList.length > 0 ? masterGoodsList : []),
+      });
 
       bindSearchableDropdownWeb({
         inputId: 'custom_dept',
@@ -10983,6 +11081,7 @@
         renderFn: renderDepartmentDropdownWeb,
         selectFn: selectDepartmentWeb,
         getOptions: () => (masterDepartmentOptionsWeb.length > 0 ? masterDepartmentOptionsWeb : getDepartmentDropdownOptionsWeb(document.getElementById('custom_customer')?.value.trim() || '')),
+        matchExactCaseInsensitive: false,
       });
 
       bindSearchableDropdownWeb({
@@ -10992,6 +11091,7 @@
         renderFn: renderCounterDropdownWeb,
         selectFn: selectCounterWeb,
         getOptions: getCounterOptionsWeb,
+        matchExactCaseInsensitive: false,
       });
 
       bindSearchableDropdownWeb({
@@ -11003,26 +11103,34 @@
         getOptions: () => WEB_PRODUCT_TYPE_OPTIONS,
       });
 
+      bindSearchableDropdownWeb({
+        inputId: 'filterCustomer',
+        dropdownId: 'filterCustomer_dropdown',
+        renderFn: renderFilterCustomerDropdownWeb,
+        selectFn: selectFilterCustomerWeb,
+        getOptions: () => (Array.isArray(batchCustomerFilterOptionsWeb) ? batchCustomerFilterOptionsWeb : []),
+      });
+
       initHybridDatePickersWeb();
 
       if (!window._dropdownOutsideClickBound) {
         window._dropdownOutsideClickBound = true;
         document.addEventListener('click', (e) => {
-          if (!e.target.closest('#edit_vehtype') && !e.target.closest('#btn_toggle_vehtype') && !e.target.closest('#vehtype_dropdown')) {
-            hideVehicleTypeDropdown();
-          }
-          if (!e.target.closest('#edit_goods') && !e.target.closest('#btn_toggle_goods') && !e.target.closest('#goods_dropdown')) {
-            hideGoodsDropdown();
-          }
-          if (!e.target.closest('#custom_dept') && !e.target.closest('#btn_toggle_dept') && !e.target.closest('#dept_dropdown')) {
-            document.getElementById('dept_dropdown')?.classList.add('hidden');
-          }
-          if (!e.target.closest('#custom_counter') && !e.target.closest('#btn_toggle_counter') && !e.target.closest('#counter_dropdown')) {
-            document.getElementById('counter_dropdown')?.classList.add('hidden');
-          }
-          if (!e.target.closest('#custom_product_type') && !e.target.closest('#btn_toggle_product_type') && !e.target.closest('#product_type_dropdown')) {
-            document.getElementById('product_type_dropdown')?.classList.add('hidden');
-          }
+          const pairs = [
+            ['#edit_customer', '#btn_toggle_edit_customer', '#edit_customer_dropdown'],
+            ['#custom_customer', '#btn_toggle_custom_customer', '#custom_customer_dropdown'],
+            ['#edit_vehtype', '#btn_toggle_vehtype', '#vehtype_dropdown'],
+            ['#edit_goods', '#btn_toggle_goods', '#goods_dropdown'],
+            ['#custom_dept', '#btn_toggle_dept', '#dept_dropdown'],
+            ['#custom_counter', '#btn_toggle_counter', '#counter_dropdown'],
+            ['#custom_product_type', '#btn_toggle_product_type', '#product_type_dropdown'],
+            ['#filterCustomer', null, '#filterCustomer_dropdown'],
+          ];
+          pairs.forEach(([inpSel, btnSel, ddSel]) => {
+            if (!e.target.closest(inpSel) && (!btnSel || !e.target.closest(btnSel)) && !e.target.closest(ddSel)) {
+              document.querySelector(ddSel)?.classList.add('hidden');
+            }
+          });
         });
       }
     }
@@ -15329,8 +15437,6 @@
 
       const dl = document.getElementById('batchCustomerDatalist');
 
-      if (!dl) return;
-
       const customers = new Set();
 
       verifiedBatch.forEach(item => {
@@ -15349,7 +15455,18 @@
 
       });
 
-      dl.innerHTML = Array.from(customers).sort().map(c => `<option value="${c.replace(/"/g, '&quot;')}"></option>`).join('');
+      const sortedCustomers = Array.from(customers).sort();
+      batchCustomerFilterOptionsWeb = sortedCustomers;
+
+      if (dl) {
+        dl.innerHTML = sortedCustomers.map(c => `<option value="${c.replace(/"/g, '&quot;')}"></option>`).join('');
+      }
+
+      const dd = document.getElementById('filterCustomer_dropdown');
+      if (dd && !dd.classList.contains('hidden')) {
+        const inp = document.getElementById('filterCustomer');
+        renderFilterCustomerDropdownWeb(inp ? inp.value : '', false);
+      }
 
     }
 

@@ -826,19 +826,19 @@ void main() {
         Text freightLabel() => tester.widget<Text>(find.text('Freight *'));
         expect(freightLabel().style?.color, const Color(0xFFDC2626));
 
-        final textFields = find.byType(TextField);
-        // Customer is index 0, Freight is index 1 on CustomizationDriverScreen
-        await tester.enterText(textFields.at(1), '1450');
+        final freightField = find.byKey(const Key('custom_freight_field'));
+        final customerField = find.byKey(const Key('custom_customer_field'));
+        await tester.enterText(freightField, '1450');
         await tester.pump();
         expect(freightLabel().style?.color, const Color(0xFF0F172A));
 
-        await tester.enterText(textFields.at(1), '');
+        await tester.enterText(freightField, '');
         await tester.pump();
         expect(freightLabel().style?.color, const Color(0xFFDC2626));
 
         // 2. Customer change auto-fills Consignor GSTIN (cngrgstno *)
-        await tester.enterText(textFields.at(1), '1450');
-        await tester.enterText(textFields.at(0), 'ACME LOGISTICS');
+        await tester.enterText(freightField, '1450');
+        await tester.enterText(customerField, 'ACME LOGISTICS');
         await tester.pump();
 
         // First test duplicate LR check when targetItem's LR No matches existingOther

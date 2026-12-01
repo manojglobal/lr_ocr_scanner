@@ -4,7 +4,7 @@ import '../../services/master_data_service.dart';
 import '../../state/batch_controller.dart';
 import '../widgets/billing_image_viewer.dart';
 import '../widgets/date_picker_field_helper.dart';
-import '../widgets/searchable_master_picker_sheet.dart';
+import '../widgets/inline_searchable_dropdown_field.dart';
 import '../widgets/step_indicator_bar.dart';
 import 'batch_queue_screen.dart';
 import 'edit_bilty_screen.dart';
@@ -31,12 +31,18 @@ class CustomizationDriverScreen extends StatefulWidget {
 
 class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
   late final TextEditingController _customerController;
+  late final TextEditingController _departmentController;
+  late final TextEditingController _counterController;
+  late final TextEditingController _productTypeController;
   late final TextEditingController _driverNameController;
   late final TextEditingController _driverMobileController;
   late final TextEditingController _licenseNoController;
   late final TextEditingController _licenseValidController;
 
-  FocusNode? _customerFocusNode;
+  final FocusNode _customerFocusNode = FocusNode();
+  final FocusNode _departmentFocusNode = FocusNode();
+  final FocusNode _counterFocusNode = FocusNode();
+  final FocusNode _productTypeFocusNode = FocusNode();
   final FocusNode _driverNameFocusNode = FocusNode();
   final FocusNode _driverMobileFocusNode = FocusNode();
   final FocusNode _licenseNoFocusNode = FocusNode();
@@ -149,10 +155,17 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     _licenseNoController = TextEditingController(text: dLic);
     _licenseValidController = TextEditingController(text: dVal);
 
+    _departmentController = TextEditingController(text: _selectedDepartment);
+    _counterController = TextEditingController(text: _selectedCounter);
+    _productTypeController = TextEditingController(text: _selectedProductType);
+
     _lastCustomerText = cust;
 
     _customerController.addListener(_onCustomerChanged);
     _customerController.addListener(_onFieldChanged);
+    _departmentController.addListener(_onDepartmentTextChanged);
+    _counterController.addListener(_onCounterTextChanged);
+    _productTypeController.addListener(_onProductTypeTextChanged);
     _freightController.addListener(_onFreightChanged);
     _driverNameController.addListener(_onFieldChanged);
     _driverMobileController.addListener(_onFieldChanged);
@@ -163,6 +176,27 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
   void _onFieldChanged() {
     if (_hasValidated && mounted) {
       setState(() {});
+    }
+  }
+
+  void _onDepartmentTextChanged() {
+    final nextVal = _departmentController.text;
+    if (_selectedDepartment != nextVal) {
+      setState(() => _selectedDepartment = nextVal);
+    }
+  }
+
+  void _onCounterTextChanged() {
+    final nextVal = _counterController.text;
+    if (_selectedCounter != nextVal) {
+      setState(() => _selectedCounter = nextVal);
+    }
+  }
+
+  void _onProductTypeTextChanged() {
+    final nextVal = _productTypeController.text.trim();
+    if (_selectedProductType != nextVal) {
+      setState(() => _selectedProductType = nextVal);
     }
   }
 
@@ -187,6 +221,9 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
       _departmentOptions = newDepts;
       if (!_departmentOptions.contains(_selectedDepartment)) {
         _selectedDepartment = '';
+        if (_departmentController.text.isNotEmpty) {
+          _departmentController.clear();
+        }
       }
     });
   }
@@ -196,6 +233,12 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     _customerController.removeListener(_onCustomerChanged);
     _customerController.removeListener(_onFieldChanged);
     _customerController.dispose();
+    _departmentController.removeListener(_onDepartmentTextChanged);
+    _departmentController.dispose();
+    _counterController.removeListener(_onCounterTextChanged);
+    _counterController.dispose();
+    _productTypeController.removeListener(_onProductTypeTextChanged);
+    _productTypeController.dispose();
     _freightController.removeListener(_onFreightChanged);
     _driverNameController.removeListener(_onFieldChanged);
     _driverNameController.dispose();
@@ -205,6 +248,10 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     _licenseNoController.dispose();
     _licenseValidController.removeListener(_onFieldChanged);
     _licenseValidController.dispose();
+    _customerFocusNode.dispose();
+    _departmentFocusNode.dispose();
+    _counterFocusNode.dispose();
+    _productTypeFocusNode.dispose();
     _driverNameFocusNode.dispose();
     _driverMobileFocusNode.dispose();
     _licenseNoFocusNode.dispose();
@@ -453,8 +500,12 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
       targetFocus = _customerFocusNode;
     } else if (key == 'Counter') {
       targetKey = _counterKey;
+      targetFocus = _counterFocusNode;
     } else if (key == 'Vehicle Category') {
       targetKey = _categoryKey;
+    } else if (key == 'Product Type') {
+      targetKey = _productTypeKey;
+      targetFocus = _productTypeFocusNode;
     } else if (key == 'Driver Name *') {
       targetKey = _driverNameKey;
       targetFocus = _driverNameFocusNode;
@@ -496,6 +547,15 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Validation Error: Counter "$_selectedCounter" is not recognized in BookingCounterMast.xlsx.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+    if (_selectedProductType.isNotEmpty && !_productTypeOptions.contains(_selectedProductType)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Validation Error: Product Type "$_selectedProductType" must be selected from allowed master options.'),
           backgroundColor: Colors.red,
         ),
       );
@@ -588,6 +648,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     checkCustom(_selectedCounter, 'Counter', 'Counter *');
     checkCustom(_selectedVehicleCategory, 'Vehicle Category', 'Vehicle Category *');
     checkCustom(_freightController.text, 'freight  *', 'Freight Charge *');
+    checkCustom(_selectedProductType, 'Product Type', 'Product Type *');
     checkCustom(_driverNameController.text, 'Driver Name *', 'Driver Name *');
     checkCustom(_driverMobileController.text, 'Mobile no   *', 'Driver Mobile No *');
     checkCustom(_licenseNoController.text, 'Liscense No *', 'Driver License No *');
@@ -715,72 +776,29 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
                         _buildLabel('Customer *', showError: _hasValidated && _customerController.text.trim().isEmpty),
                         KeyedSubtree(
                           key: _customerKey,
-                          child: Autocomplete<String>(
-                            initialValue: TextEditingValue(text: _customerController.text),
-                            optionsBuilder: (TextEditingValue textEditingValue) {
-                              if (textEditingValue.text.isEmpty) {
-                                return _customerOptions;
-                              }
-                              return _customerOptions.where((option) {
-                                return option.toLowerCase().contains(textEditingValue.text.toLowerCase());
-                              });
-                            },
-                            onSelected: (String selection) {
-                              _customerController.text = selection;
-                            },
-                            fieldViewBuilder: (context, fieldTextEditingController, fieldFocusNode, onFieldSubmitted) {
-                              if (fieldTextEditingController.text != _customerController.text) {
-                                fieldTextEditingController.text = _customerController.text;
-                              }
-                              fieldTextEditingController.addListener(() {
-                                if (_customerController.text != fieldTextEditingController.text) {
-                                  _customerController.text = fieldTextEditingController.text;
-                                }
-                              });
+                          child: Builder(
+                            builder: (context) {
                               final isCustErr = _hasValidated && _customerController.text.trim().isEmpty;
-                              _customerFocusNode = fieldFocusNode;
-                              return TextField(
-                                controller: fieldTextEditingController,
-                                focusNode: fieldFocusNode,
+                              return InlineSearchableDropdownField(
+                                fieldKey: const Key('custom_customer_field'),
+                                toggleButtonKey: const Key('picker_btn_custom_customer'),
+                                controller: _customerController,
+                                focusNode: _customerFocusNode,
+                                optionsProvider: () => _customerOptions,
                                 style: const TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w500,
                                   color: Color(0xFF0F172A),
                                   fontStyle: FontStyle.normal,
                                 ),
-                                decoration: InputDecoration(
+                                decoration: _buildDropdownInputDecoration(
                                   hintText: 'Select or enter customer from ManiFest',
-                                  hintStyle: const TextStyle(
-                                    color: Color(0xFF94A3B8),
-                                    fontSize: 13,
-                                    fontStyle: FontStyle.italic,
-                                    fontWeight: FontWeight.normal,
+                                  showError: isCustErr,
+                                  prefixIcon: Icon(
+                                    Icons.search,
+                                    size: 20,
+                                    color: isCustErr ? const Color(0xFFEF4444) : Colors.blueGrey,
                                   ),
-                                  prefixIcon: Icon(Icons.search, size: 20, color: isCustErr ? const Color(0xFFEF4444) : Colors.blueGrey),
-                                  filled: true,
-                                  fillColor: isCustErr ? const Color(0xFFFEF2F2) : Colors.white,
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                    borderSide: BorderSide(
-                                      color: isCustErr ? const Color(0xFFEF4444) : const Color(0xFFCBD5E1),
-                                      width: isCustErr ? 1.2 : 1.0,
-                                    ),
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                    borderSide: BorderSide(
-                                      color: isCustErr ? const Color(0xFFEF4444) : const Color(0xFFCBD5E1),
-                                      width: isCustErr ? 1.2 : 1.0,
-                                    ),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                    borderSide: BorderSide(
-                                      color: isCustErr ? const Color(0xFFDC2626) : const Color(0xFF0284C7),
-                                      width: 1.5,
-                                    ),
-                                  ),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                                 ),
                               );
                             },
@@ -788,13 +806,24 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
                         ),
                         const SizedBox(height: 14),
                         _buildLabel('Department'),
-                        _buildSearchableMasterSelector(
-                          pickerFieldKey: 'custom_department',
-                          title: 'Select Department (${_departmentOptions.length})',
-                          selectedValue: _departmentOptions.contains(_selectedDepartment) ? _selectedDepartment : '',
-                          hintText: 'Search or Select Department from ManiFest',
-                          options: _departmentOptions,
-                          onSelected: (val) => setState(() => _selectedDepartment = val),
+                        KeyedSubtree(
+                          key: const Key('selector_custom_department'),
+                          child: InlineSearchableDropdownField(
+                            fieldKey: const Key('custom_department_field'),
+                            toggleButtonKey: const Key('picker_btn_custom_department'),
+                            controller: _departmentController,
+                            focusNode: _departmentFocusNode,
+                            optionsProvider: () => _departmentOptions,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: Color(0xFF0F172A),
+                              fontStyle: FontStyle.normal,
+                            ),
+                            decoration: _buildDropdownInputDecoration(
+                              hintText: 'Search or Select Department from ManiFest',
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -808,14 +837,25 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
                         _buildLabel('Counter *', showError: _hasValidated && _selectedCounter.trim().isEmpty),
                         KeyedSubtree(
                           key: _counterKey,
-                          child: _buildSearchableMasterSelector(
-                            pickerFieldKey: 'custom_counter',
-                            title: 'Select Counter (${_counterOptions.length})',
-                            selectedValue: _counterOptions.contains(_selectedCounter) ? _selectedCounter : '',
-                            hintText: 'Search or Select Counter from Master',
-                            options: _counterOptions,
-                            showError: _hasValidated && _selectedCounter.trim().isEmpty,
-                            onSelected: (val) => setState(() => _selectedCounter = val),
+                          child: KeyedSubtree(
+                            key: const Key('selector_custom_counter'),
+                            child: InlineSearchableDropdownField(
+                              fieldKey: const Key('custom_counter_field'),
+                              toggleButtonKey: const Key('picker_btn_custom_counter'),
+                              controller: _counterController,
+                              focusNode: _counterFocusNode,
+                              optionsProvider: () => _counterOptions,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFF0F172A),
+                                fontStyle: FontStyle.normal,
+                              ),
+                              decoration: _buildDropdownInputDecoration(
+                                hintText: 'Search or Select Counter from Master',
+                                showError: _hasValidated && _selectedCounter.trim().isEmpty,
+                              ),
+                            ),
                           ),
                         ),
                         const SizedBox(height: 14),
@@ -889,6 +929,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
                                       builder: (context) {
                                         final isFrtErr = _freightController.text.trim().isEmpty;
                                         return TextField(
+                                          key: const Key('custom_freight_field'),
                                           controller: _freightController,
                                           focusNode: _freightFocusNode,
                                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -930,16 +971,28 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
                           ],
                         ),
                         const SizedBox(height: 14),
-                        _buildLabel('Product Type *'),
+                        _buildLabel('Product Type *', showError: _hasValidated && _selectedProductType.trim().isEmpty),
                         KeyedSubtree(
                           key: _productTypeKey,
-                          child: _buildSearchableMasterSelector(
-                            pickerFieldKey: 'custom_product_type',
-                            title: 'Select Product Type (${_productTypeOptions.length})',
-                            selectedValue: _selectedProductType,
-                            hintText: 'Search or Select Product Type',
-                            options: _productTypeOptions,
-                            onSelected: (val) => setState(() => _selectedProductType = val),
+                          child: KeyedSubtree(
+                            key: const Key('selector_custom_product_type'),
+                            child: InlineSearchableDropdownField(
+                              fieldKey: const Key('custom_product_type_field'),
+                              toggleButtonKey: const Key('picker_btn_custom_product_type'),
+                              controller: _productTypeController,
+                              focusNode: _productTypeFocusNode,
+                              optionsProvider: () => _productTypeOptions,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFF0F172A),
+                                fontStyle: FontStyle.normal,
+                              ),
+                              decoration: _buildDropdownInputDecoration(
+                                hintText: 'Search or Select Product Type',
+                                showError: _hasValidated && _selectedProductType.trim().isEmpty,
+                              ),
+                            ),
                           ),
                         ),
                       ],
@@ -1257,82 +1310,44 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     );
   }
 
-  Widget _buildSearchableMasterSelector({
-    required String pickerFieldKey,
-    required String title,
-    required String selectedValue,
+  InputDecoration _buildDropdownInputDecoration({
     required String hintText,
-    required List<String> options,
-    required ValueChanged<String> onSelected,
     bool showError = false,
+    Widget? prefixIcon,
   }) {
-    final hasValue = selectedValue.isNotEmpty;
-    return InkWell(
-      key: Key('selector_$pickerFieldKey'),
-      borderRadius: BorderRadius.circular(10),
-      onTap: () async {
-        final chosen = await showSearchableMasterPicker(
-          context,
-          fieldKey: pickerFieldKey,
-          title: title,
-          options: options,
-          selectedValue: hasValue ? selectedValue : null,
-        );
-        if (chosen != null && mounted) {
-          onSelected(chosen);
-        }
-      },
-      child: InputDecorator(
-        decoration: InputDecoration(
-          filled: true,
-          fillColor: showError ? const Color(0xFFFEF2F2) : Colors.white,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(
-              color: showError ? const Color(0xFFEF4444) : const Color(0xFFCBD5E1),
-              width: showError ? 1.2 : 1.0,
-            ),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(
-              color: showError ? const Color(0xFFEF4444) : const Color(0xFFCBD5E1),
-              width: showError ? 1.2 : 1.0,
-            ),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(
-              color: showError ? const Color(0xFFDC2626) : const Color(0xFF0284C7),
-              width: 1.5,
-            ),
-          ),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                hasValue ? selectedValue : hintText,
-                style: hasValue
-                    ? const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF0F172A),
-                      )
-                    : const TextStyle(
-                        fontSize: 13,
-                        color: Color(0xFF94A3B8),
-                        fontStyle: FontStyle.italic,
-                      ),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const SizedBox(width: 6),
-            const Icon(Icons.search, size: 18, color: Color(0xFF0284C7)),
-          ],
+    return InputDecoration(
+      hintText: hintText,
+      hintStyle: const TextStyle(
+        color: Color(0xFF94A3B8),
+        fontSize: 13,
+        fontStyle: FontStyle.italic,
+        fontWeight: FontWeight.normal,
+      ),
+      prefixIcon: prefixIcon,
+      filled: true,
+      fillColor: showError ? const Color(0xFFFEF2F2) : Colors.white,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(
+          color: showError ? const Color(0xFFEF4444) : const Color(0xFFCBD5E1),
+          width: showError ? 1.2 : 1.0,
         ),
       ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(
+          color: showError ? const Color(0xFFEF4444) : const Color(0xFFCBD5E1),
+          width: showError ? 1.2 : 1.0,
+        ),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(
+          color: showError ? const Color(0xFFDC2626) : const Color(0xFF0284C7),
+          width: 1.5,
+        ),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
     );
   }
 

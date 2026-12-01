@@ -7,7 +7,7 @@ import '../../services/master_data_service.dart';
 import '../../state/batch_controller.dart';
 import '../widgets/billing_image_viewer.dart';
 import '../widgets/date_picker_field_helper.dart';
-import '../widgets/searchable_master_picker_sheet.dart';
+import '../widgets/inline_searchable_dropdown_field.dart';
 import '../widgets/step_indicator_bar.dart';
 import 'batch_queue_screen.dart';
 import 'customization_driver_screen.dart';
@@ -243,37 +243,12 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     }
   }
 
-  Future<void> _openMasterPickerForKey(String key, TextEditingController ctrl) async {
+  List<String> _masterOptionsForKey(String key) {
     final master = MasterDataService.instance;
-    List<String> options;
-    String title;
-    if (key == 'Customer Name *') {
-      options = master.getCustomers();
-      title = 'Select Customer (ManiFest)';
-    } else if (key == 'Vehicle Type *') {
-      options = master.vehicleTypes;
-      title = 'Select Vehicle Type (${master.vehicleTypes.length})';
-    } else if (key == 'goods') {
-      options = master.goodsList;
-      title = 'Select Description of Goods (${master.goodsList.length})';
-    } else {
-      return;
-    }
-
-    if (!mounted) return;
-    final selected = await showSearchableMasterPicker(
-      context,
-      fieldKey: key,
-      title: title,
-      options: options,
-      selectedValue: ctrl.text.trim().isNotEmpty ? ctrl.text.trim() : null,
-    );
-    if (selected != null && mounted) {
-      ctrl.text = selected;
-      if (key == 'Customer Name *') {
-        _autoFillGstFromParty('Customer Name *', 'cngrgstno *');
-      }
-    }
+    if (key == 'Customer Name *') return master.getCustomers();
+    if (key == 'Vehicle Type *') return master.vehicleTypes;
+    if (key == 'goods') return master.goodsList;
+    return const [];
   }
 
   void _openImageViewer() {
@@ -1042,87 +1017,103 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
                       // Optional fields must NEVER appear red or trigger validation errors.
                       final isRed = isMandatory && isValEmpty;
 
-                      return Container(
-                        key: _fieldGlobalKeys[key],
-                        child: TextField(
-                          controller: ctrl,
-                          focusNode: _fieldFocusNodes[key],
-                          inputFormatters: (key == 'cngrgstno *' || key == 'cngegstno *')
-                              ? [
-                                  FilteringTextInputFormatter.deny(RegExp(r'\s')),
-                                  LengthLimitingTextInputFormatter(15),
-                                ]
-                              : null,
-                          textCapitalization: (key == 'cngrgstno *' || key == 'cngegstno *')
-                              ? TextCapitalization.characters
-                              : TextCapitalization.none,
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                            color: Color(0xFF0F172A),
-                            fontStyle: FontStyle.normal,
-                          ),
-                          decoration: InputDecoration(
-                            labelText: _getFieldLabel(key),
-                            hintText: _getFieldPlaceholder(key),
-                            hintStyle: const TextStyle(
-                              color: Color(0xFF94A3B8),
-                              fontSize: 13,
-                              fontStyle: FontStyle.italic,
-                              fontWeight: FontWeight.normal,
-                            ),
-                            labelStyle: TextStyle(
-                              fontSize: 13,
-                              color: isRed
-                                  ? const Color(0xFFDC2626)
-                                  : (isMandatory ? const Color(0xFF0284C7) : Colors.blueGrey),
-                              fontWeight: (isRed || isMandatory) ? FontWeight.bold : FontWeight.normal,
-                            ),
-                            prefixIcon: isKeyDoc
-                                ? Icon(Icons.vpn_key_outlined, size: 18, color: isRed ? const Color(0xFFDC2626) : const Color(0xFF0284C7))
-                                : null,
-                            suffixIcon: isDate
-                                ? IconButton(
-                                    icon: const Icon(Icons.calendar_today, size: 16, color: Colors.blueGrey),
-                                    tooltip: 'Select date',
-                                    onPressed: () => pickDateForController(context, ctrl),
-                                  )
-                                : (isMasterPicker
-                                      ? IconButton(
-                                          key: Key('picker_btn_$key'),
-                                          icon: const Icon(Icons.arrow_drop_down_circle_outlined, size: 18, color: Color(0xFF0284C7)),
-                                          tooltip: 'Select from master list',
-                                          onPressed: () => _openMasterPickerForKey(key, ctrl),
-                                        )
-                                      : (isSearch
-                                          ? const Icon(Icons.search, size: 18, color: Colors.blueGrey)
-                                          : null)),
-                            filled: true,
-                            fillColor: isRed ? const Color(0xFFFEF2F2) : const Color(0xFFF8FAFC),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: BorderSide(
-                                color: isRed ? const Color(0xFFEF4444) : const Color(0xFFCBD5E1),
-                                width: isRed ? 1.4 : 1.0,
-                              ),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: BorderSide(
-                                color: isRed ? const Color(0xFFEF4444) : const Color(0xFFE2E8F0),
-                                width: isRed ? 1.4 : 1.0,
-                              ),
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: BorderSide(
-                                color: isRed ? const Color(0xFFDC2626) : const Color(0xFF0284C7),
-                                width: 1.6,
-                              ),
-                            ),
+                      final fieldDecoration = InputDecoration(
+                        labelText: _getFieldLabel(key),
+                        hintText: _getFieldPlaceholder(key),
+                        hintStyle: const TextStyle(
+                          color: Color(0xFF94A3B8),
+                          fontSize: 13,
+                          fontStyle: FontStyle.italic,
+                          fontWeight: FontWeight.normal,
+                        ),
+                        labelStyle: TextStyle(
+                          fontSize: 13,
+                          color: isRed
+                              ? const Color(0xFFDC2626)
+                              : (isMandatory ? const Color(0xFF0284C7) : Colors.blueGrey),
+                          fontWeight: (isRed || isMandatory) ? FontWeight.bold : FontWeight.normal,
+                        ),
+                        prefixIcon: isKeyDoc
+                            ? Icon(Icons.vpn_key_outlined, size: 18, color: isRed ? const Color(0xFFDC2626) : const Color(0xFF0284C7))
+                            : null,
+                        suffixIcon: isDate
+                            ? IconButton(
+                                icon: const Icon(Icons.calendar_today, size: 16, color: Colors.blueGrey),
+                                tooltip: 'Select date',
+                                onPressed: () => pickDateForController(context, ctrl),
+                              )
+                            : (isMasterPicker
+                                  ? null
+                                  : (isSearch
+                                      ? const Icon(Icons.search, size: 18, color: Colors.blueGrey)
+                                      : null)),
+                        filled: true,
+                        fillColor: isRed ? const Color(0xFFFEF2F2) : const Color(0xFFF8FAFC),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide(
+                            color: isRed ? const Color(0xFFEF4444) : const Color(0xFFCBD5E1),
+                            width: isRed ? 1.4 : 1.0,
                           ),
                         ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide(
+                            color: isRed ? const Color(0xFFEF4444) : const Color(0xFFE2E8F0),
+                            width: isRed ? 1.4 : 1.0,
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide(
+                            color: isRed ? const Color(0xFFDC2626) : const Color(0xFF0284C7),
+                            width: 1.6,
+                          ),
+                        ),
+                      );
+                      const fieldStyle = TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF0F172A),
+                        fontStyle: FontStyle.normal,
+                      );
+
+                      return Container(
+                        key: _fieldGlobalKeys[key],
+                        child: isMasterPicker
+                            ? InlineSearchableDropdownField(
+                                fieldKey: Key('field_$key'),
+                                toggleButtonKey: Key('picker_btn_$key'),
+                                controller: ctrl,
+                                focusNode: _fieldFocusNodes[key],
+                                optionsProvider: () => _masterOptionsForKey(key),
+                                decoration: fieldDecoration,
+                                style: fieldStyle,
+                                emptyOptionsMessage: _masterOptionsForKey(key).isEmpty
+                                    ? 'No master options loaded yet. Connect to server or type directly.'
+                                    : 'No matching entries found',
+                                onOptionSelected: (_) {
+                                  if (key == 'Customer Name *') {
+                                    _autoFillGstFromParty('Customer Name *', 'cngrgstno *');
+                                  }
+                                },
+                              )
+                            : TextField(
+                                controller: ctrl,
+                                focusNode: _fieldFocusNodes[key],
+                                inputFormatters: (key == 'cngrgstno *' || key == 'cngegstno *')
+                                    ? [
+                                        FilteringTextInputFormatter.deny(RegExp(r'\s')),
+                                        LengthLimitingTextInputFormatter(15),
+                                      ]
+                                    : null,
+                                textCapitalization: (key == 'cngrgstno *' || key == 'cngegstno *')
+                                    ? TextCapitalization.characters
+                                    : TextCapitalization.none,
+                                style: fieldStyle,
+                                decoration: fieldDecoration,
+                              ),
                       );
                     },
                   ),

@@ -24,8 +24,8 @@ class AppConfigService extends ChangeNotifier {
   /// - 'prod' : Uses production server URL directly (zero LAN discovery).
   static const String envMode = String.fromEnvironment('ENV_MODE', defaultValue: 'auto');
 
-  /// Default server URL (local Wi-Fi backend at 192.168.1.3:8000 unless overridden or auto-discovered).
-  static const String defaultServerUrl = 'http://192.168.1.3:8000';
+  /// Default server URL (local Wi-Fi backend at 192.168.1.4:8000 unless overridden or auto-discovered).
+  static const String defaultServerUrl = 'http://192.168.1.4:8000';
 
   static const int discoveryUdpPort = 8001;
   static const int defaultLocalHttpPort = 8000;
@@ -37,7 +37,7 @@ class AppConfigService extends ChangeNotifier {
   ];
 
   String _baseUrl = defaultServerUrl;
-  String _wsUrl = 'ws://192.168.1.3:8000/ws';
+  String _wsUrl = 'ws://192.168.1.4:8000/ws';
   bool _isInitialized = false;
   bool _isFetchingRemote = false;
   bool _isLocalLanActive = true;
@@ -260,10 +260,16 @@ class AppConfigService extends ChangeNotifier {
     String? cachedLanUrl,
     required bool forceScan,
   }) async {
-    // Tier 1: Fast verify last known LAN URL
+    // Tier 1: Fast verify last known LAN URL, then current build default LAN URL
     if (!forceScan && cachedLanUrl != null && isPrivateLanUrl(cachedLanUrl)) {
       final verified = await _probeCandidate(cachedLanUrl, const Duration(milliseconds: 700));
       if (verified != null) return verified;
+    }
+    if (!forceScan &&
+        isPrivateLanUrl(defaultServerUrl) &&
+        defaultServerUrl != cachedLanUrl) {
+      final verifiedDefault = await _probeCandidate(defaultServerUrl, const Duration(milliseconds: 700));
+      if (verifiedDefault != null) return verifiedDefault;
     }
 
     // Tier 2: Fast UDP broadcast across local Wi-Fi interface(s)
