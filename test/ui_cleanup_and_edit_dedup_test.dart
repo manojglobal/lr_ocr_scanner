@@ -45,6 +45,7 @@ void main() {
     'Valid Up to *': '31/12/2030',
     'Loading Start date *': '28/10/2026',
     'freight  *': '15000',
+    'goods': 'Ayurvedic Medicine',
     'Counter': 'CENTRAL',
   };
 

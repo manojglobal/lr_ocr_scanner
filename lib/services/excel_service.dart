@@ -56,6 +56,10 @@ class ExcelService {
     return s;
   }
 
+  /// Strictly validates & normalizes E-Way Bill Valid Upto dates to DD-MM-YYYY.
+  /// Returns '' when missing, placeholder, unparseable, or calendar-invalid.
+  static String sanitizeEwbValidUpto(String? val) => BatchItem.sanitizeEwbValidUpto(val);
+
   static const Set<String> dateColumnKeys = {
     'grdate', 'drivingvalidupto', 'loadingstartdate', 'validupto', 'invoiedate',
     'ewaybilldate', 'ewaybilldt', 'stockdt', 'grdt', 'invoiedt', 'exportdate', 'date',
@@ -351,6 +355,27 @@ class ExcelService {
             }
           });
 
+          final ewbValidRaw = workingRec['Valid Upto'] ??
+              workingRec['ValidUpto'] ??
+              workingRec['validupto'] ??
+              workingRec['ewb valid upto'] ??
+              workingRec['ewb_valid_upto'] ??
+              workingRec['e-way bill valid upto'] ??
+              '';
+          final ewbValidUptoResolved = sanitizeEwbValidUpto(ewbValidRaw);
+
+          final dlValidRaw = workingRec['DrivingValidUpto'] ??
+              workingRec['Valid Up to *'] ??
+              workingRec['Valid Up to'] ??
+              workingRec['valid_up_to'] ??
+              workingRec['dl_valid_till'] ??
+              workingRec['license_valid'] ??
+              workingRec['driver_valid_upto'] ??
+              workingRec['valid_upto'] ??
+              '';
+          final dlValidUptoResolved = dlValidRaw.trim().isNotEmpty ? formatToDdMmYyyy(dlValidRaw) : '';
+          final isManualGoods = workingRec['_goods_manual'] == 'true' || workingRec['is_verified'] == 'true';
+
           String getValForHeader(String h) {
             switch (h) {
               case 'Branch':
@@ -386,7 +411,7 @@ class ExcelService {
                 return normRecord['countername'] ?? normRecord['counter'] ?? normRecord['bookingcounter'] ?? normRecord['branchrefcode'] ?? normRecord['branch'] ?? '';
               case 'TransitDays':
                 final startStr = normRecord['grdate'] ?? normRecord['grdt'] ?? normRecord['stockdt'] ?? '';
-                final endStr = normRecord['validupto'] ?? '';
+                final endStr = ewbValidUptoResolved;
                 if (startStr.isNotEmpty && endStr.isNotEmpty) {
                   DateTime? parseD(String s) {
                     final cleanS = s.trim().split(RegExp(r'[\sT]'))[0];
@@ -449,7 +474,9 @@ class ExcelService {
                 return '';
               case 'Goods':
                 final gRaw = normRecord['goods'] ?? normRecord['commodity'] ?? normRecord['goodsdescription'] ?? '';
-                return MasterDataService.instance.matchValidGoods(gRaw) ?? '';
+                final matchedG = MasterDataService.instance.matchValidGoods(gRaw);
+                if (matchedG != null && matchedG.isNotEmpty) return matchedG;
+                return isManualGoods ? gRaw : '';
               case 'VehicleNo':
                 return normRecord['vehicleno'] ?? normRecord['truckno'] ?? normRecord['lorryno'] ?? '';
               case 'VehicleTypeName':
@@ -461,8 +488,7 @@ class ExcelService {
               case 'DrivingLicenseNo':
                 return normRecord['drivinglicenseno'] ?? normRecord['licenseno'] ?? normRecord['liscenseno'] ?? normRecord['dlno'] ?? '';
               case 'DrivingValidUpto':
-                final dv = normRecord['drivingvalidupto'] ?? normRecord['validupto'] ?? normRecord['validup to'] ?? '';
-                return dv.isNotEmpty ? formatToDdMmYyyy(dv) : '';
+                return dlValidUptoResolved;
               case 'LoadingStartDate':
                 final ld = normRecord['loadingstartdate'] ?? normRecord['grdate'] ?? normRecord['grdt'] ?? normRecord['date'] ?? '';
                 return ld.isNotEmpty ? formatToDdMmYyyy(ld) : '';
@@ -541,8 +567,7 @@ class ExcelService {
                 final ewd = normRecord['ewaybilldate'] ?? normRecord['ewaybilldt'] ?? normRecord['grdate'] ?? normRecord['grdt'] ?? normRecord['date'] ?? '';
                 return ewd.isNotEmpty ? formatToDdMmYyyy(ewd) : '';
               case 'ValidUpto':
-                final vu = normRecord['validupto'] ?? '';
-                return vu.isNotEmpty ? formatToDdMmYyyy(vu) : '';
+                return ewbValidUptoResolved;
               case 'InvoiceNo':
                 return normRecord['invoiceno'] ?? normRecord['invoicenumber'] ?? '';
               case 'InvoieDate':
@@ -587,7 +612,9 @@ class ExcelService {
             }
             if (f.key == 'goods') {
               final gRaw = normRecord['goods'] ?? normRecord['commodity'] ?? normRecord['goodsdescription'] ?? '';
-              return MasterDataService.instance.matchValidGoods(gRaw) ?? '';
+              final matchedG = MasterDataService.instance.matchValidGoods(gRaw);
+              if (matchedG != null && matchedG.isNotEmpty) return matchedG;
+              return isManualGoods ? gRaw : '';
             }
             if (f.key == 'Vehicle Type *') {
               return normRecord['vehicletypename'] ?? normRecord['vehicletype'] ?? normRecord['trucktype'] ?? '';
@@ -609,10 +636,10 @@ class ExcelService {
             }
             if (f.key == 'BNF LR No') return normRecord['bnflrno'] ?? normRecord['bnflr'] ?? normRecord['bnfno'] ?? '';
             if (f.key == 'Loading Start date *') return formatToDdMmYyyy(normRecord['grdt'] ?? normRecord['date'] ?? '');
-            if (f.key == 'Valid Upto') return formatToDdMmYyyy(normRecord['validupto'] ?? '');
+            if (f.key == 'Valid Upto') return ewbValidUptoResolved;
             if (f.key == 'Transit Days') {
               final startStr = normRecord['grdt'] ?? normRecord['stockdt'] ?? '';
-              final endStr = normRecord['validupto'] ?? '';
+              final endStr = ewbValidUptoResolved;
               if (startStr.isNotEmpty && endStr.isNotEmpty) {
                 DateTime? parseD(String s) {
                   final cleanS = s.trim().split(RegExp(r'[\sT]'))[0];
@@ -639,7 +666,7 @@ class ExcelService {
             }
             if (f.key == 'stockdt' || f.key == 'stockdt ') return formatToDdMmYyyy(normRecord['stockdt'] ?? normRecord['grdt'] ?? '');
             if (f.key == 'grdt *' || f.key == 'grdt') return formatToDdMmYyyy(normRecord['grdt *'] ?? normRecord['grdt'] ?? normRecord['date'] ?? '');
-            if (f.key == 'Valid Up to *') return formatToDdMmYyyy(normRecord['valid up to *'] ?? normRecord['validupto'] ?? '');
+            if (f.key == 'Valid Up to *') return dlValidUptoResolved;
             if (f.key == 'invoiedt') return formatToDdMmYyyy(normRecord['invoiedt'] ?? normRecord['invoicedate'] ?? '');
 
             // 15 Affected Fields Systematic Derivations & Fallbacks
@@ -1462,7 +1489,10 @@ class ExcelService {
       }
       if (f.key == 'goods') {
         final gRaw = (data['goods'] ?? data['Goods'] ?? data['commodity'] ?? '').trim();
-        return MasterDataService.instance.matchValidGoods(gRaw) ?? '';
+        final isManualGoods = data['_goods_manual'] == 'true' || data['is_verified'] == 'true';
+        final matchedG = MasterDataService.instance.matchValidGoods(gRaw);
+        if (matchedG != null && matchedG.isNotEmpty) return matchedG;
+        return isManualGoods ? gRaw : '';
       }
       if (f.key == 'Vehicle Type *') {
         return (data['VehicleTypeName'] ?? data['Vehicle Type *'] ?? data['Vehicle Type'] ?? data['vehtype'] ?? '').trim();
@@ -1484,10 +1514,17 @@ class ExcelService {
       }
       if (f.key == 'BNF LR No') return data['BNF LR No'] ?? data['bnflrno'] ?? data['bnflr'] ?? data['bnfno'] ?? '';
       if (f.key == 'Loading Start date *') return data['grdt'] ?? data['date'] ?? '';
-      if (f.key == 'Valid Upto') return data['validupto'] ?? '';
+      if (f.key == 'Valid Upto') {
+        final ewbRaw = data['Valid Upto'] ?? data['ValidUpto'] ?? data['validupto'] ?? data['ewb valid upto'] ?? data['ewb_valid_upto'] ?? '';
+        return sanitizeEwbValidUpto(ewbRaw);
+      }
+      if (f.key == 'Valid Up to *') {
+        final dlRaw = data['DrivingValidUpto'] ?? data['Valid Up to *'] ?? data['Valid Up to'] ?? data['valid_up_to'] ?? data['dl_valid_till'] ?? data['license_valid'] ?? data['valid_upto'] ?? '';
+        return dlRaw.trim().isNotEmpty ? formatToDdMmYyyy(dlRaw) : '';
+      }
       if (f.key == 'Transit Days') {
         final startStr = data['grdt *'] ?? data['grdt'] ?? data['stockdt'] ?? '';
-        final endStr = data['Valid Upto'] ?? data['validupto'] ?? '';
+        final endStr = sanitizeEwbValidUpto(data['Valid Upto'] ?? data['ValidUpto'] ?? data['validupto'] ?? data['ewb valid upto'] ?? data['ewb_valid_upto'] ?? '');
         if (startStr.isNotEmpty && endStr.isNotEmpty) {
           DateTime? parseD(String s) {
             final cleanS = s.trim().split(RegExp(r'[\sT]'))[0];

@@ -360,7 +360,7 @@ A. UNICHARM (COMPANY NAME)
 - "invoiedt": Commercial invoice date from Tax Invoice (DD/MM/YYYY).
 - "valgoods": Total declared invoice value of goods from Tax Invoice (numeric without commas, e.g. 2112307.00, 2817236.00).
 - "ewaybillno": 12-digit GST E-Way Bill number from E-Way Bill page (e.g., 362343603918).
-- "Valid Upto": E-Way Bill validity expiry date (strictly DD/MM/YYYY, e.g., 28/09/2026).
+- "Valid Upto": E-Way Bill validity expiry date from the attached GST E-Way Bill (strictly DD/MM/YYYY, e.g., 28/09/2026); else "" if no E-Way Bill or validity date is clearly printed (never default, fabricate, or copy grdt / Driver DL validity).
 - "Transit Days": Calculated integer difference between grdt and Valid Upto.
 - "Vehicle No *": Indian motor vehicle registration plate from bilty 'Tempo/Truck No.', mParivahan RC status, or truck photo (e.g., HR55AX5490, RJ18GB7132, NL01AFS826).
 - "Vehicle Type *": Vehicle body type: "Market" (or "32 FT CONTAINER").
@@ -477,7 +477,7 @@ C. HIMALAYA (COMPANY NAME)
 - "invoiedt": Commercial invoice date (DD/MM/YYYY).
 - "valgoods": Declared invoice value of goods in INR (numeric without commas, e.g., 11488522.00, 7646623.00).
 - "ewaybillno": 12-digit GST E-Way Bill number from bilty or attached E-Way Bill (e.g., 102566549518).
-- "Valid Upto": E-Way Bill validity date from E-Way Bill header (DD/MM/YYYY).
+- "Valid Upto": E-Way Bill validity date from E-Way Bill header (DD/MM/YYYY); else "" if missing/absent (never fabricate or copy LR Date / Driver DL validity).
 - "Transit Days": Calculated integer difference between grdt and Valid Upto.
 - "Vehicle No *": Indian motor vehicle registration plate (e.g., GJ05BZ0237, RJ14GT3819, MP09HH0830).
 - "Vehicle Type *": Vehicle body type: "32FT CONTAINER", "22FT / 6 MT", "32FT MXL", or "Market".
@@ -534,7 +534,7 @@ D. GOLD PLUS (COMPANY NAME)
 - "invoiedt": Commercial invoice date from Tax Invoice (DD/MM/YYYY, e.g., 01/10/2026).
 - "valgoods": Declared invoice value / Total invoice amount without commas (e.g., 1285094.81).
 - "ewaybillno": 12-digit GST E-Way Bill number from bilty or E-Way Bill page (e.g., 132567309121).
-- "Valid Upto": E-Way Bill validity expiry date from E-Way Bill header (DD/MM/YYYY, e.g., 04/10/2026).
+- "Valid Upto": E-Way Bill validity expiry date from E-Way Bill header (DD/MM/YYYY, e.g., 04/10/2026); else "" if absent (never fabricate or copy LR Date / Driver DL validity).
 - "Transit Days": Calculated integer difference between booking date (01/10/2026) and E-Way validity (04/10/2026) = 3.
 - "Vehicle No *": Indian motor vehicle registration plate from bilty, Gate Pass, or Weighment Slip (e.g., KA25AB2955, KA22D0257, KA23A5937).
 - "Vehicle Type *": Vehicle body type: "Market".
@@ -594,7 +594,7 @@ When outputting `key_value_pairs`, every extracted field MUST use the standardiz
 - "invoiedt": Commercial invoice date (DD/MM/YYYY).
 - "valgoods": Declared invoice goods value (numeric without commas).
 - "ewaybillno": 12-digit GST E-Way Bill number.
-- "Valid Upto": E-Way Bill validity expiry date (DD/MM/YYYY).
+- "Valid Upto": E-Way Bill validity expiry date from the E-Way Bill document (DD/MM/YYYY); else "" if absent (never fabricate or copy grdt / Driver DL validity).
 - "Transit Days": Days difference between booking date and E-Way validity.
 - "grtype": Payment terms ('TBB', 'TO PAY', 'PAID').
 - "pmark": Container seal number (digits only, e.g. 001678).
@@ -649,7 +649,7 @@ Inspect ALL pages thoroughly and map the data strictly into the 49 target column
 - "invoiedt": Commercial invoice date (DD/MM/YYYY).
 - "valgoods": Declared invoice value of goods in INR (numeric without commas, e.g., 11488522.00, 7646623.00).
 - "ewaybillno": 12-digit GST E-Way Bill number from bilty or attached E-Way Bill (e.g., 102566549518).
-- "Valid Upto": E-Way Bill validity date from E-Way Bill header (DD/MM/YYYY).
+- "Valid Upto": E-Way Bill validity date from E-Way Bill header (DD/MM/YYYY); else "" if missing/absent (never fabricate or copy LR Date / Driver DL validity).
 - "Transit Days": Calculated integer difference between grdt and Valid Upto.
 - "Vehicle No *": Indian motor vehicle registration plate (e.g., GJ05BZ0237, RJ14GT3819, MP09HH0830).
 - "Vehicle Type *": Vehicle body type: "32FT CONTAINER", "22FT / 6 MT", "32FT MXL", or "Market".
@@ -718,7 +718,7 @@ Inspect ALL pages thoroughly and map the data strictly into the 49 target column
 - "invoiedt": Commercial invoice date from Tax Invoice (DD/MM/YYYY, e.g., 01/10/2026).
 - "valgoods": Declared invoice value / Total invoice amount without commas (e.g., 1285094.81).
 - "ewaybillno": 12-digit GST E-Way Bill number from bilty or E-Way Bill page (e.g., 132567309121).
-- "Valid Upto": E-Way Bill validity expiry date from E-Way Bill header (DD/MM/YYYY, e.g., 04/10/2026).
+- "Valid Upto": E-Way Bill validity expiry date from E-Way Bill header (DD/MM/YYYY, e.g., 04/10/2026); else "" if absent (never fabricate or copy LR Date / Driver DL validity).
 - "Transit Days": Calculated integer difference between booking date (01/10/2026) and E-Way validity (04/10/2026) = 3.
 - "Vehicle No *": Indian motor vehicle registration plate from bilty, Gate Pass, or Weighment Slip (e.g., KA25AB2955, KA22D0257, KA23A5937).
 - "Vehicle Type *": Vehicle body type: "Market".
@@ -844,7 +844,7 @@ Inspect ALL pages thoroughly and map the data strictly into the 49 target column
 - "invoiedt": Commercial invoice date from Tax Invoice (DD/MM/YYYY).
 - "valgoods": Total declared invoice value of goods from Tax Invoice (numeric without commas, e.g. 2112307.00, 2817236.00).
 - "ewaybillno": 12-digit GST E-Way Bill number from E-Way Bill page (e.g., 362343603918).
-- "Valid Upto": E-Way Bill validity expiry date (strictly DD/MM/YYYY, e.g., 28/09/2026).
+- "Valid Upto": E-Way Bill validity expiry date from the attached GST E-Way Bill (strictly DD/MM/YYYY, e.g., 28/09/2026); else "" if no E-Way Bill or validity date is clearly printed (never default, fabricate, or copy grdt / Driver DL validity).
 - "Transit Days": Calculated integer difference between grdt and Valid Upto.
 - "Vehicle No *": Indian motor vehicle registration plate from bilty 'Tempo/Truck No.', mParivahan RC status, or truck photo (e.g., HR55AX5490, RJ18GB7132, NL01AFS826).
 - "Vehicle Type *": Vehicle body type: "Market" (or "32 FT CONTAINER").
@@ -1019,6 +1019,23 @@ DATE_COLUMN_KEYS = {
 }
 
 
+def _sanitize_ewb_valid_upto(raw) -> str:
+    """
+    Strictly validates and normalizes E-Way Bill Valid Upto dates to DD-MM-YYYY.
+    Returns '' if missing, a placeholder, calendar-invalid (e.g. 31/02/2026), or out of range.
+    Only intended for E-Way Bill Valid Upto so other date fields keep their existing formatting behavior.
+    """
+    if raw is None:
+        return ""
+    s = str(raw).strip()
+    if not s or s.lower() in ("none", "null", "nan", "n/a", "na", "nil", "-", "--", "invalid", "tbd"):
+        return ""
+    dt = _parse_to_datetime_obj(s)
+    if dt is None or dt.year < 2000 or dt.year > 2100:
+        return ""
+    return dt.strftime("%d-%m-%Y")
+
+
 def _parse_to_datetime_obj(raw) -> datetime | None:
     """
     Parses any date string (e.g., '12-OCT-2026', '12-10-2026', '2026-10-12', '12/10/2026')
@@ -1053,7 +1070,7 @@ def _parse_to_datetime_obj(raw) -> datetime | None:
 
     for fmt in (
         "%d-%b-%Y", "%d-%b-%y", "%d-%B-%Y", "%d-%B-%y",
-        "%d %b %Y", "%d %b %y", "%d %B %y",
+        "%d %b %Y", "%d %b %y", "%d %B %Y", "%d %B %y",
         "%d/%b/%Y", "%d/%b/%y",
         "%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d",
         "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y"
@@ -1278,7 +1295,7 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
     raw_dl_upto = None
     for k, v in data.items():
         k_str = str(k).strip()
-        if k_str in ("Valid Up to *", "Valid Up to", "valid_up_to", "dl valid till", "dl_valid_till", "license valid", "driving licence valid"):
+        if k_str in ("Valid Up to *", "Valid Up to", "DrivingValidUpto", "valid_up_to", "valid_upto", "dl valid till", "dl_valid_till", "license valid", "driving licence valid"):
             raw_dl_upto = v
             break
         elif "*" in k_str or any(w in k_str.lower() for w in ("dl", "license", "licence", "driver")):
@@ -1308,17 +1325,17 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
     counter_raw = data.get("Counter name") or data.get("Counter") or data.get("counter") or get_val("Counter name", "counter name", "counter", "booking counter")
     counter_name = auto_detect_counter(origin_city=org, counter_raw=counter_raw, branch_raw=branch)
 
-    # Strictly extract E-Way Bill expiry date (never fall back to driver license valid_up_to)
+    # Strictly extract E-Way Bill expiry date (never fall back to driver license valid_up_to / valid_upto)
     raw_ewb_upto = None
     for k, v in data.items():
         k_str = str(k).strip()
-        if k_str in ("Valid Upto", "valid_upto", "ewb valid upto", "ewb_valid_upto", "e-way bill valid upto", "E-way Bill Valid Upto", "ewb validity"):
+        if k_str in ("Valid Upto", "ValidUpto", "ewb valid upto", "ewb_valid_upto", "e-way bill valid upto", "E-way Bill Valid Upto", "ewb validity"):
             raw_ewb_upto = v
             break
-        elif clean(k_str) in ("validupto", "ewbvalidupto") and "*" not in k_str and not any(w in k_str.lower() for w in ("dl", "license", "licence", "driver")):
+        elif clean(k_str) in ("validupto", "ewbvalidupto") and "*" not in k_str and "_" not in k_str and not any(w in k_str.lower() for w in ("dl", "license", "licence", "driver", "up to")):
             if raw_ewb_upto is None:
                 raw_ewb_upto = v
-    valid_upto = _format_date_ddmmyyyy(raw_ewb_upto) if raw_ewb_upto else ""
+    valid_upto = _sanitize_ewb_valid_upto(raw_ewb_upto) if raw_ewb_upto else ""
 
     # Calculate 'transit_days' by finding the integer difference in days between 'grdt' (booking date)
     # and 'Valid Upto' (E-Way Bill expiry date) formatted as DD/MM/YYYY.
@@ -1536,6 +1553,8 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
         "DriverMobileNo": mobile,
         "DrivingLicenseNo": license,
         "DrivingValidUpto": valid_up_to,
+        "Valid Up to *": valid_up_to,
+        "ValidUpto": valid_upto,
         "LoadingStartDate": loading_date,
         "Freight": freight,
         "OtherAmount": oamount,
@@ -1587,7 +1606,9 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
                 v = None
         if h in ("pmark", "PMark"):
             v = None
-        if h in ("grdt", "grdt *", "stockdt", "stockdt ", "Loading Start date *", "invoiedt", "ewaybilldt", "Valid Upto", "Valid Up to *", "GrDate", "DrivingValidUpto", "LoadingStartDate", "EwayBillDate", "InvoieDate"):
+        if h in ("Valid Upto", "ValidUpto"):
+            v = _sanitize_ewb_valid_upto(v) or None
+        elif h in ("grdt", "grdt *", "stockdt", "stockdt ", "Loading Start date *", "invoiedt", "ewaybilldt", "Valid Up to *", "GrDate", "DrivingValidUpto", "LoadingStartDate", "EwayBillDate", "InvoieDate"):
             v = _format_date_ddmmyyyy(v) or None
         if v is not None and isinstance(v, str):
             if h in ("Depatment Name", "Counter name", "Counter"):
@@ -2500,7 +2521,7 @@ def canonicalize_extracted_data(data_dict: dict, web_mode: bool = False) -> dict
     if raw_ewb:
         data_dict["ewaybillno"] = re.sub(r'[^0-9]', '', str(raw_ewb))
 
-    # 16. E-Way Bill Validity (decoupled from Driver DL Valid Up to *)
+    # 16. E-Way Bill Validity (strictly decoupled from Driver DL Valid Up to * / valid_upto)
     raw_ewb_upto = ""
     for k, v in data_dict.items():
         if v is None or str(v).strip() == "":
@@ -2508,17 +2529,19 @@ def canonicalize_extracted_data(data_dict: dict, web_mode: bool = False) -> dict
         k_str = str(k).strip()
         k_low = k_str.lower()
         k_clean = re.sub(r'[^a-zA-Z0-9]', '', k_low)
-        if k_str in ("Valid Upto", "valid_upto", "Valid Upto (EWB)", "ewb valid upto", "ewb_valid_upto", "e-way bill valid upto", "eway validity"):
+        if k_str in ("Valid Upto", "ValidUpto", "Valid Upto (EWB)", "ewb valid upto", "ewb_valid_upto", "e-way bill valid upto", "eway validity"):
             raw_ewb_upto = str(v).strip()
             break
-        if "*" not in k_str and not any(w in k_low for w in ("dl", "license", "licence", "driver", "driving", "up to")):
+        if "*" not in k_str and "_" not in k_str and not any(w in k_low for w in ("dl", "license", "licence", "driver", "driving", "up to")):
             if k_clean in ("validupto", "validuptoewb", "ewbvalidupto", "ewaybillvalidupto", "ewayvalidity"):
                 raw_ewb_upto = str(v).strip()
                 break
-    if raw_ewb_upto:
-        data_dict["Valid Upto"] = _format_date_ddmmyyyy(raw_ewb_upto)
-    elif data_dict.get("Valid Upto"):
-        data_dict["Valid Upto"] = _format_date_ddmmyyyy(data_dict["Valid Upto"])
+    sanitized_ewb_upto = _sanitize_ewb_valid_upto(raw_ewb_upto) if raw_ewb_upto else _sanitize_ewb_valid_upto(data_dict.get("Valid Upto"))
+    data_dict["Valid Upto"] = sanitized_ewb_upto
+    if "ValidUpto" in data_dict:
+        data_dict["ValidUpto"] = sanitized_ewb_upto
+    if "validupto" in data_dict:
+        data_dict["validupto"] = sanitized_ewb_upto
 
     # 17. Transit Days
     calc_td = _calculate_transit_days(data_dict.get("grdt", ""), data_dict.get("Valid Upto", ""))
@@ -2626,7 +2649,7 @@ def canonicalize_extracted_data(data_dict: dict, web_mode: bool = False) -> dict
         k_str = str(k).strip()
         k_low = k_str.lower()
         k_clean = re.sub(r'[^a-zA-Z0-9]', '', k_low)
-        if k_str in ("Valid Up to *", "Valid Up to", "valid up to *", "valid_up_to", "dl valid till", "dl_valid_till", "license valid", "driving licence valid", "DrivingValidUpto"):
+        if k_str in ("Valid Up to *", "Valid Up to", "valid up to *", "valid_up_to", "valid_upto", "dl valid till", "dl_valid_till", "license valid", "driving licence valid", "DrivingValidUpto"):
             raw_dl_up = str(v).strip()
             break
         if ("*" in k_str or any(w in k_low for w in ("dl", "license", "licence", "driver", "driving", "up to"))) and k_clean in ("validupto", "drivingvalidupto", "licensevalid", "dlvalidtill", "drivinglicencevalid"):
@@ -3701,9 +3724,10 @@ async def extract_handwriting(
         if not data_dict.get("sgst"):
             data_dict["sgst"] = "0"
 
-        for date_key in ("grdt", "grdt *", "stockdt", "stockdt ", "Loading Start date *", "invoiedt", "Valid Upto", "Valid Up to *"):
+        for date_key in ("grdt", "grdt *", "stockdt", "stockdt ", "Loading Start date *", "invoiedt", "Valid Up to *"):
             if data_dict.get(date_key):
                 data_dict[date_key] = _format_date_ddmmyyyy(data_dict[date_key])
+        data_dict["Valid Upto"] = _sanitize_ewb_valid_upto(data_dict.get("Valid Upto"))
 
         data_dict = canonicalize_extracted_data(data_dict, web_mode=is_web)
         kv_pairs = [{"key": k, "value": v} for k, v in data_dict.items()]

@@ -120,7 +120,16 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         if (prodTypeOptions.contains(val)) val = '';
       }
       if (key == 'goods' && val.isNotEmpty && MasterDataService.instance.goodsList.isNotEmpty) {
-        val = MasterDataService.instance.matchValidGoods(val) ?? '';
+        final isManualGoods = _currentItem.record['_goods_manual'] == 'true' || _currentItem.record['is_verified'] == 'true';
+        final matched = MasterDataService.instance.matchValidGoods(val);
+        if (matched != null && matched.isNotEmpty) {
+          val = matched;
+        } else if (!isManualGoods) {
+          val = '';
+        }
+      }
+      if (key == 'Valid Upto') {
+        val = BatchItem.sanitizeEwbValidUpto(val);
       }
       _fieldControllers[key] = TextEditingController(text: val);
       _fieldFocusNodes[key] = FocusNode();
@@ -173,20 +182,25 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
 
   void _scrollToAndFocusField(String key) {
     final tabIndex = _getTabIndexForKey(key);
-    if (_tabController.index != tabIndex) {
+    final switchedTab = _tabController.index != tabIndex;
+    if (switchedTab) {
       _tabController.animateTo(tabIndex);
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final gKey = _fieldGlobalKeys[key];
-      if (gKey?.currentContext != null) {
-        Scrollable.ensureVisible(
-          gKey!.currentContext!,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeInOut,
-          alignment: 0.2,
-        );
-      }
-      _fieldFocusNodes[key]?.requestFocus();
+    Future<void>.delayed(Duration(milliseconds: switchedTab ? 320 : 0), () {
+      if (!mounted) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final gKey = _fieldGlobalKeys[key];
+        if (gKey?.currentContext != null) {
+          Scrollable.ensureVisible(
+            gKey!.currentContext!,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeInOut,
+            alignment: 0.2,
+          );
+        }
+        _fieldFocusNodes[key]?.requestFocus();
+      });
     });
   }
 
@@ -315,6 +329,11 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       } else if (entry.key == 'goods') {
         updated['goods'] = textVal;
         updated['Goods'] = textVal;
+        if (textVal.isNotEmpty) {
+          updated['_goods_manual'] = 'true';
+        } else {
+          updated.remove('_goods_manual');
+        }
       } else if (entry.key == 'Vehicle No *') {
         updated['vehno'] = textVal;
       } else if (entry.key == 'Vehicle Type *') {
@@ -332,8 +351,12 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         updated['valid_up_to'] = textVal;
         updated['dl_valid_till'] = textVal;
       } else if (entry.key == 'Valid Upto') {
-        updated['valid_upto'] = textVal;
-        updated['ewb valid upto'] = textVal;
+        final cleanEwbValid = BatchItem.sanitizeEwbValidUpto(textVal);
+        updated['Valid Upto'] = cleanEwbValid;
+        updated['ValidUpto'] = cleanEwbValid;
+        updated['validupto'] = cleanEwbValid;
+        updated['ewb valid upto'] = cleanEwbValid;
+        updated['ewb_valid_upto'] = cleanEwbValid;
       } else if (entry.key == 'bookedpckgs' || entry.key == 'pckgs') {
         updated['pckgs'] = textVal;
         updated['bookedpckgs'] = textVal;
@@ -498,9 +521,10 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
               Navigator.of(ctx).pop();
               final firstTab = int.tryParse(missing.first['tabIndex'] ?? '0') ?? 0;
               final firstKey = missing.first['key'];
-              _tabController.animateTo(firstTab);
               if (firstKey != null) {
                 _scrollToAndFocusField(firstKey);
+              } else {
+                _tabController.animateTo(firstTab);
               }
             },
             style: OutlinedButton.styleFrom(
@@ -543,7 +567,6 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
           ),
         );
       }
-      _tabController.animateTo(1);
       _scrollToAndFocusField('cngrgstno *');
       return;
     }
@@ -558,11 +581,17 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
           ),
         );
       }
-      _tabController.animateTo(1);
       _scrollToAndFocusField('cngegstno *');
       return;
     }
 
+    final ewbCtrl = _fieldControllers['Valid Upto'];
+    if (ewbCtrl != null && ewbCtrl.text.trim().isNotEmpty) {
+      final cleanEwb = BatchItem.sanitizeEwbValidUpto(ewbCtrl.text);
+      if (cleanEwb.isEmpty) {
+        ewbCtrl.text = '';
+      }
+    }
     final updatedItem = _collectUpdatedItem();
     widget.controller.updateItem(updatedItem);
     if (_tabController.index < 3) {
@@ -598,9 +627,10 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         final tabIndex = result['tabIndex'] as int? ?? 3;
         final targetKey = result['targetKey'] as String?;
         final label = result['label'] as String? ?? '';
-        _tabController.animateTo(tabIndex);
         if (targetKey != null) {
           _scrollToAndFocusField(targetKey);
+        } else {
+          _tabController.animateTo(tabIndex);
         }
         if (label.isNotEmpty && mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1001,7 +1031,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
             child: Column(
               children: keys.map((key) {
                 final ctrl = _fieldControllers[key]!;
-                final isMandatory = BatchItem.mandatoryKeys.contains(key) || key.contains('*');
+                final isMandatory = BatchItem.mandatoryKeys.contains(key);
                 final isKeyDoc = key == 'grno (*)' || key == 'LR No *';
                 final isDate = key == 'Valid Upto' || key == 'invoiedt' || key == 'grdt *' || key == 'Loading Start date *' || key == 'Valid Up to *' || key == 'ewaybilldt';
                 final isMasterPicker = key == 'Customer Name *' || key == 'Vehicle Type *' || key == 'goods';
@@ -1221,9 +1251,9 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       case 'cngr *': return 'Consignor Name *';
       case 'cnge *': return 'Consignee Name *';
       case 'cngrgstno *': return 'Consignor GSTIN *';
-      case 'cngegstno *': return 'Consignee GSTIN *';
+      case 'cngegstno *': return 'Consignee GSTIN';
       case 'Depatment Name': return 'Department Name';
-      case 'goods': return 'Goods Description';
+      case 'goods': return 'Description of Goods *';
       case 'bookedpckgs': return 'Packages';
       case 'packing': return 'Packing';
       case 'bookedaweight': return 'Actual Weight (KG)';

@@ -123,7 +123,7 @@ class BatchItem {
     return ExtractionStatus.partial;
   }
 
-  /// 15 Mandatory BNF fields defined with (*) matching Web getLrMandatoryStatus()
+  /// 15 Mandatory BNF fields matching Web getLrMandatoryStatus()
   static const List<String> mandatoryKeys = [
     'grno (*)',
     'grdt *',
@@ -133,7 +133,7 @@ class BatchItem {
     'cngr *',
     'cnge *',
     'cngrgstno *',
-    'cngegstno *',
+    'goods',
     'Driver Name *',
     'Mobile no   *',
     'Liscense No *',
@@ -151,7 +151,7 @@ class BatchItem {
     'cngr *': 'Consignor Name *',
     'cnge *': 'Consignee Name *',
     'cngrgstno *': 'Consignor GSTIN *',
-    'cngegstno *': 'Consignee GSTIN *',
+    'goods': 'Description of Goods *',
     'Driver Name *': 'Driver Name *',
     'Mobile no   *': 'Mobile No *',
     'Liscense No *': 'License No *',
@@ -160,6 +160,76 @@ class BatchItem {
     'freight  *': 'Freight Charge *',
   };
   static String getMandatoryLabel(String key) => mandatoryLabels[key] ?? key;
+
+  /// Strictly validates & formats E-Way Bill Valid Upto dates to DD-MM-YYYY.
+  /// Returns '' when missing, placeholder, unparseable, or calendar-invalid.
+  static String sanitizeEwbValidUpto(String? val) {
+    if (val == null) return '';
+    final raw = val.trim();
+    if (raw.isEmpty) return '';
+    final lowRaw = raw.toLowerCase();
+    if (const {
+      'none',
+      'null',
+      'nan',
+      'n/a',
+      'na',
+      'nil',
+      '-',
+      '--',
+      'invalid',
+      'tbd',
+    }.contains(lowRaw)) {
+      return '';
+    }
+
+    final cleanS = raw
+        .replaceAll(RegExp(r'T\d{2}:.*$'), '')
+        .replaceAll(RegExp(r'\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?.*$'), '')
+        .trim();
+    if (cleanS.isEmpty) return '';
+
+    String formatIfValid(int d, int m, int yRaw) {
+      final y = yRaw < 100 ? yRaw + 2000 : yRaw;
+      if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return '';
+      final dt = DateTime(y, m, d);
+      if (dt.year != y || dt.month != m || dt.day != d) return '';
+      return '${d.toString().padLeft(2, '0')}-${m.toString().padLeft(2, '0')}-$y';
+    }
+
+    final dmyMatch = RegExp(r'^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$').firstMatch(cleanS);
+    if (dmyMatch != null) {
+      final d = int.tryParse(dmyMatch.group(1)!);
+      final m = int.tryParse(dmyMatch.group(2)!);
+      final y = int.tryParse(dmyMatch.group(3)!);
+      if (d != null && m != null && y != null) return formatIfValid(d, m, y);
+      return '';
+    }
+
+    const monthMap = {
+      'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6,
+      'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12,
+    };
+    final alphaMatch = RegExp(r'^(\d{1,2})[\s\/\-\.]+([a-zA-Z]{3,9})[\s\/\-\.]+(\d{2,4})$').firstMatch(cleanS);
+    if (alphaMatch != null) {
+      final d = int.tryParse(alphaMatch.group(1)!);
+      final m = monthMap[alphaMatch.group(2)!.toLowerCase().substring(0, 3)];
+      final y = int.tryParse(alphaMatch.group(3)!);
+      if (d != null && m != null && y != null) return formatIfValid(d, m, y);
+      return '';
+    }
+
+    final ymdMatch = RegExp(r'^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})$').firstMatch(cleanS);
+    if (ymdMatch != null) {
+      final y = int.tryParse(ymdMatch.group(1)!);
+      final m = int.tryParse(ymdMatch.group(2)!);
+      final d = int.tryParse(ymdMatch.group(3)!);
+      if (d != null && m != null && y != null) return formatIfValid(d, m, y);
+      return '';
+    }
+
+    return '';
+  }
 
 
   static DateTime? _parseDdMmYyyy(String s) {
@@ -181,7 +251,15 @@ class BatchItem {
 
   /// Smart field resolver matching Web getBnfFieldValue alias handling.
   String resolveField(String key) {
-    if (record.containsKey(key) && record[key] != null && record[key]!.trim().isNotEmpty) {
+    final isEwbKey = key == 'Valid Upto' || key == 'validupto' || key == 'ValidUpto';
+    final isDlKey = key == 'Valid Up to *' || key == 'Valid Up to';
+    final isTransitKey = key == 'Transit Days' || key == 'transit days' || key == 'transit_days';
+    if (!isEwbKey &&
+        !isDlKey &&
+        !isTransitKey &&
+        record.containsKey(key) &&
+        record[key] != null &&
+        record[key]!.trim().isNotEmpty) {
       return record[key]!.trim();
     }
     if (key == 'grno (*)' || key == 'LR No *' || key == 'grno') {
@@ -256,15 +334,19 @@ class BatchItem {
         if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) return record[a]!.trim();
       }
     } else if (key == 'Valid Up to *' || key == 'Valid Up to') {
-      // Strictly Driver DL validity (NEVER fall back to E-Way bill valid_upto)
-      for (final a in ['Valid Up to *', 'Valid Up to', 'valid_up_to', 'dl_valid_till', 'license_valid', 'driver_valid_upto']) {
+      // Strictly Driver DL validity (NEVER fall through to E-Way Bill Valid Upto)
+      for (final a in ['Valid Up to *', 'Valid Up to', 'valid_up_to', 'dl_valid_till', 'license_valid', 'driver_valid_upto', 'valid_upto', 'DrivingValidUpto']) {
         if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) return record[a]!.trim();
       }
-    } else if (key == 'Valid Upto' || key == 'validupto') {
-      // Strictly E-Way bill expiry date
-      for (final a in ['Valid Upto', 'validupto', 'ewb valid upto', 'ewb_valid_upto', 'e-way bill valid upto']) {
-        if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) return record[a]!.trim();
+      return '';
+    } else if (key == 'Valid Upto' || key == 'validupto' || key == 'ValidUpto') {
+      // Strictly E-Way bill expiry date (never fall back to Driver DL Valid Up to * / valid_upto)
+      for (final a in ['Valid Upto', 'ValidUpto', 'validupto', 'ewb valid upto', 'ewb_valid_upto', 'e-way bill valid upto']) {
+        if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) {
+          return sanitizeEwbValidUpto(record[a]);
+        }
       }
+      return '';
     } else if (key == 'Loading Start date *') {
       for (final a in ['Loading Start date *', 'Loading Start Date *', 'grdt *', 'grdt', 'date']) {
         if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) return record[a]!.trim();
@@ -300,7 +382,8 @@ class BatchItem {
       }
     } else if (key == 'Transit Days' || key == 'transit days' || key == 'transit_days') {
       final startStr = record['grdt *'] ?? record['grdt'] ?? record['stockdt'] ?? record['stockdt '] ?? '';
-      final endStr = record['Valid Upto'] ?? record['validupto'] ?? record['ewb valid upto'] ?? record['ewb_valid_upto'] ?? '';
+      final rawEndStr = record['Valid Upto'] ?? record['ValidUpto'] ?? record['validupto'] ?? record['ewb valid upto'] ?? record['ewb_valid_upto'] ?? '';
+      final endStr = sanitizeEwbValidUpto(rawEndStr);
       if (startStr.isNotEmpty && endStr.isNotEmpty) {
         final d1 = _parseDdMmYyyy(startStr);
         final d2 = _parseDdMmYyyy(endStr);

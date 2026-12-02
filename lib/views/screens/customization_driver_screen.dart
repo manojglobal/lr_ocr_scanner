@@ -49,6 +49,11 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
   final FocusNode _licenseValidFocusNode = FocusNode();
 
   bool _hasValidated = false;
+  bool _invalidDepartment = false;
+  bool _invalidCounter = false;
+  bool _invalidProductType = false;
+  bool _isReturning = false;
+  String? _appliedAutoConsignorGst;
 
   final GlobalKey _customerKey = GlobalKey();
   final GlobalKey _counterKey = GlobalKey();
@@ -105,10 +110,14 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
         : (directCust.isNotEmpty ? directCust : (rec['cngr *'] ?? rec['cngr'] ?? '').trim());
     _customerController = TextEditingController(text: cust);
 
+    final isCustomEdited = rec['_custom_edited'] == 'true';
+
     // 2. Department: Populate all ManiFest.xlsx departments (customer-matched first) for full search & scroll
     _departmentOptions = List<String>.from(master.getDepartmentDropdownOptions(cust));
     final dept = rec['Depatment Name'] ?? rec['department'] ?? '';
-    if (dept.isNotEmpty && _departmentOptions.contains(dept)) {
+    if (isCustomEdited) {
+      _selectedDepartment = dept;
+    } else if (dept.isNotEmpty && _departmentOptions.contains(dept)) {
       _selectedDepartment = dept;
     } else {
       _selectedDepartment = '';
@@ -116,7 +125,9 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
 
     // 3. Counter: Exact preservation from BookingCounterMast.xlsx without fallback or fake insertion
     final counter = rec['Counter'] ?? rec['Counter name'] ?? rec['counter'] ?? '';
-    if (counter.isNotEmpty && _counterOptions.contains(counter)) {
+    if (isCustomEdited) {
+      _selectedCounter = counter;
+    } else if (counter.isNotEmpty && _counterOptions.contains(counter)) {
       _selectedCounter = counter;
     } else {
       _selectedCounter = '';
@@ -136,8 +147,11 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     _freightController = TextEditingController(text: frt);
 
     // 6. Product Type: Keep separate from Product Code, default to Surface-FTL for new records
+    final hasExplicitProdType = rec.containsKey('product_type') || rec.containsKey('Product Type');
     final pType = (rec['product_type'] ?? rec['Product Type'] ?? '').trim();
-    if (_productTypeOptions.contains(pType)) {
+    if (isCustomEdited && hasExplicitProdType) {
+      _selectedProductType = pType;
+    } else if (_productTypeOptions.contains(pType)) {
       _selectedProductType = pType;
     } else {
       _selectedProductType = 'Surface-FTL';
@@ -181,22 +195,31 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
 
   void _onDepartmentTextChanged() {
     final nextVal = _departmentController.text;
-    if (_selectedDepartment != nextVal) {
-      setState(() => _selectedDepartment = nextVal);
+    if (_selectedDepartment != nextVal || _invalidDepartment) {
+      setState(() {
+        _selectedDepartment = nextVal;
+        _invalidDepartment = false;
+      });
     }
   }
 
   void _onCounterTextChanged() {
     final nextVal = _counterController.text;
-    if (_selectedCounter != nextVal) {
-      setState(() => _selectedCounter = nextVal);
+    if (_selectedCounter != nextVal || _invalidCounter) {
+      setState(() {
+        _selectedCounter = nextVal;
+        _invalidCounter = false;
+      });
     }
   }
 
   void _onProductTypeTextChanged() {
     final nextVal = _productTypeController.text.trim();
-    if (_selectedProductType != nextVal) {
-      setState(() => _selectedProductType = nextVal);
+    if (_selectedProductType != nextVal || _invalidProductType) {
+      setState(() {
+        _selectedProductType = nextVal;
+        _invalidProductType = false;
+      });
     }
   }
 
@@ -219,12 +242,6 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     }
     setState(() {
       _departmentOptions = newDepts;
-      if (!_departmentOptions.contains(_selectedDepartment)) {
-        _selectedDepartment = '';
-        if (_departmentController.text.isNotEmpty) {
-          _departmentController.clear();
-        }
-      }
     });
   }
 
@@ -414,14 +431,19 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     updated['Customer'] = custVal;
     updated['customer'] = custVal;
     updated['customer_name'] = custVal;
-    if (_autoFilledConsignorGst != null && _autoFilledConsignorGst!.trim().isNotEmpty) {
+    final existingGst = (updated['cngrgstno *'] ?? updated['cngrgstno'] ?? '').trim();
+    if (_autoFilledConsignorGst != null &&
+        _autoFilledConsignorGst!.trim().isNotEmpty &&
+        (existingGst.isEmpty || existingGst == _appliedAutoConsignorGst)) {
       final gst = _autoFilledConsignorGst!.trim();
+      _appliedAutoConsignorGst = gst;
       updated['cngrgstno *'] = gst;
       updated['cngrgstno'] = gst;
       updated['Consignor GSTIN'] = gst;
       updated['consignor_gstin'] = gst;
       updated['cngr_gstno'] = gst;
     }
+    updated['_custom_edited'] = 'true';
     updated['Depatment Name'] = _selectedDepartment;
     updated['department'] = _selectedDepartment;
     updated['Counter'] = _selectedCounter;
@@ -450,6 +472,8 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
   }
 
   void _saveCurrentStateAndReturn({Map<String, String>? targetMissing}) {
+    if (_isReturning) return;
+    _isReturning = true;
     final savedItem = _collectUpdatedItem();
     widget.controller.updateItem(savedItem);
 
@@ -498,6 +522,8 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     } else if (key == 'Customer Name *') {
       targetKey = _customerKey;
       targetFocus = _customerFocusNode;
+    } else if (key == 'Depatment Name' || key == 'department') {
+      targetFocus = _departmentFocusNode;
     } else if (key == 'Counter') {
       targetKey = _counterKey;
       targetFocus = _counterFocusNode;
@@ -532,9 +558,19 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
   }
 
   void _saveAndVerify() {
+    // Always preserve all currently entered fields as a draft in controller before validation
+    final candidate = _collectUpdatedItem();
+    final updated = candidate.record;
+    widget.controller.updateItem(candidate);
+
     final master = MasterDataService.instance;
     final cust = _customerController.text.trim();
     if (_selectedDepartment.isNotEmpty && !master.isDepartmentValid(_selectedDepartment, cust)) {
+      setState(() {
+        _hasValidated = true;
+        _invalidDepartment = true;
+      });
+      _scrollToAndFocusCustomField('Depatment Name');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Validation Error: Department "$_selectedDepartment" is not recognized in ManiFest.xlsx.'),
@@ -544,6 +580,11 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
       return;
     }
     if (_selectedCounter.isNotEmpty && !master.isCounterValid(_selectedCounter)) {
+      setState(() {
+        _hasValidated = true;
+        _invalidCounter = true;
+      });
+      _scrollToAndFocusCustomField('Counter');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Validation Error: Counter "$_selectedCounter" is not recognized in BookingCounterMast.xlsx.'),
@@ -553,6 +594,11 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
       return;
     }
     if (_selectedProductType.isNotEmpty && !_productTypeOptions.contains(_selectedProductType)) {
+      setState(() {
+        _hasValidated = true;
+        _invalidProductType = true;
+      });
+      _scrollToAndFocusCustomField('Product Type');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Validation Error: Product Type "$_selectedProductType" must be selected from allowed master options.'),
@@ -561,9 +607,6 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
       );
       return;
     }
-
-    final candidate = _collectUpdatedItem();
-    final updated = candidate.record;
 
     // Duplicate LR number check (excluding the currently edited item)
     final grnoField = candidate.resolveField('grno (*)').trim();
@@ -630,7 +673,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     checkStep2('cngr *', 'Consignor Name *', 'Consignor / Consignee', 1);
     checkStep2('cngrgstno *', 'Consignor GSTIN *', 'Consignor / Consignee', 1);
     checkStep2('cnge *', 'Consignee Name *', 'Consignor / Consignee', 1);
-    checkStep2('cngegstno *', 'Consignee GSTIN *', 'Consignor / Consignee', 1);
+    checkStep2('goods', 'Description of Goods *', 'Cargo Details', 2);
 
     void checkCustom(String val, String key, String label) {
       if (val.trim().isEmpty || val == '-' || val.toLowerCase() == 'null' || val.toLowerCase() == 'none') {
@@ -667,6 +710,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     }
 
     // Mark record as verified and clear any pending, cancelled, or stale export flags
+    _isReturning = true;
     updated['is_verified'] = 'true';
     updated.remove('pending_verification');
     updated.remove('is_cancelled');
@@ -697,14 +741,21 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     const brandNavy = Color(0xFF0F172A);
     const brandBlue = Color(0xFF0284C7);
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _saveCurrentStateAndReturn();
+        }
+      },
+      child: Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0.5,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: brandNavy),
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => _saveCurrentStateAndReturn(),
         ),
         title: const Text(
           'LR Customization & Driver Details',
@@ -805,7 +856,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
                           ),
                         ),
                         const SizedBox(height: 14),
-                        _buildLabel('Department'),
+                        _buildLabel('Department', showError: _hasValidated && _invalidDepartment),
                         KeyedSubtree(
                           key: const Key('selector_custom_department'),
                           child: InlineSearchableDropdownField(
@@ -822,6 +873,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
                             ),
                             decoration: _buildDropdownInputDecoration(
                               hintText: 'Search or Select Department from ManiFest',
+                              showError: _hasValidated && _invalidDepartment,
                             ),
                           ),
                         ),
@@ -834,7 +886,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
                       title: 'Counter & Vehicle Category',
                       icon: Icons.local_shipping_outlined,
                       children: [
-                        _buildLabel('Counter *', showError: _hasValidated && _selectedCounter.trim().isEmpty),
+                        _buildLabel('Counter *', showError: _hasValidated && (_selectedCounter.trim().isEmpty || _invalidCounter)),
                         KeyedSubtree(
                           key: _counterKey,
                           child: KeyedSubtree(
@@ -853,7 +905,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
                               ),
                               decoration: _buildDropdownInputDecoration(
                                 hintText: 'Search or Select Counter from Master',
-                                showError: _hasValidated && _selectedCounter.trim().isEmpty,
+                                showError: _hasValidated && (_selectedCounter.trim().isEmpty || _invalidCounter),
                               ),
                             ),
                           ),
@@ -971,7 +1023,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
                           ],
                         ),
                         const SizedBox(height: 14),
-                        _buildLabel('Product Type *', showError: _hasValidated && _selectedProductType.trim().isEmpty),
+                        _buildLabel('Product Type *', showError: _hasValidated && (_selectedProductType.trim().isEmpty || _invalidProductType)),
                         KeyedSubtree(
                           key: _productTypeKey,
                           child: KeyedSubtree(
@@ -990,7 +1042,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
                               ),
                               decoration: _buildDropdownInputDecoration(
                                 hintText: 'Search or Select Product Type',
-                                showError: _hasValidated && _selectedProductType.trim().isEmpty,
+                                showError: _hasValidated && (_selectedProductType.trim().isEmpty || _invalidProductType),
                               ),
                             ),
                           ),
@@ -1245,6 +1297,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
                                 onPressed: () async {
                                   final shouldCancel = await showCancelVerificationConfirmation(context);
                                   if (shouldCancel && context.mounted) {
+                                    _isReturning = true;
                                     Navigator.of(context).pop({'cancelled': true});
                                   }
                                 },
@@ -1306,6 +1359,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

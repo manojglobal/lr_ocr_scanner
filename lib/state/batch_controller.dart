@@ -1658,10 +1658,17 @@ bool _duplicateNoticePending = false;
     }
 
     // 8. Standardize date fields strictly to DD-MM-YYYY
-    for (final dk in ['grdt', 'grdt *', 'stockdt', 'Loading Start date *', 'invoiedt', 'Valid Upto', 'Valid Up to *', 'EwayBillDate', 'ewaybilldt']) {
+    for (final dk in ['grdt', 'grdt *', 'stockdt', 'Loading Start date *', 'invoiedt', 'Valid Up to *', 'EwayBillDate', 'ewaybilldt']) {
       if ((data[dk] ?? '').trim().isNotEmpty) {
         data[dk] = ExcelService.formatToDdMmYyyy(data[dk]);
       }
+    }
+    if (data.containsKey('Valid Upto') || data.containsKey('ValidUpto') || data.containsKey('validupto')) {
+      final rawEwbValid = data['Valid Upto'] ?? data['ValidUpto'] ?? data['validupto'] ?? data['ewb valid upto'] ?? data['ewb_valid_upto'] ?? '';
+      final cleanEwbValid = ExcelService.sanitizeEwbValidUpto(rawEwbValid);
+      data['Valid Upto'] = cleanEwbValid;
+      if (data.containsKey('ValidUpto')) data['ValidUpto'] = cleanEwbValid;
+      if (data.containsKey('validupto')) data['validupto'] = cleanEwbValid;
     }
 
     // 9. Mirror defaults for PickupPoint, DeliveryPoint & EwayBillDate

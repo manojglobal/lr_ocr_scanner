@@ -46,6 +46,7 @@ BatchItem createVerifiedItem({
       'Valid Up to *': '31/12/2030',
       'Loading Start date *': lrDate,
       'freight  *': '15000',
+      'goods': 'Ayurvedic Medicine',
     },
   );
 }

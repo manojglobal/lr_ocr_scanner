@@ -417,10 +417,20 @@ class ExcelGeneratedScreen extends StatelessWidget {
     }
     if (field.key == 'goods') {
       final gRaw = (rec['goods'] ?? rec['Goods'] ?? '').trim();
-      return MasterDataService.instance.matchValidGoods(gRaw) ?? '';
+      final isManualGoods = rec['_goods_manual'] == 'true' || rec['is_verified'] == 'true';
+      final matchedG = MasterDataService.instance.matchValidGoods(gRaw);
+      return (matchedG != null && matchedG.isNotEmpty) ? matchedG : (isManualGoods ? gRaw : '');
     }
     if (field.key == 'Vehicle Type *') {
       return (rec['VehicleTypeName'] ?? rec['Vehicle Type *'] ?? rec['Vehicle Type'] ?? rec['vehtype'] ?? '').trim();
+    }
+    if (field.key == 'Valid Upto') {
+      final ewbRaw = (rec['Valid Upto'] ?? rec['ValidUpto'] ?? rec['validupto'] ?? rec['ewb valid upto'] ?? rec['ewb_valid_upto'] ?? '').trim();
+      return ExcelService.sanitizeEwbValidUpto(ewbRaw);
+    }
+    if (field.key == 'Valid Up to *') {
+      final dlRaw = (rec['DrivingValidUpto'] ?? rec['Valid Up to *'] ?? rec['Valid Up to'] ?? rec['valid_up_to'] ?? rec['dl_valid_till'] ?? rec['license_valid'] ?? rec['valid_upto'] ?? '').trim();
+      return dlRaw.isNotEmpty ? ExcelService.formatToDdMmYyyy(dlRaw) : '';
     }
 
     if (rec.containsKey(field.key) && rec[field.key]!.trim().isNotEmpty) {

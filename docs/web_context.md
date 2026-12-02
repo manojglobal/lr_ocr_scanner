@@ -1,5 +1,5 @@
 # OCR to Excel: Web Component Context & Architecture Guide
-> **Updated: November 24, 2026** — Reflects the **52-column [`Customer_Master_GTInfiniti-Consignment_Entry.xlsx`](Customer_Master_GTInfiniti-Consignment_Entry.xlsx)** schema (`PickupPoint`, `DeliveryPoint`, `EwayBillDate`), 3-step global flow bar, disabled `driver_master.json` auto-fill, Web-only Unicharm default `Customer = "Global Marketing"` (`client_source="web"`), and Web-specific Excel export rules (`Branch` lookup from `BookingCounterMast.xlsx`, blank `CustomerRefcode`/`staxpaidby`/`DeliveryType`).
+> **Updated: December 2, 2026** — Reflects the **52-column [`Customer_Master_GTInfiniti-Consignment_Entry.xlsx`](Customer_Master_GTInfiniti-Consignment_Entry.xlsx)** schema (`PickupPoint`, `DeliveryPoint`, `EwayBillDate`), 3-step global flow bar, inline live searchable dropdowns (`bindSearchableDropdownWeb()`), Save & Verify input preservation across validation failures and Back/tab navigation (`syncCustomizationFormToActiveItem()`, `skipPopulate: true`), optional `Consignee GSTIN` (format-validated if non-empty), mandatory `Description of Goods *` (`Goods`), strict calendar-validated `E-Way Bill Valid Upto` (`sanitizeEwbValidUptoWeb()` / backend `_sanitize_ewb_valid_upto()`) decoupled from Driver `Valid Up to *`, disabled `driver_master.json` auto-fill, Web-only Unicharm default `Customer = "Global Marketing"` (`client_source="web"`), and Web-specific Excel export rules (`Branch` lookup from `BookingCounterMast.xlsx`, blank `CustomerRefcode`/`staxpaidby`/`DeliveryType`).
 
 ---
 
@@ -45,16 +45,17 @@ The Web Studio organizes operations across `.screen-view` views and modals, coor
 
 ### Screen 4: Split-Screen 4-Tab Consignment Editor (`#screen4_edit`) & Master Verification (`#screen4b_customization`)
 * **Screen 4 (`#screen4_edit`)**: Left pane shows zoomable/rotatable/paginated LR document preview; right pane provides **4 categorized tabs**:
-  * **Tab 1 — Basic Details (`basic`)**: LR No (`edit_grno`), LR Date (`edit_grdt`), Customer Name (`edit_customer` — defaults to `"Global Marketing"` on Unicharm LRs), Origin (`edit_org`), Destination (`edit_dest`), Pickup Point (`edit_pickup_point`), Delivery Point (`edit_delivery_point`), Vehicle No (`edit_vehno`), Vehicle Type (`edit_vehtype`).
-  * **Tab 2 — Consignor / Consignee (`parties`)**: Consignor (`edit_cngr` — preserved intact, e.g., `"UNICHARM INDIA PVT. LTD., ..."`), Consignor GSTIN (`edit_cngrgst`), Consignee (`edit_cnge`), Consignee GSTIN (`edit_cngegst`).
-  * **Tab 3 — Cargo Details (`goods`)**: Goods (`edit_goods`, validated/filtered against `GoodsMaster.xlsx`), Packages (`edit_pkgs`), Packing (`edit_packing`), Actual Weight (`edit_aweight`), Charged Weight (`edit_cweight`), Private Mark (`edit_pmark` forced blank), Declared Value (`edit_valgoods`).
-  * **Tab 4 — Other Details (`other`)**: Product Code (`edit_productcode`), E-Way Bill No (`edit_eway`), E-Way Bill Date (`edit_ewaybilldt`), Valid Upto (`edit_validupto`), Invoice No (`edit_invno`), Invoice Date (`edit_invdt`), GR Type (`edit_grtype`), Other Charges (`edit_oamount`).
+  * **Tab 1 — Basic Details (`basic`)**: LR No (`edit_grno`), LR Date (`edit_grdt`), E-Way Bill Date (`edit_ewaybilldt`), Customer Name (`edit_customer` inline live searchable dropdown — defaults to `"Global Marketing"` on Unicharm LRs), Origin (`edit_org`), Destination (`edit_dest`), Pickup Point (`edit_pickup_point`), Delivery Point (`edit_delivery_point`), Vehicle No (`edit_vehno`), Vehicle Type (`edit_vehtype` inline live searchable dropdown).
+  * **Tab 2 — Consignor / Consignee (`parties`)**: Consignor (`edit_cngr` — preserved intact, e.g., `"UNICHARM INDIA PVT. LTD., ..."`), Consignor GSTIN (`edit_cngrgst` *), Consignee (`edit_cnge`), Consignee GSTIN (`edit_cngegst` — **optional**; still 15-character format-validated if non-empty).
+  * **Tab 3 — Cargo Details (`goods`)**: Description of Goods * (`edit_goods` **mandatory** inline live searchable dropdown, validated/filtered against `GoodsMaster.xlsx`, with `_goods_manual` flag preserving manual user edits), Packages (`edit_pkgs`), Packing (`edit_packing`), Actual Weight (`edit_aweight`), Charged Weight (`edit_cweight`), Private Mark (`edit_pmark` forced blank), Declared Value (`edit_valgoods`).
+  * **Tab 4 — Other Details (`other`)**: Product Code (`edit_productcode`), E-Way Bill No (`edit_eway`), E-Way Bill Valid Upto (`edit_validupto` — strictly calendar-validated via `sanitizeEwbValidUptoWeb()`; empty if missing/invalid, decoupled from Driver DL `Valid Up to *`), Invoice No (`edit_invno`), Invoice Date (`edit_invdt`), Freight Term (`edit_grtype`), Other Charges (`edit_oamount`).
 * **Screen 4b (`#screen4b_customization`)**: Master Data & Driver verification:
-  * **Customer & Department**: Autocompleted/validated case-insensitively for Customer and strictly for Department against [`docs/ManiFest.xlsx`](ManiFest.xlsx) (so `"Global Marketing"` resolves `"GLOBAL MARKETING"` departments cleanly).
-  * **Counter * (`#custom_counter`)**: Populated and validated strictly against Column 1 (`Counter Name`) of [`docs/BookingCounterMast.xlsx`](BookingCounterMast.xlsx) via `/api/master/counters`.
+  * **Customer & Department**: Inline live searchable dropdowns (`custom_customer`, `custom_dept`) autocompleted/validated case-insensitively for Customer and strictly for Department against [`docs/ManiFest.xlsx`](ManiFest.xlsx) (so `"Global Marketing"` resolves `"GLOBAL MARKETING"` departments cleanly).
+  * **Counter * (`#custom_counter`)**: Inline live searchable dropdown populated and validated strictly against Column 1 (`Counter Name`) of [`docs/BookingCounterMast.xlsx`](BookingCounterMast.xlsx) via `/api/master/counters`.
   * **Freight Charge ***: Mandatory manual numeric input.
-  * **Product Type**: `Surface-FTL` (default), `Surface-PTL`, `Global-TT`, `Global-MT`, `AIR` (kept separate from `productcode`).
-  * **Driver Fields**: `autoFetchAndFillMasterDriverWeb()` is **disabled** (`driver_master.json` auto-fill is turned off) — driver fields remain empty unless extracted directly from the uploaded LR/DL packet or entered manually.
+  * **Product Type * (`#custom_product_type`)**: Inline live searchable dropdown with `Surface-FTL` (default), `Surface-PTL`, `Global-TT`, `Global-MT`, `AIR` (kept separate from `productcode`).
+  * **Driver Fields**: `autoFetchAndFillMasterDriverWeb()` is **disabled** (`driver_master.json` auto-fill is turned off) — driver fields remain empty unless extracted directly from the uploaded LR/DL packet or entered manually. Driver DL `Valid Up to *` (`custom_license_valid`) is strictly separated from E-Way Bill `Valid Upto` (`edit_validupto`).
+  * **Save & Verify Preservation & Selective Highlights**: Failing Save & Verify syncs Step 2 and Screen 4b inputs first (`syncCustomizationFormToActiveItem()` / `syncEditFormToActiveItem()`), preserves all entered values across modal close, Back (`handleCustomizationBackToScanData()` / `handleEditBack()`), and tab jumps (`navigateTo('screen4_edit', { skipPopulate: true })`), and highlights only empty/invalid fields (`STEP2_INPUT_CONFIG`, `CUSTOMIZATION_INPUT_CONFIG`, `BNF_MANDATORY_FIELDS`).
 
 ### Screen 5: Verified LR Summary (`#screen5_verified`)
 * Confirmation badge and summary card (`v_grno`, `v_veh`, `v_cust`, `v_dept`, `v_counter` showing the Counter name, `v_driver`, `v_mobile`, `v_vehcat`, `v_from`, `v_to`, `v_pkgs`, `v_wt`, `v_val`, `v_created_at`).
@@ -108,6 +109,10 @@ The Web Studio previews and exports **52 columns** matching [`docs/Customer_Mast
    - Non-web / Android requests (`web_mode=False`) continue using their existing defaults unchanged.
 4. **52-Column GTInfiniti Fields (`PickupPoint`, `DeliveryPoint`, `EwayBillDate`)**:
    - `PickupPoint` (Col 11) defaults from `Origen` (`orgrefcode`); `DeliveryPoint` (Col 12) defaults from `Destination` (`destrefcode`); `EwayBillDate` (Col 47) defaults from `GrDate` (`grdt *`) in `DD-MM-YYYY` format.
+5. **Mandatory Rules, Consignee GSTIN & E-Way Bill `ValidUpto` Separation**:
+   - **Mandatory (`BNF_MANDATORY_FIELDS`)**: Includes `'Goods'` (`Description of Goods *`) and excludes `'ConsigneeGST'`.
+   - **Consignee GSTIN (`ConsigneeGST` / `edit_cngegst`)**: Optional; never blocks empty Save & Verify or backend export (`_validate_export_docs`), while preserving non-empty values and validating 15-character GSTIN format when provided.
+   - **E-Way Bill `ValidUpto` (`edit_validupto`)**: Filtered strictly through `sanitizeEwbValidUptoWeb()` and backend `_sanitize_ewb_valid_upto()` (leaving missing/invalid/placeholder values empty without affecting other date fields) and isolated from Driver `Valid Up to *` / `DrivingValidUpto`.
 
 ---
 
@@ -143,7 +148,11 @@ The Web Studio previews and exports **52 columns** matching [`docs/Customer_Mast
 * **`getBranchNameForCounterWeb(counterName)`**: Resolves `Branch Name` from `masterBookingCounterRecords` (`docs/BookingCounterMast.xlsx`) for a given Counter.
 * **`getBnfFieldValue(data, fieldKey)`**: Maps item data into `BNF_49_COLUMNS` (`BNF_52_COLUMNS`), resolving `Branch` from the Counter, preserving `Countername`, defaulting `PickupPoint`/`DeliveryPoint`/`EwayBillDate`, and returning `''` for `CustomerRefcode`, `staxpaidby`, and `DeliveryType`.
 * **`enrichExtractedResultWeb(result)`**: Post-processes `/extract-handwriting` responses (normalizes Unicharm Customer to `'Global Marketing'`, runs `autoDetectDepartmentWeb`, populates `Counter`, sets `Branch`/`branchrefcode` via `getBranchNameForCounterWeb`, fills `PickupPoint`/`DeliveryPoint`/`EwayBillDate`, forces `custrefcode`/`staxpaidby`/`dlvtype` to `''`).
-* **`handleCustomizationBackToScanData()` & `saveAndVerifyFromCustomization()`**: Persist `Counter` (`counterVal`), update `Branch`/`branchrefcode` via `getBranchNameForCounterWeb(counterVal)`, validate Customer/Department case-insensitively against `masterCustomersMapping` (`ManiFest.xlsx`) and strict Counter strings, and keep `custrefcode`/`staxpaidby`/`dlvtype` empty.
+* **`bindSearchableDropdownWeb(...)` / `initSearchableDropdownsWeb()` / `selectSearchableOptionWeb(...)`**: Powers inline live-filtering dropdowns directly inside the input field (without a separate search button) across `edit_customer`, `edit_vehtype`, `edit_goods`, `custom_customer`, `custom_dept`, `custom_counter`, `custom_product_type`, and `filterCustomer`.
+* **`sanitizeEwbValidUptoWeb(val)`**: Strictly validates E-Way Bill `Valid Upto` calendar dates (`2000..2100`, rejecting placeholders like `N/A`/`-` and rollover dates like `31/02/2026`) to `DD-MM-YYYY` or `''`, without altering `formatDdMmYyyyWeb(val)` for other date fields; kept strictly isolated from Driver DL `valid_upto` / `DrivingValidUpto`.
+* **`navigateTo(screenId, options = {})`**: Supports `{ skipPopulate: true }` (used by `handleInvalidVerifyAndSave()`) so jumping back from Screen 4b to fix an empty/invalid Step 2 field preserves user-entered form data.
+* **`syncEditFormToActiveItem()` & `syncCustomizationFormToActiveItem()`**: Synchronize all Step 2 and Screen 4b form values (including `_goods_manual`, optional `edit_cngegst`, sanitized `edit_validupto`, and Driver DL `custom_license_valid`) to `activeItem.data` before navigation or validation checks.
+* **`handleCustomizationBackToScanData()` & `saveAndVerifyFromCustomization()`**: Sync customization state before returning or validating, enforce `BNF_MANDATORY_FIELDS` (mandatory `Goods`, optional `ConsigneeGST` with non-empty 15-char format check), persist `Counter` (`counterVal`), update `Branch`/`branchrefcode` via `getBranchNameForCounterWeb(counterVal)`, validate Customer/Department case-insensitively against `masterCustomersMapping` (`ManiFest.xlsx`) and strict Counter strings, keep `custrefcode`/`staxpaidby`/`dlvtype` empty, and apply selective red highlights only to missing/invalid inputs.
 * **`autoFetchAndFillMasterDriverWeb()`**: Intentionally no-op (`driver_master.json` auto-fill disabled).
 * **`executeGenerateExcel()`**: Applies `normalizeUnicharmCustomerWeb`, sends `client_source: 'web'` and sanitized doc copies to `POST /api/export-excel-meta`, then triggers browser `.xlsx` download.
 * **`downloadAllMyExportedLrs()`**: Triggers consolidated download via `/api/export-audit/download-all?mobile=...&client_source=web`.
@@ -151,7 +160,7 @@ The Web Studio previews and exports **52 columns** matching [`docs/Customer_Mast
 
 ---
 
-## 7. Running the Web Component Locally
+## 7. Running & Testing the Web Component Locally
 
 From the project root (`ocr_to_excel`):
 ```cmd
@@ -162,3 +171,10 @@ or
 .venv\Scripts\python.exe main.py
 ```
 Then open `http://127.0.0.1:8000` (or `http://<LAN_IP>:8000` from another device on the LAN).
+
+### Key Backend & Web Verification Tests
+```bash
+python -m unittest -v backend/test_save_verify_and_field_fixes.py backend/test_web_fixes.py backend/test_three_fixes_backend.py backend/test_four_requirements_backend.py
+```
+* [`backend/test_save_verify_and_field_fixes.py`](../backend/test_save_verify_and_field_fixes.py): Verifies `_sanitize_ewb_valid_upto`, `_format_date_ddmmyyyy` preservation, Driver DL vs E-Way Bill isolation across OCR canonicalization & Excel rows, optional Consignee GSTIN + mandatory Goods, 52-column export preservation, and Web `index.html` validation/preservation hooks.
+* [`backend/test_web_fixes.py`](../backend/test_web_fixes.py): Verifies Web-only Unicharm `"Global Marketing"` rules, `Branch` counter lookup, inline searchable dropdowns, and `/extract-handwriting` + workbook generation.

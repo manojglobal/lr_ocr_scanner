@@ -1024,7 +1024,7 @@
 
               <div>
 
-                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Consignee GSTIN *</label>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Consignee GSTIN</label>
 
                 <input type="text" id="edit_cngegst" onkeydown="if(event.key===' ')event.preventDefault();" oninput="this.value=this.value.replace(/\s+/g,'').toUpperCase();" onpaste="setTimeout(()=>{this.value=this.value.replace(/\s+/g,'').toUpperCase();},0);" class="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
 
@@ -1042,7 +1042,7 @@
 
               <div class="sm:col-span-2 relative">
 
-                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Description of Goods</label>
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Description of Goods *</label>
 
                 <div class="relative">
 
@@ -3617,7 +3617,7 @@
       'Consignor',
       'ConsignorGST',
       'Consignee',
-      'ConsigneeGST',
+      'Goods',
       'VehicleNo',
       'VehicleTypeName',
       'DriverName',
@@ -3674,6 +3674,51 @@
       }
 
       return s;
+    }
+
+    function sanitizeEwbValidUptoWeb(val) {
+      if (val === null || val === undefined) return '';
+      const raw = String(val).trim();
+      if (!raw) return '';
+      const lowRaw = raw.toLowerCase();
+      if (['none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--', 'invalid', 'tbd'].includes(lowRaw)) return '';
+
+      const s = raw.replace(/T\d{2}:.*$/, '').replace(/\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?.*$/, '').trim();
+      if (!s) return '';
+
+      const makeValidDdMmYyyy = (dNum, mNum, yNum) => {
+        if (!Number.isInteger(dNum) || !Number.isInteger(mNum) || !Number.isInteger(yNum)) return '';
+        let y = yNum;
+        if (y < 100) y += 2000;
+        if (y < 2000 || y > 2100 || mNum < 1 || mNum > 12 || dNum < 1 || dNum > 31) return '';
+        const dt = new Date(y, mNum - 1, dNum);
+        if (dt.getFullYear() !== y || dt.getMonth() !== mNum - 1 || dt.getDate() !== dNum) return '';
+        return `${String(dNum).padStart(2, '0')}-${String(mNum).padStart(2, '0')}-${y}`;
+      };
+
+      const mDd = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$/);
+      if (mDd) {
+        return makeValidDdMmYyyy(parseInt(mDd[1], 10), parseInt(mDd[2], 10), parseInt(mDd[3], 10));
+      }
+
+      const months = {
+        'jan': 1, 'feb': 2, 'mar': 3, 'apr': 4, 'may': 5, 'jun': 6,
+        'jul': 7, 'aug': 8, 'sep': 9, 'oct': 10, 'nov': 11, 'dec': 12
+      };
+      const mMon = s.match(/^(\d{1,2})[\s\-\/.]([a-zA-Z]{3,9})[\s\-\/.](\d{2,4})$/);
+      if (mMon) {
+        const mo = months[mMon[2].toLowerCase().slice(0, 3)];
+        if (mo) {
+          return makeValidDdMmYyyy(parseInt(mMon[1], 10), mo, parseInt(mMon[3], 10));
+        }
+      }
+
+      const mIso = s.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})$/);
+      if (mIso) {
+        return makeValidDdMmYyyy(parseInt(mIso[3], 10), parseInt(mIso[2], 10), parseInt(mIso[1], 10));
+      }
+
+      return '';
     }
 
     function getBnfFieldValue(data, fieldKey) {
@@ -3807,9 +3852,10 @@
           const ewd = data['EwayBillDate'] || data['ewaybilldate'] || data['ewaybilldt'] || data['eway_bill_date'] || data['E-Way Bill Date'] || data['GrDate'] || data['grdt *'] || data['grdt'] || data['date'] || '';
           return ewd ? formatDdMmYyyyWeb(ewd) : '';
         }
-        case 'ValidUpto':
-          fieldKey = 'Valid Upto';
-          break;
+        case 'ValidUpto': {
+          const vuRaw = data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '';
+          return sanitizeEwbValidUptoWeb(vuRaw);
+        }
         case 'InvoiceNo':
           fieldKey = 'invoiceno';
           break;
@@ -3823,11 +3869,17 @@
           return data['viaborder'] || '';
       }
 
-      if (fieldKey === 'grdt *' || fieldKey === 'grdt' || fieldKey === 'stockdt ' || fieldKey === 'stockdt' || fieldKey === 'Loading Start date *' || fieldKey === 'invoiedt' || fieldKey === 'Valid Upto' || fieldKey === 'Valid Up to *') {
+      if (fieldKey === 'grdt *' || fieldKey === 'grdt' || fieldKey === 'stockdt ' || fieldKey === 'stockdt' || fieldKey === 'Loading Start date *' || fieldKey === 'invoiedt' || fieldKey === 'Valid Up to *') {
 
         const rawDate = data[fieldKey] || (fieldKey.includes('grdt') ? (data['grdt'] || data['grdt *'] || data['date']) : '');
 
         if (rawDate) return formatDdMmYyyyWeb(rawDate);
+
+      }
+
+      if (fieldKey === 'Valid Upto') {
+
+        return sanitizeEwbValidUptoWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
 
       }
 
@@ -3929,7 +3981,7 @@
 
         const startStr = data['grdt *'] || data['grdt'] || data['stockdt'] || data['stockdt '] || '';
 
-        const endStr = data['Valid Upto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || '';
+        const endStr = sanitizeEwbValidUptoWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
 
         if (startStr && endStr) {
 
@@ -3981,7 +4033,7 @@
 
       if (fieldKey === 'Loading Start date *') return data['Loading Start date *'] || data['grdt'] || data['date'] || '';
 
-      if (fieldKey === 'Valid Upto') return data['Valid Upto'] || data['validupto'] || '';
+      if (fieldKey === 'Valid Upto') return sanitizeEwbValidUptoWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
 
       if (fieldKey === 'stockdt ' || fieldKey === 'stockdt') return data['stockdt '] || data['stockdt'] || data['grdt'] || '';
 
@@ -4003,7 +4055,7 @@
 
       if (fieldKey === 'Liscense No *' || fieldKey === 'License No *') return data['Liscense No *'] || data['License No'] || data['license_no'] || '';
 
-      if (fieldKey === 'Valid Up to *' || fieldKey === 'Valid Up to') return data['Valid Up to *'] || data['Valid Up to'] || data['valid_upto'] || '';
+      if (fieldKey === 'Valid Up to *' || fieldKey === 'Valid Up to') return data['Valid Up to *'] || data['Valid Up to'] || data['valid_up_to'] || data['dl_valid_till'] || data['license_valid'] || '';
 
       if (fieldKey === 'invoiceno') return data['invoiceno'] || data['Invoice No'] || data['invoice_no'] || '';
 
@@ -6095,15 +6147,31 @@
 
         if (screenId === 'screen4_edit') {
 
-          populateEditForm(activeItem, { skipPreview: true });
+          if (!options || !options.skipPopulate) {
 
-          populateCustomizationForm(activeItem);
+            populateEditForm(activeItem, { skipPreview: true });
+
+            populateCustomizationForm(activeItem);
+
+          } else {
+
+            highlightEmptyFieldsStep2();
+
+          }
 
           switchTab((options && options.tab) || 'basic');
 
         } else {
 
-          populateCustomizationForm(activeItem);
+          if (!options || !options.skipPopulate) {
+
+            populateCustomizationForm(activeItem);
+
+          } else {
+
+            highlightEmptyCustomizationFields();
+
+          }
 
         }
 
@@ -10035,10 +10103,15 @@
         result.data['DeliveryPoint'] = destCity;
       }
 
-      for (const dk of ['grdt', 'grdt *', 'stockdt', 'Loading Start date *', 'invoiedt', 'ewaybilldt', 'EwayBillDate', 'Valid Upto', 'Valid Up to *']) {
+      for (const dk of ['grdt', 'grdt *', 'stockdt', 'Loading Start date *', 'invoiedt', 'ewaybilldt', 'EwayBillDate', 'Valid Up to *']) {
         if (result.data[dk]) {
           result.data[dk] = formatDdMmYyyyWeb(result.data[dk]);
         }
+      }
+      if ('Valid Upto' in result.data || 'validupto' in result.data || 'ewb valid upto' in result.data || 'ewb_valid_upto' in result.data || 'e-way bill valid upto' in result.data) {
+        const cleanEwbValid = sanitizeEwbValidUptoWeb(result.data['Valid Upto'] || result.data['validupto'] || result.data['ewb valid upto'] || result.data['ewb_valid_upto'] || result.data['e-way bill valid upto'] || '');
+        result.data['Valid Upto'] = cleanEwbValid;
+        if ('validupto' in result.data) result.data['validupto'] = cleanEwbValid;
       }
       const grdtDefault = result.data['grdt'] || result.data['grdt *'] || result.data['stockdt'] || '';
       if (!result.data['ewaybilldt'] && !result.data['EwayBillDate'] && grdtDefault) {
@@ -10525,7 +10598,7 @@
 
           masterGoodsList = dGoods.goods;
 
-          if (activeItem && activeItem.data) {
+          if (activeItem && activeItem.data && activeItem.data['_goods_manual'] !== 'true') {
             const curG = (activeItem.data['goods'] || activeItem.data['Goods'] || '').trim();
             if (curG && masterGoodsList.length > 0) {
               const mG = masterGoodsList.find(g => g.trim().toLowerCase() === curG.toLowerCase());
@@ -11008,8 +11081,10 @@
         { textId: 'custom_license_valid', pickerId: 'custom_license_valid_picker', onAfterChange: () => {
           const el = document.getElementById('custom_license_valid');
           if (el && activeItem && activeItem.data) {
-            activeItem.data['Valid Up to *'] = el.value.trim();
-            activeItem.data['valid_upto'] = el.value.trim();
+            const val = el.value.trim();
+            activeItem.data['Valid Up to *'] = val;
+            activeItem.data['valid_up_to'] = val;
+            activeItem.data['dl_valid_till'] = val;
           }
         } },
       ];
@@ -11169,11 +11244,11 @@
 
       { id: 'edit_cnge', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Consignee Name *', required: true },
 
-      { id: 'edit_cngegst', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Consignee GSTIN *', required: true },
+      { id: 'edit_cngegst', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Consignee GSTIN', required: false },
 
       // Tab 3: Cargo Details
 
-      { id: 'edit_goods', tab: 'goods', tabLabel: 'Cargo Details', label: 'Goods Description', required: false },
+      { id: 'edit_goods', tab: 'goods', tabLabel: 'Cargo Details', label: 'Description of Goods *', required: true },
 
       { id: 'edit_pkgs', tab: 'goods', tabLabel: 'Cargo Details', label: 'Packages', required: false },
 
@@ -11210,6 +11285,8 @@
     const CUSTOMIZATION_INPUT_CONFIG = [
 
       { id: 'custom_customer', label: 'Customer Name *', required: true },
+
+      { id: 'custom_dept', label: 'Department Name', required: false },
 
       { id: 'custom_counter', label: 'Counter *', required: true },
 
@@ -11570,21 +11647,26 @@
 
         if (first.screen === 'step2') {
 
-          // If currently on Customization Screen (Screen 4b), return to Step 2
+          // If currently on Customization Screen (Screen 4b), preserve all entered inputs and return to Step 2
 
           const customScreen = document.getElementById('screen4b_customization');
 
           if (customScreen && customScreen.style.display !== 'none' && !customScreen.hidden) {
 
-            handleCustomizationBackToScanData();
+            if (typeof syncCustomizationFormToActiveItem === 'function') {
+              syncCustomizationFormToActiveItem();
+            }
+            if (typeof syncEditFormToActiveItem === 'function') {
+              syncEditFormToActiveItem();
+            }
+
+            navigateTo('screen4_edit', { tab: first.tab || 'basic', skipPopulate: true });
 
           } else {
 
-            navigateTo('screen4_edit');
+            navigateTo('screen4_edit', { tab: first.tab || 'basic', skipPopulate: true });
 
           }
-
-
 
           // Switch to the specific tab containing the first empty field
 
@@ -11594,9 +11676,11 @@
 
           }
 
+          highlightEmptyFieldsStep2();
+
         } else if (first.screen === 'custom') {
 
-          // If currently on Step 2, open customization screen
+          // If currently on Step 2, open customization screen without discarding entered values
 
           const editScreen = document.getElementById('screen4_edit');
 
@@ -11606,9 +11690,13 @@
 
           } else {
 
-            navigateTo('screen4b_customization');
+            // Already on Screen 4b: do NOT re-populate over entered fields
+
+            navigateTo('screen4b_customization', { skipPopulate: true });
 
           }
+
+          highlightEmptyCustomizationFields();
 
         }
 
@@ -11754,15 +11842,16 @@
 
 
 
-      // Tab 3: Cargo Details (Leave Goods blank if extracted value does not match GoodsMaster source data)
+      // Tab 3: Cargo Details (Leave raw OCR Goods blank if unmatched in GoodsMaster, but ALWAYS preserve manually entered Goods)
       let currentGoods = (d['goods'] || d['Goods'] || '').trim();
+      const isGoodsManual = d['_goods_manual'] === 'true';
       if (currentGoods && Array.isArray(masterGoodsList) && masterGoodsList.length > 0) {
         const matchedGoods = masterGoodsList.find(g => g.trim().toLowerCase() === currentGoods.toLowerCase());
         if (matchedGoods) {
           currentGoods = matchedGoods;
           d['goods'] = matchedGoods;
           d['Goods'] = matchedGoods;
-        } else {
+        } else if (!isGoodsManual) {
           currentGoods = '';
           d['goods'] = '';
           d['Goods'] = '';
@@ -11776,7 +11865,7 @@
 
       setVal('edit_aweight', d['bookedaweight'] || d['stockaweight'] || d['weight'] || '');
 
-      setVal('edit_cweight', d['bookedcweight'] || d['stockcweight'] || d['bookedaweight'] || '');
+      setVal('edit_cweight', ('bookedcweight' in d) ? d['bookedcweight'] : (d['stockcweight'] || d['bookedaweight'] || ''));
 
       setVal('edit_pmark', '');
 
@@ -11792,11 +11881,11 @@
 
       setVal('edit_eway', d['ewaybillno'] || '');
 
-      setVal('edit_validupto', formatDdMmYyyyWeb(d['Valid Upto'] || d['valid_upto'] || ''));
+      setVal('edit_validupto', sanitizeEwbValidUptoWeb(d['Valid Upto'] || d['ValidUpto'] || d['validupto'] || d['ewb valid upto'] || d['ewb_valid_upto'] || d['e-way bill valid upto'] || ''));
 
       setVal('edit_invno', d['invoiceno'] || '');
 
-      setVal('edit_invdt', formatDdMmYyyyWeb(d['invoiedt'] || d['grdt'] || ''));
+      setVal('edit_invdt', formatDdMmYyyyWeb(('invoiedt' in d) ? d['invoiedt'] : (d['grdt'] || '')));
 
       setVal('edit_grtype', d['grtype(Don’t know)'] || d['grtype'] || '');
 
@@ -12918,6 +13007,10 @@
 
     function handleEditBack() {
 
+      if (typeof syncEditFormToActiveItem === 'function') {
+        syncEditFormToActiveItem();
+      }
+
       const idx = EDIT_TABS.indexOf(currentEditTab);
 
       if (idx > 0) {
@@ -13045,7 +13138,8 @@
 
       const awVal = document.getElementById('edit_aweight')?.value.trim() || '';
 
-      const cwVal = document.getElementById('edit_cweight')?.value.trim() || awVal;
+      const cwEl = document.getElementById('edit_cweight');
+      const cwVal = cwEl ? cwEl.value.trim() : '';
 
       const pmVal = document.getElementById('edit_pmark')?.value.trim() || '';
 
@@ -13053,6 +13147,11 @@
 
       d['goods'] = goodsVal;
       d['Goods'] = goodsVal;
+      if (goodsVal) {
+        d['_goods_manual'] = 'true';
+      } else {
+        delete d['_goods_manual'];
+      }
 
       d['bookedpckgs'] = pkgsVal;
 
@@ -13060,7 +13159,7 @@
 
       d['bookedaweight'] = awVal;
 
-      d['bookedcweight'] = cwVal;
+      d['bookedcweight'] = cwEl ? cwVal : (d['bookedcweight'] || awVal);
 
       d['pmark'] = '';
       d['PMark'] = '';
@@ -13084,11 +13183,96 @@
 
       d['ewaybillno'] = document.getElementById('edit_eway').value.trim();
 
-      d['Valid Upto'] = document.getElementById('edit_validupto').value.trim();
+      const validUptoEl = document.getElementById('edit_validupto');
+      const rawEwbValid = validUptoEl ? validUptoEl.value.trim() : '';
+      const cleanEwbValid = sanitizeEwbValidUptoWeb(rawEwbValid);
+      if (validUptoEl && rawEwbValid && !cleanEwbValid) {
+        validUptoEl.value = '';
+      }
+      d['Valid Upto'] = cleanEwbValid;
+      d['validupto'] = cleanEwbValid;
 
       d['grtype(Don’t know)'] = document.getElementById('edit_grtype').value.trim();
 
       d['oamount'] = document.getElementById('edit_oamount').value.trim();
+
+    }
+
+    function syncCustomizationFormToActiveItem() {
+
+      if (!activeItem) return;
+
+      if (!activeItem.data) activeItem.data = {};
+
+      const d = activeItem.data;
+
+      const custInput = document.getElementById('custom_customer');
+      const custVal = custInput ? custInput.value.trim() : (d['Customer Name *'] || '');
+      const editCustEl = document.getElementById('edit_customer');
+      if (editCustEl && custVal !== undefined) editCustEl.value = custVal;
+
+      const deptEl = document.getElementById('custom_dept');
+      const deptVal = deptEl ? deptEl.value : (d['Depatment Name'] || d['department'] || '');
+
+      const counterEl = document.getElementById('custom_counter');
+      const counterVal = counterEl ? counterEl.value : (d['Counter'] || d['Counter name'] || d['counter'] || '');
+
+      const vehCatEl = document.getElementById('custom_veh_category');
+      const rawVehCat = vehCatEl ? vehCatEl.value.trim() : (d['Vehicle Category'] || 'Market');
+      const vehCatVal = rawVehCat ? (rawVehCat.charAt(0).toUpperCase() + rawVehCat.slice(1).toLowerCase()) : '';
+
+      const frtEl = document.getElementById('custom_freight');
+      const frtVal = frtEl ? frtEl.value.trim() : (d['freight  *'] || d['freight'] || '');
+
+      const prodTypeEl = document.getElementById('custom_product_type');
+      const prodTypeVal = prodTypeEl ? prodTypeEl.value.trim() : (d['product_type'] || 'Surface-FTL');
+
+      const drvNameVal = document.getElementById('custom_driver_name')?.value.trim() ?? (d['Driver Name *'] || '');
+      const drvMobVal = document.getElementById('custom_driver_mobile')?.value.trim() ?? (d['Mobile no   *'] || '');
+      const drvLicVal = document.getElementById('custom_license_no')?.value.trim() ?? (d['Liscense No *'] || '');
+      const drvValVal = document.getElementById('custom_license_valid')?.value.trim() ?? (d['Valid Up to *'] || '');
+
+      d['Customer Name *'] = custVal;
+      d['Customer Name'] = custVal;
+      d['Customer'] = custVal;
+      d['customer'] = custVal;
+
+      d['Depatment Name'] = deptVal;
+      d['department'] = deptVal;
+
+      d['Counter'] = counterVal;
+      d['Counter name'] = counterVal;
+      d['counter'] = counterVal;
+
+      const resolvedBranch = getBranchNameForCounterWeb(counterVal);
+      d['Branch'] = resolvedBranch;
+      d['branchrefcode'] = resolvedBranch;
+
+      d['Vehicle Category'] = vehCatVal;
+      d['Vehicle Category *'] = vehCatVal;
+      const actualVehType = document.getElementById('edit_vehtype')?.value.trim() || d['Vehicle Type *'] || d['VehicleTypeName'] || '';
+      d['Vehicle Type *'] = actualVehType;
+      d['VehicleTypeName'] = actualVehType;
+      d['Vehicle Type'] = actualVehType;
+
+      d['freight  *'] = frtVal;
+      d['freight'] = frtVal;
+
+      d['product_type'] = prodTypeVal;
+      d['Product Type'] = prodTypeVal;
+
+      d['Driver Name *'] = drvNameVal;
+      d['driver_name'] = drvNameVal;
+
+      d['Mobile no   *'] = drvMobVal;
+      d['mobile_no'] = drvMobVal;
+
+      d['Liscense No *'] = drvLicVal;
+      d['license_no'] = drvLicVal;
+
+      d['Valid Up to *'] = drvValVal;
+      d['valid_up_to'] = drvValVal;
+      d['dl_valid_till'] = drvValVal;
 
     }
 
@@ -13210,7 +13394,7 @@
 
 
 
-    function onCustomerSelectedWeb(targetDeptToPreserve = null) {
+    function onCustomerSelectedWeb(targetDeptToPreserve = null, preserveCustomDept = false) {
 
       const custInput = document.getElementById('custom_customer');
 
@@ -13226,9 +13410,13 @@
 
       masterDepartmentOptionsWeb = depts;
 
-      // Handle department selection preserving exact ManiFest.xlsx value without fallback
-      if (currentSelected && depts.includes(currentSelected)) {
+      // Preserve user-entered department if requested or matching ManiFest.xlsx
+      if (preserveCustomDept && currentSelected) {
         deptInput.value = currentSelected;
+      } else if (currentSelected && depts.includes(currentSelected)) {
+        deptInput.value = currentSelected;
+      } else if (!preserveCustomDept) {
+        deptInput.value = '';
       } else {
         deptInput.value = '';
       }
@@ -13286,17 +13474,20 @@
 
 
 
-      const targetDept = (d['Depatment Name'] || d['Department Name'] || d['department'] || '').trim();
+      const targetDept = ('Depatment Name' in d) ? d['Depatment Name'] : (d['Department Name'] || d['department'] || '');
 
-      onCustomerSelectedWeb(targetDept);
+      onCustomerSelectedWeb(targetDept, true);
 
 
 
       const counterEl = document.getElementById('custom_counter');
       if (counterEl) {
-        const targetCounter = d['Counter'] || d['Counter name'] || d['counter'] || d['Countername'] || '';
+        const hasExplicitCounter = ('Counter' in d) || ('Counter name' in d) || ('counter' in d) || ('Countername' in d);
+        const targetCounter = d['Counter'] ?? d['Counter name'] ?? d['counter'] ?? d['Countername'] ?? '';
         const counterOpts = getCounterOptionsWeb();
-        counterEl.value = (targetCounter && counterOpts.includes(targetCounter)) ? targetCounter : '';
+        counterEl.value = hasExplicitCounter
+          ? targetCounter
+          : ((targetCounter && counterOpts.includes(targetCounter)) ? targetCounter : '');
       }
 
       // Master Data -> Freight: Keep empty by default; do not display 0 or automatic values
@@ -13309,8 +13500,11 @@
       // Master Data -> Product Type (separate from productcode)
       const prodTypeEl = document.getElementById('custom_product_type');
       if (prodTypeEl) {
-        const existingProd = d['product_type'] || d['Product Type'] || '';
-        if (WEB_PRODUCT_TYPE_OPTIONS.includes(existingProd)) {
+        const hasExplicitProd = ('product_type' in d) || ('Product Type' in d);
+        const existingProd = d['product_type'] ?? d['Product Type'] ?? '';
+        if (hasExplicitProd) {
+          prodTypeEl.value = existingProd;
+        } else if (WEB_PRODUCT_TYPE_OPTIONS.includes(existingProd)) {
           prodTypeEl.value = existingProd;
         } else {
           prodTypeEl.value = 'Surface-FTL';
@@ -13521,79 +13715,7 @@
 
       }
 
-      // Sync master data inputs before returning to Scan Data
-
-      const custVal = document.getElementById('custom_customer')?.value.trim() || '';
-
-      const deptVal = document.getElementById('custom_dept')?.value || '';
-
-      const counterVal = document.getElementById('custom_counter')?.value || '';
-
-      const rawVehCat = document.getElementById('custom_veh_category')?.value.trim() || 'Market';
-
-      const vehCatVal = rawVehCat.charAt(0).toUpperCase() + rawVehCat.slice(1).toLowerCase();
-
-      const frtVal = document.getElementById('custom_freight')?.value.trim() || '';
-
-      const prodTypeVal = document.getElementById('custom_product_type')?.value.trim() || activeItem.data['product_type'] || 'Surface-FTL';
-
-      const drvNameVal = document.getElementById('custom_driver_name')?.value.trim() || '';
-
-      const drvMobVal = document.getElementById('custom_driver_mobile')?.value.trim() || '';
-
-      const drvLicVal = document.getElementById('custom_license_no')?.value.trim() || '';
-
-      const drvValVal = document.getElementById('custom_license_valid')?.value.trim() || '';
-
-
-
-      activeItem.data['Customer Name *'] = custVal;
-      activeItem.data['Customer Name'] = custVal;
-      activeItem.data['Customer'] = custVal;
-      activeItem.data['customer'] = custVal;
-
-      activeItem.data['Depatment Name'] = deptVal;
-
-      activeItem.data['department'] = deptVal;
-
-      activeItem.data['Counter'] = counterVal;
-
-      activeItem.data['Counter name'] = counterVal;
-
-      activeItem.data['counter'] = counterVal;
-
-      const resolvedBranchBack = getBranchNameForCounterWeb(counterVal);
-      activeItem.data['Branch'] = resolvedBranchBack;
-      activeItem.data['branchrefcode'] = resolvedBranchBack;
-
-      activeItem.data['Vehicle Category'] = vehCatVal;
-      activeItem.data['Vehicle Category *'] = vehCatVal;
-      const actualVehType = document.getElementById('edit_vehtype')?.value.trim() || activeItem.data['Vehicle Type *'] || activeItem.data['VehicleTypeName'] || '';
-      activeItem.data['Vehicle Type *'] = actualVehType;
-      activeItem.data['VehicleTypeName'] = actualVehType;
-      activeItem.data['Vehicle Type'] = actualVehType;
-      activeItem.data['freight  *'] = frtVal;
-      activeItem.data['freight'] = frtVal;
-      activeItem.data['product_type'] = prodTypeVal;
-      activeItem.data['Product Type'] = prodTypeVal;
-
-      activeItem.data['Driver Name *'] = drvNameVal;
-
-      activeItem.data['driver_name'] = drvNameVal;
-
-      activeItem.data['Mobile no   *'] = drvMobVal;
-
-      activeItem.data['mobile_no'] = drvMobVal;
-
-      activeItem.data['Liscense No *'] = drvLicVal;
-
-      activeItem.data['license_no'] = drvLicVal;
-
-      activeItem.data['Valid Up to *'] = drvValVal;
-
-      activeItem.data['valid_upto'] = drvValVal;
-
-
+      syncCustomizationFormToActiveItem();
 
       navigateTo('screen4_edit', { tab: 'other' });
 
@@ -13621,7 +13743,12 @@
 
       if (!activeItem) return;
 
-
+      // Always preserve all currently entered Step 2 & Screen 4b values as a draft before any validation gate
+      syncEditFormToActiveItem();
+      syncCustomizationFormToActiveItem();
+      if (typeof saveUserBatches === 'function') {
+        try { saveUserBatches(); } catch (_) {}
+      }
 
       const editGrno = document.getElementById('edit_grno')?.value.trim() || activeItem.data['grno'] || activeItem.data['LR No *'] || '';
 
@@ -13673,7 +13800,22 @@
 
       if (isDuplicateWeb({ lrNo: editGrno, data: candidateData, excludeId: activeItem.id })) {
 
-        showUploadLrValidationModal('This LR already exists. You cannot add the same LR multiple times.');
+        applyRedFieldHighlight(document.getElementById('edit_grno'));
+        showAppInfoModal({
+          title: 'Duplicate LR',
+          subtitle: 'Upload Notice',
+          message: 'This LR already exists. You cannot add the same LR multiple times.',
+          iconType: 'info',
+          onOk: () => {
+            navigateTo('screen4_edit', { tab: 'basic', skipPopulate: true });
+            switchTab('basic');
+            setTimeout(() => {
+              const el = document.getElementById('edit_grno');
+              applyRedFieldHighlight(el);
+              try { el?.focus(); } catch (_) {}
+            }, 150);
+          }
+        });
 
         return;
 
@@ -13689,13 +13831,17 @@
 
 
 
-      // Validate Consignor & Consignee GST fields (prevent spaces, 15-char format)
+      // Validate Consignor & Consignee GST fields when provided (prevent spaces, 15-char format)
       const cngrGstEl = document.getElementById('edit_cngrgst');
       const cngeGstEl = document.getElementById('edit_cngegst');
       const cngrGstVal = (cngrGstEl ? cngrGstEl.value : (activeItem.data['cngrgstno *'] || '')).replace(/\s+/g, '').toUpperCase();
       const cngeGstVal = (cngeGstEl ? cngeGstEl.value : (activeItem.data['cngegstno *'] || '')).replace(/\s+/g, '').toUpperCase();
       if (cngrGstEl) cngrGstEl.value = cngrGstVal;
       if (cngeGstEl) cngeGstEl.value = cngeGstVal;
+      activeItem.data['cngrgstno *'] = cngrGstVal;
+      activeItem.data['cngrgstno'] = cngrGstVal;
+      activeItem.data['cngegstno *'] = cngeGstVal;
+      activeItem.data['cngegstno'] = cngeGstVal;
 
       function isValidGstFormat(val) {
         if (!val) return true;
@@ -13703,25 +13849,57 @@
       }
 
       if (cngrGstVal && !isValidGstFormat(cngrGstVal)) {
-        showUploadLrValidationModal('Invalid Consignor GST Number. It must be a 15-character alphanumeric GSTIN without spaces.');
+        applyRedFieldHighlight(cngrGstEl);
+        showAppInfoModal({
+          title: 'Upload LR Validation',
+          subtitle: 'Invalid GSTIN Format',
+          message: 'Invalid Consignor GST Number. It must be a 15-character alphanumeric GSTIN without spaces.',
+          iconType: 'info',
+          onOk: () => {
+            navigateTo('screen4_edit', { tab: 'parties', skipPopulate: true });
+            switchTab('parties');
+            setTimeout(() => {
+              const el = document.getElementById('edit_cngrgst');
+              applyRedFieldHighlight(el);
+              try { el?.focus(); } catch (_) {}
+            }, 150);
+          }
+        });
         return;
       }
       if (cngeGstVal && !isValidGstFormat(cngeGstVal)) {
-        showUploadLrValidationModal('Invalid Consignee GST Number. It must be a 15-character alphanumeric GSTIN without spaces.');
+        applyRedFieldHighlight(cngeGstEl);
+        showAppInfoModal({
+          title: 'Upload LR Validation',
+          subtitle: 'Invalid GSTIN Format',
+          message: 'Invalid Consignee GST Number. It must be a 15-character alphanumeric GSTIN without spaces.',
+          iconType: 'info',
+          onOk: () => {
+            navigateTo('screen4_edit', { tab: 'parties', skipPopulate: true });
+            switchTab('parties');
+            setTimeout(() => {
+              const el = document.getElementById('edit_cngegst');
+              applyRedFieldHighlight(el);
+              try { el?.focus(); } catch (_) {}
+            }, 150);
+          }
+        });
         return;
       }
 
-      // Collect from customization and driver inputs (preserve exact strings without trim)
-      const deptVal = document.getElementById('custom_dept')?.value || activeItem.data['Depatment Name'] || activeItem.data['department'] || '';
-      const counterVal = document.getElementById('custom_counter')?.value || activeItem.data['Counter'] || activeItem.data['Counter name'] || activeItem.data['counter'] || '';
+      // Collect from customization and driver inputs (preserve exact entered strings)
+      const deptVal = document.getElementById('custom_dept')?.value ?? activeItem.data['Depatment Name'] ?? activeItem.data['department'] ?? '';
+      const counterVal = document.getElementById('custom_counter')?.value ?? activeItem.data['Counter'] ?? activeItem.data['Counter name'] ?? activeItem.data['counter'] ?? '';
       const vehCatVal = document.getElementById('custom_veh_category')?.value.trim() || activeItem.data['Vehicle Category'] || 'Market';
-      const frtVal = document.getElementById('custom_freight')?.value.trim();
-      const prodTypeVal = document.getElementById('custom_product_type')?.value.trim() || activeItem.data['product_type'] || 'Surface-FTL';
+      const frtVal = (document.getElementById('custom_freight')?.value ?? '').trim();
+      const prodTypeVal = (document.getElementById('custom_product_type')?.value ?? '').trim();
 
       // Mandatory validation for Freight Charge
       if (!frtVal) {
+        const frEl = document.getElementById('custom_freight');
+        applyRedFieldHighlight(frEl);
         showUploadLrValidationModal('Validation Error: Freight Charge is mandatory. Please enter Freight Charge before saving.');
-        document.getElementById('custom_freight')?.focus();
+        frEl?.focus();
         return;
       }
 
@@ -13734,7 +13912,10 @@
           }
         }
         if (allowedDepts.length > 0 && !allowedDepts.includes(deptVal)) {
+          const deptEl = document.getElementById('custom_dept');
+          applyRedFieldHighlight(deptEl);
           showUploadLrValidationModal(`Validation Error: Department "${deptVal}" is not recognized in ManiFest.xlsx.`);
+          deptEl?.focus();
           return;
         }
       }
@@ -13742,25 +13923,30 @@
       // Strict validation for Counter against BookingCounterMast.xlsx
       if (counterVal && typeof masterCountersList !== 'undefined' && masterCountersList && masterCountersList.length > 0) {
         if (!masterCountersList.includes(counterVal)) {
+          const cntEl = document.getElementById('custom_counter');
+          applyRedFieldHighlight(cntEl);
           showUploadLrValidationModal(`Validation Error: Counter "${counterVal}" is not recognized in BookingCounterMast.xlsx.`);
+          cntEl?.focus();
           return;
         }
       }
 
       // Strict validation for Product Type
       if (!WEB_PRODUCT_TYPE_OPTIONS.includes(prodTypeVal)) {
+        const ptEl = document.getElementById('custom_product_type');
+        applyRedFieldHighlight(ptEl);
         showUploadLrValidationModal(`Validation Error: Product Type "${prodTypeVal}" must be selected from allowed master options.`);
-        document.getElementById('custom_product_type')?.focus();
+        ptEl?.focus();
         return;
       }
 
-      const drvNameVal = document.getElementById('custom_driver_name')?.value.trim() || activeItem.data['Driver Name *'] || activeItem.data['driver_name'] || '';
+      const drvNameVal = (document.getElementById('custom_driver_name')?.value ?? activeItem.data['Driver Name *'] ?? activeItem.data['driver_name'] ?? '').trim();
 
-      const drvMobVal = document.getElementById('custom_driver_mobile')?.value.trim() || activeItem.data['Mobile no   *'] || activeItem.data['mobile_no'] || '';
+      const drvMobVal = (document.getElementById('custom_driver_mobile')?.value ?? activeItem.data['Mobile no   *'] ?? activeItem.data['mobile_no'] ?? '').trim();
 
-      const drvLicVal = document.getElementById('custom_license_no')?.value.trim() || activeItem.data['Liscense No *'] || activeItem.data['license_no'] || '';
+      const drvLicVal = (document.getElementById('custom_license_no')?.value ?? activeItem.data['Liscense No *'] ?? activeItem.data['license_no'] ?? '').trim();
 
-      const drvValVal = document.getElementById('custom_license_valid')?.value.trim() || activeItem.data['Valid Up to *'] || activeItem.data['valid_upto'] || '';
+      const drvValVal = (document.getElementById('custom_license_valid')?.value ?? activeItem.data['Valid Up to *'] ?? activeItem.data['valid_up_to'] ?? activeItem.data['dl_valid_till'] ?? '').trim();
 
 
 
@@ -13835,7 +14021,9 @@
 
       activeItem.data['Valid Up to *'] = drvValVal;
 
-      activeItem.data['valid_upto'] = drvValVal;
+      activeItem.data['valid_up_to'] = drvValVal;
+
+      activeItem.data['dl_valid_till'] = drvValVal;
 
 
 

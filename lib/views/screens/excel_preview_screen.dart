@@ -282,11 +282,19 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
     } else if (header == 'EwayBillDate' || header == 'ewaybilldt') {
       final ewd = (rec['EwayBillDate'] ?? rec['ewaybilldate'] ?? rec['ewaybilldt'] ?? rec['grdt *'] ?? rec['grdt'] ?? rec['date'] ?? '').trim();
       res = ewd;
-    } else if (header == 'goods') {
+    } else if (header == 'goods' || header == 'Goods') {
       final gRaw = (rec['goods'] ?? rec['Goods'] ?? '').trim();
-      res = MasterDataService.instance.matchValidGoods(gRaw) ?? '';
+      final isManualGoods = rec['_goods_manual'] == 'true' || rec['is_verified'] == 'true';
+      final matchedG = MasterDataService.instance.matchValidGoods(gRaw);
+      res = (matchedG != null && matchedG.isNotEmpty) ? matchedG : (isManualGoods ? gRaw : '');
     } else if (header == 'Vehicle Type *') {
       res = (rec['VehicleTypeName'] ?? rec['Vehicle Type *'] ?? rec['Vehicle Type'] ?? rec['vehtype'] ?? '').trim();
+    } else if (header == 'Valid Upto' || header == 'ValidUpto') {
+      final ewbRaw = (rec['Valid Upto'] ?? rec['ValidUpto'] ?? rec['validupto'] ?? rec['ewb valid upto'] ?? rec['ewb_valid_upto'] ?? '').trim();
+      return ExcelService.sanitizeEwbValidUpto(ewbRaw);
+    } else if (header == 'Valid Up to *' || header == 'DrivingValidUpto') {
+      final dlRaw = (rec['DrivingValidUpto'] ?? rec['Valid Up to *'] ?? rec['Valid Up to'] ?? rec['valid_up_to'] ?? rec['dl_valid_till'] ?? rec['license_valid'] ?? rec['valid_upto'] ?? '').trim();
+      return dlRaw.isNotEmpty ? ExcelService.formatToDdMmYyyy(dlRaw) : '';
     } else if (rec.containsKey(header)) {
       res = rec[header] ?? '';
     } else {

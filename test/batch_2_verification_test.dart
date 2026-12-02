@@ -63,6 +63,9 @@ void main() {
         'Mobile no   *': '9739443101',
         'Liscense No *': 'KA23 20000044025',
         'Valid Up to *': '31/12/2030',
+        'Loading Start date *': '28/10/2026',
+        'freight  *': '15000',
+        'goods': 'Ayurvedic Medicine',
         'Counter': 'CENTRAL',
       },
     );

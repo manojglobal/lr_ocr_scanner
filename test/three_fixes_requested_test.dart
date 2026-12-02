@@ -63,6 +63,7 @@ void main() {
           'Mobile no   *': '9876543210',
           'Liscense No *': 'KA2520190001234',
           'Valid Up to *': '31/12/2030',
+          'goods': 'Ayurvedic Medicine',
           'freight  *': '', // Empty freight
           'freight': '',
         },
@@ -117,6 +118,7 @@ void main() {
           'Mobile no   *': '9876543210',
           'Liscense No *': 'KA2520190001234',
           'Valid Up to *': '31/12/2030',
+          'goods': 'Ayurvedic Medicine',
           'freight  *': '',
           'freight': '',
         },
