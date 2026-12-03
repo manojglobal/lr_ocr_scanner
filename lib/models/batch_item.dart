@@ -123,7 +123,7 @@ class BatchItem {
     return ExtractionStatus.partial;
   }
 
-  /// 19 Mandatory BNF fields matching Web getLrMandatoryStatus()
+  /// 17 Mandatory BNF fields matching Web getLrMandatoryStatus()
   static const List<String> mandatoryKeys = [
     'grno (*)',
     'grdt *',
@@ -141,8 +141,6 @@ class BatchItem {
     'Valid Up to *',
     'Loading Start date *',
     'LoadingTime',
-    'OrderNo',
-    'OrderDate',
     'freight  *',
   ];
 
@@ -163,8 +161,6 @@ class BatchItem {
     'Valid Up to *': 'Valid Up to *',
     'Loading Start date *': 'Loading Date *',
     'LoadingTime': 'Loading Time *',
-    'OrderNo': 'Order No *',
-    'OrderDate': 'Order Date *',
     'freight  *': 'Freight Charge *',
   };
   static String getMandatoryLabel(String key) => mandatoryLabels[key] ?? key;
@@ -211,11 +207,41 @@ class BatchItem {
     return null;
   }
 
-  static String formatTimeHhMm(String? val) {
+  /// Strictly parses 12-hour manual time entries formatted as HH:MM AM/PM.
+  /// Rejects invalid hours (00, 13..25), invalid minutes (>=60), or missing AM/PM.
+  static ({int hour, int minute, int hour12, String period})? parseStrictTime12h(String? val) {
+    if (val == null) return null;
+    final s = val.trim();
+    if (s.isEmpty) return null;
+    final low = s.toLowerCase();
+    if (const {'none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'}.contains(low)) {
+      return null;
+    }
+    final m12 = RegExp(r'^(\d{1,2}):(\d{2})\s*([AaPp][Mm])$').firstMatch(s);
+    if (m12 == null) return null;
+    final h12 = int.tryParse(m12.group(1)!);
+    final min = int.tryParse(m12.group(2)!);
+    final period = m12.group(3)!.toUpperCase();
+    if (h12 == null || min == null || h12 < 1 || h12 > 12 || min < 0 || min > 59) {
+      return null;
+    }
+    var h24 = h12;
+    if (period == 'PM' && h12 != 12) h24 += 12;
+    if (period == 'AM' && h12 == 12) h24 = 0;
+    return (hour: h24, minute: min, hour12: h12, period: period);
+  }
+
+  /// Formats any valid time (12h AM/PM or 24h) into canonical `HH:MM AM/PM`.
+  static String formatTime12hAmPm(String? val) {
     final parsed = parseTimeHm(val);
     if (parsed == null) return '';
-    return '${parsed.hour.toString().padLeft(2, '0')}:${parsed.minute.toString().padLeft(2, '0')}';
+    final period = parsed.hour >= 12 ? 'PM' : 'AM';
+    var h12 = parsed.hour % 12;
+    if (h12 == 0) h12 = 12;
+    return '${h12.toString().padLeft(2, '0')}:${parsed.minute.toString().padLeft(2, '0')} $period';
   }
+
+  static String formatTimeHhMm(String? val) => formatTime12hAmPm(val);
 
   static String resolveLoadingStartDate(Map<String, String> rec) {
     if (rec['_loading_date_manual'] == 'true') {
@@ -232,6 +258,10 @@ class BatchItem {
       if (raw != null && raw.trim().isNotEmpty) {
         final clean = sanitizeDate(raw);
         if (clean.isNotEmpty) return clean;
+        final low = raw.trim().toLowerCase();
+        if (!const {'none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--', 'tbd'}.contains(low)) {
+          return '';
+        }
       }
     }
     for (final k in ['GrDate', 'grdt *', 'grdt', 'stockdt ', 'stockdt', 'date']) {
@@ -497,9 +527,14 @@ class BatchItem {
     } else if (key == 'Loading Start date *' || key == 'LoadingStartDate') {
       return resolveLoadingStartDate(record);
     } else if (key == 'LoadingTime' || key == 'Loading Time') {
+      final isManual = record['_loading_time_manual'] == 'true';
       for (final a in ['LoadingTime', 'Loading Time', 'loading_time', 'loadingtime']) {
-        if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) {
-          return formatTimeHhMm(record[a]);
+        final raw = record[a];
+        if (raw != null && raw.trim().isNotEmpty) {
+          if (isManual) {
+            return parseStrictTime12h(raw) != null ? formatTime12hAmPm(raw) : raw.trim();
+          }
+          return formatTime12hAmPm(raw);
         }
       }
       return '';
@@ -576,6 +611,44 @@ class BatchItem {
     return '';
   }
 
+  /// Returns true when a mandatory field key is missing or fails format validation.
+  bool isMandatoryFieldMissingOrInvalid(String key) {
+    final val = resolveField(key).trim();
+    if (val.isEmpty || val == '-' || val.toLowerCase() == 'null' || val.toLowerCase() == 'none') {
+      return true;
+    }
+    if (key == 'Loading Start date *' || key == 'LoadingStartDate') {
+      if (parseValidDate(val) == null) return true;
+      for (final lk in const ['LoadingStartDate', 'Loading Start date *', 'Loading Start Date *', 'Loading Date', 'loading_start_date']) {
+        final raw = (record[lk] ?? '').trim();
+        if (raw.isNotEmpty &&
+            !const {'none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--', 'tbd'}.contains(raw.toLowerCase()) &&
+            parseValidDate(raw) == null) {
+          return true;
+        }
+      }
+    } else if (key == 'LoadingTime' || key == 'Loading Time') {
+      final isManual = record['_loading_time_manual'] == 'true';
+      if (isManual) {
+        if (parseStrictTime12h(val) == null) return true;
+      } else if (parseTimeHm(val) == null) {
+        return true;
+      }
+      for (final tk in const ['LoadingTime', 'Loading Time', 'loading_time', 'loadingtime']) {
+        final raw = (record[tk] ?? '').trim();
+        if (raw.isNotEmpty &&
+            !const {'none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'}.contains(raw.toLowerCase())) {
+          if (isManual) {
+            if (parseStrictTime12h(raw) == null) return true;
+          } else if (parseTimeHm(raw) == null) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   /// Returns true only when an LR has been successfully verified and all mandatory columns are valid.
   bool get isVerified {
     if (record['pending_verification'] == 'true' ||
@@ -585,8 +658,7 @@ class BatchItem {
     }
     if (record['is_verified'] == 'true') return true;
     for (final key in mandatoryKeys) {
-      final val = resolveField(key);
-      if (val.isEmpty || val == '-' || val.toLowerCase() == 'null' || val.toLowerCase() == 'none') {
+      if (isMandatoryFieldMissingOrInvalid(key)) {
         return false;
       }
     }
@@ -601,8 +673,7 @@ class BatchItem {
   List<String> get missingMandatoryFields {
     final missing = <String>[];
     for (final key in mandatoryKeys) {
-      final val = resolveField(key);
-      if (val.isEmpty || val == '-' || val.toLowerCase() == 'null' || val.toLowerCase() == 'none') {
+      if (isMandatoryFieldMissingOrInvalid(key)) {
         missing.add(key);
       }
     }

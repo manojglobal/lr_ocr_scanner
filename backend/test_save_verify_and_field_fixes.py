@@ -2,6 +2,8 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -232,11 +234,15 @@ class TestSaveVerifyAndFieldFixesBackendAndWeb(unittest.TestCase):
         mandatory_block = m.group(1)
         self.assertNotIn("'ConsigneeGST'", mandatory_block)
         self.assertNotIn('"ConsigneeGST"', mandatory_block)
+        self.assertNotIn("'OrderNo'", mandatory_block)
+        self.assertNotIn('"OrderNo"', mandatory_block)
+        self.assertNotIn("'OrderDate'", mandatory_block)
+        self.assertNotIn('"OrderDate"', mandatory_block)
         self.assertIn("'Goods'", mandatory_block)
-        for req_col in ("ShipmentNo", "LoadingStartDate", "LoadingTime", "OrderNo", "OrderDate"):
+        for req_col in ("ShipmentNo", "LoadingStartDate", "LoadingTime"):
             self.assertIn(f"'{req_col}'", mandatory_block)
 
-        # Check STEP2_INPUT_CONFIG rules for edit_cngegst, edit_goods, and new mandatory/optional fields
+        # Check STEP2_INPUT_CONFIG rules for edit_cngegst, edit_goods, ShipmentNo in parties, mandatory Loading Date/Time, and optional Order No/Date
         self.assertRegex(
             self.html,
             r"\{\s*id:\s*'edit_cngegst',\s*tab:\s*'parties'.*?label:\s*'Consignee GSTIN'.*?required:\s*false\s*\}",
@@ -247,7 +253,11 @@ class TestSaveVerifyAndFieldFixesBackendAndWeb(unittest.TestCase):
         )
         self.assertRegex(
             self.html,
-            r"\{\s*id:\s*'edit_shipment_no',\s*tab:\s*'basic'.*?label:\s*'Shipment No \*'.*?required:\s*true\s*\}",
+            r"\{\s*id:\s*'edit_shipment_no',\s*tab:\s*'parties',\s*tabLabel:\s*'Consignor / Consignee',\s*label:\s*'Shipment No \*',\s*required:\s*true\s*\}",
+        )
+        self.assertNotRegex(
+            self.html,
+            r"id:\s*'edit_shipment_no',\s*tab:\s*'basic'",
         )
         self.assertRegex(
             self.html,
@@ -259,11 +269,11 @@ class TestSaveVerifyAndFieldFixesBackendAndWeb(unittest.TestCase):
         )
         self.assertRegex(
             self.html,
-            r"\{\s*id:\s*'edit_order_no',\s*tab:\s*'goods'.*?label:\s*'Order No \*'.*?required:\s*true\s*\}",
+            r"\{\s*id:\s*'edit_order_no',\s*tab:\s*'goods'.*?label:\s*'Order No'.*?required:\s*false\s*\}",
         )
         self.assertRegex(
             self.html,
-            r"\{\s*id:\s*'edit_order_date',\s*tab:\s*'goods'.*?label:\s*'Order Date \*'.*?required:\s*true\s*\}",
+            r"\{\s*id:\s*'edit_order_date',\s*tab:\s*'goods'.*?label:\s*'Order Date'.*?required:\s*false\s*\}",
         )
         self.assertRegex(
             self.html,
@@ -278,6 +288,19 @@ class TestSaveVerifyAndFieldFixesBackendAndWeb(unittest.TestCase):
             r"\{\s*id:\s*'edit_transit_days',\s*tab:\s*'other'.*?label:\s*'Transit Days'.*?required:\s*false\s*\}",
         )
 
+        # DOM placement & labels: Shipment No * moved once from tabContent_basic -> tabContent_parties
+        basic_match = re.search(r'<div id="tabContent_basic"(.*?)<!-- TAB 2: CONSIGNOR / CONSIGNEE -->', self.html, re.S)
+        parties_match = re.search(r'<div id="tabContent_parties"(.*?)<!-- TAB 3: CARGO DETAILS -->', self.html, re.S)
+        goods_match = re.search(r'<div id="tabContent_goods"(.*?)<!-- TAB 4: OTHER DETAILS', self.html, re.S)
+        self.assertIsNotNone(basic_match)
+        self.assertIsNotNone(parties_match)
+        self.assertIsNotNone(goods_match)
+        self.assertNotIn('id="edit_shipment_no"', basic_match.group(1))
+        self.assertIn('id="edit_shipment_no"', parties_match.group(1))
+        self.assertEqual(self.html.count('id="edit_shipment_no"'), 1)
+        self.assertIn('id="edit_order_no"', goods_match.group(1))
+        self.assertIn('id="edit_order_date"', goods_match.group(1))
+
         # Labels & pickers in DOM
         self.assertTrue(">Description of Goods *</label>" in self.html, "Missing mandatory asterisk on Description of Goods * label")
         self.assertTrue(">Consignee GSTIN</label>" in self.html, "Consignee GSTIN label must not have asterisk")
@@ -285,13 +308,43 @@ class TestSaveVerifyAndFieldFixesBackendAndWeb(unittest.TestCase):
         self.assertIn(">Reference</label>", self.html)
         self.assertIn(">Loading Date *</label>", self.html)
         self.assertIn(">Loading Time *</label>", self.html)
-        self.assertIn(">Order No *</label>", self.html)
-        self.assertIn(">Order Date *</label>", self.html)
-        self.assertIn(">Expected Delivery Date</label>", self.html)
-        self.assertIn(">Transit Days</label>", self.html)
-        self.assertIn('id="edit_loading_time_picker"', self.html)
+        self.assertIn(">Order No</label>", self.html)
+        self.assertIn(">Order Date</label>", self.html)
+        self.assertNotIn(">Order No *</label>", self.html)
+        self.assertNotIn(">Order Date *</label>", self.html)
+        self.assertIn('id="edit_loading_date_picker"', self.html)
+        self.assertNotIn('id="edit_loading_time_picker"', self.html)
+        self.assertIn('id="edit_loading_time_picker_btn"', self.html)
+        self.assertIn('id="edit_loading_time" placeholder="HH:MM AM/PM"', self.html)
+        self.assertIn('id="loading_time_picker_popup"', self.html)
+        self.assertIn('id="ltp_hour"', self.html)
+        self.assertIn('id="ltp_minute"', self.html)
+        self.assertIn('id="ltp_period"', self.html)
+        self.assertIn('id="ltp_cancel_btn"', self.html)
+        self.assertIn('id="ltp_done_btn"', self.html)
+        self.assertIn("z: 'hh:mm AM/PM'", self.html)
+        self.assertIn('id="edit_order_date_picker"', self.html)
+        self.assertIn("if (!cfg || !cfg.required) return false;", self.html)
         self.assertIn("recomputeAutoFieldsOnEditFormWeb", self.html)
         self.assertIn("computeExpectedDeliveryDateWeb", self.html)
+
+        # Verify 58-column header positions: H(7)=TransitDays, AA(26)=LoadingStartDate, BA-BF(52-57)=ExpectedDeliveryDate..LoadingTime
+        self.assertEqual(main.LR_FORMAT_58_HEADERS.index("TransitDays"), 7)
+        self.assertEqual(main.LR_FORMAT_58_HEADERS.index("LoadingStartDate"), 26)
+        self.assertEqual(main.LR_FORMAT_58_HEADERS.index("ExpectedDeliveryDate"), 52)
+        self.assertEqual(main.LR_FORMAT_58_HEADERS.index("Reference"), 53)
+        self.assertEqual(main.LR_FORMAT_58_HEADERS.index("ShipmentNo"), 54)
+        self.assertEqual(main.LR_FORMAT_58_HEADERS.index("OrderNo"), 55)
+        self.assertEqual(main.LR_FORMAT_58_HEADERS.index("OrderDate"), 56)
+        self.assertEqual(main.LR_FORMAT_58_HEADERS.index("LoadingTime"), 57)
+
+        # Empty optional OrderNo & OrderDate map cleanly to blank export cells without duplicating columns
+        doc_opt_orders = _make_complete_doc({"OrderNo": "", "OrderDate": ""})
+        row_opt = main.map_to_gr_row(doc_opt_orders, main.LR_FORMAT_58_HEADERS)
+        self.assertEqual(len(row_opt), 58)
+        self.assertIsNone(row_opt[55])
+        self.assertIsNone(row_opt[56])
+        self.assertEqual(row_opt[54], "SHP-5001")
 
     def test_web_preserves_entered_values_across_save_verify_and_navigation(self):
         # navigateTo supports skipPopulate so validation failure doesn't wipe inputs
@@ -324,6 +377,319 @@ class TestSaveVerifyAndFieldFixesBackendAndWeb(unittest.TestCase):
         self.assertIsNotNone(back_fn)
         self.assertIn("syncCustomizationFormToActiveItem();", back_fn.group(1))
         self.assertNotIn("valid_upto", back_fn.group(1))
+
+    def test_web_validation_runtime_behavior(self):
+        if not shutil.which("node"):
+            self.skipTest("Node.js not installed")
+
+        js_driver = r"""
+const vm = require('vm');
+const fs = require('fs');
+const html = fs.readFileSync(process.argv[1], 'utf8');
+
+function sliceBetween(startText, endText) {
+  const s = html.indexOf(startText);
+  const e = html.indexOf(endText, s);
+  if (s === -1 || e === -1) throw new Error('Missing JS range: ' + startText + ' .. ' + endText);
+  return html.slice(s, e);
+}
+
+const mockEls = {};
+function makeClassList(initial = []) {
+  return {
+    classes: new Set(initial),
+    add(...cs) { cs.forEach(c => this.classes.add(c)); },
+    remove(...cs) { cs.forEach(c => this.classes.delete(c)); },
+    contains(c) { return this.classes.has(c); }
+  };
+}
+function makeEl(id, val = '') {
+  return {
+    id,
+    value: val,
+    innerHTML: '',
+    textContent: '',
+    disabled: false,
+    dataset: {},
+    style: {},
+    hidden: false,
+    children: [],
+    _rect: { left: 120, right: 320, top: 220, bottom: 254, width: 200, height: 34 },
+    _listeners: {},
+    appendChild(child) { this.children.push(child); },
+    addEventListener(ev, fn) { (this._listeners[ev] = this._listeners[ev] || []).push(fn); },
+    dispatchEvent(ev) { (this._listeners[ev.type] || []).forEach(fn => fn(ev)); },
+    contains(target) { return target === this || this.children.includes(target); },
+    getBoundingClientRect() {
+      if (this.id === 'loading_time_picker_popup') {
+        return { width: 276, height: 136, left: parseFloat(this.style.left || 0), top: parseFloat(this.style.top || 0) };
+      }
+      return this._rect;
+    },
+    classList: makeClassList(id === 'loading_time_picker_popup' || id === 'edit_loading_time_error' ? ['hidden'] : [])
+  };
+}
+
+const mockWindow = {
+  innerWidth: 1280,
+  innerHeight: 800,
+  addEventListener() {}
+};
+
+const sandbox = {
+  console,
+  RegExp, Array, String, Math, Date, Object, Number, Boolean, Set, JSON,
+  Event: function(type) { this.type = type; },
+  window: mockWindow,
+  activeItem: { data: {} },
+  syncEditFormToActiveItem: () => {
+    const el = mockEls['edit_loading_time'];
+    if (el) sandbox.activeItem.data['LoadingTime'] = sandbox.formatTime12hAmPmWeb(el.value) || el.value;
+  },
+  getBranchNameForCounterWeb: () => 'DELHI',
+  document: {
+    documentElement: { clientWidth: 1280, clientHeight: 800 },
+    addEventListener() {},
+    createElement(tag) {
+      return { tagName: tag.toUpperCase(), value: '', textContent: '' };
+    },
+    getElementById: (id) => mockEls[id] || null
+  }
+};
+vm.createContext(sandbox);
+vm.runInContext(sliceBetween('const BNF_49_COLUMNS =', '// --- Application State ---'), sandbox);
+vm.runInContext(sliceBetween('var loadingTimePickerBoundWeb = false;', 'function initHybridDatePickersWeb()'), sandbox);
+vm.runInContext(sliceBetween('const STEP2_INPUT_CONFIG =', 'function handleInvalidVerifyAndSave('), sandbox);
+vm.runInContext(sliceBetween('function getLrMandatoryStatus(item)', 'function updateExportButtonsVerificationState()'), sandbox);
+
+// 0. Strict 12h HH:MM AM/PM validation + normalization
+for (const [rawIn, expNorm] of [
+  ['03:30 PM', '03:30 PM'],
+  ['11:45 AM', '11:45 AM'],
+  ['12:00 AM', '12:00 AM'],
+  ['12:00 PM', '12:00 PM'],
+  ['3:30pm', '03:30 PM'],
+  ['9:05 am', '09:05 AM'],
+]) {
+  if (!sandbox.parseStrictTime12hWeb(rawIn) || sandbox.formatTime12hAmPmWeb(rawIn) !== expNorm) {
+    throw new Error('Expected valid normalization for ' + rawIn + ', got ' + sandbox.formatTime12hAmPmWeb(rawIn));
+  }
+}
+for (const badIn of ['25:70 PM', '00:30 AM', '13:30 PM', '03:30', '14:30', '3:5 PM', '03:', '']) {
+  if (sandbox.parseStrictTime12hWeb(badIn)) {
+    throw new Error('Expected invalid strict 12h rejection for ' + badIn);
+  }
+}
+if (sandbox.getBnfFieldValue({ LoadingTime: '15:30' }, 'LoadingTime') !== '03:30 PM') {
+  throw new Error('Excel Preview getBnfFieldValue must format 15:30 as 03:30 PM');
+}
+
+// 1. Explicit invalid LoadingStartDate must return '' rather than silently falling back to GrDate
+if (sandbox.resolveLoadingStartDateWeb({ LoadingStartDate: '31-02-2026', GrDate: '12-10-2026' }) !== '') {
+  throw new Error('Explicit invalid LoadingStartDate must not fall back to GrDate');
+}
+
+// 2. Mandatory status: empty OrderNo/OrderDate verified=true; missing ShipmentNo or invalid LoadingDate/Time verified=false
+const completeData = {
+  'grno (*)': 'LR-901',
+  'grdt *': '12-10-2026',
+  'Customer Name *': 'HIMALAYA WELLNESS COMPANY',
+  'cngr *': 'HIMALAYA WELLNESS COMPANY',
+  'cngrgstno *': '27ABCDE1234F1Z5',
+  'cnge *': 'APEX PHARMA',
+  'goods': 'Ayurvedic Medicine',
+  'Vehicle No *': 'KA23B5235',
+  'Vehicle Type *': 'Market',
+  'ShipmentNo': 'SHP-901',
+  'Driver Name *': 'RAMESH',
+  'Mobile no   *': '9876543210',
+  'Liscense No *': 'KA23 20180001234',
+  'Valid Up to *': '31-12-2030',
+  'LoadingStartDate': '12-10-2026',
+  'LoadingTime': '10:30 AM',
+  'OrderNo': '',
+  'OrderDate': '',
+  'freight  *': '1850',
+};
+const stValidNoOrder = sandbox.getLrMandatoryStatus({ data: completeData });
+if (!stValidNoOrder.isVerified) {
+  throw new Error('Expected verified with empty OrderNo/OrderDate, missing=' + stValidNoOrder.missingFields);
+}
+const stInvalidLoadingDt = sandbox.getLrMandatoryStatus({
+  data: Object.assign({}, completeData, { LoadingStartDate: '31-02-2026', _loading_date_manual: 'true' })
+});
+if (stInvalidLoadingDt.isVerified || !stInvalidLoadingDt.missingFields.includes('LoadingStartDate')) {
+  throw new Error('Expected unverified when LoadingStartDate invalid');
+}
+const stInvalidLoadingTm = sandbox.getLrMandatoryStatus({
+  data: Object.assign({}, completeData, { LoadingTime: '25:70 PM' })
+});
+if (stInvalidLoadingTm.isVerified || !stInvalidLoadingTm.missingFields.includes('LoadingTime')) {
+  throw new Error('Expected unverified when LoadingTime invalid');
+}
+const stManualIncompleteTm = sandbox.getLrMandatoryStatus({
+  data: Object.assign({}, completeData, { LoadingTime: '03:30', _loading_time_manual: 'true' })
+});
+if (stManualIncompleteTm.isVerified || !stManualIncompleteTm.missingFields.includes('LoadingTime')) {
+  throw new Error('Expected unverified when manual LoadingTime lacks AM/PM');
+}
+
+// 3. Simulated Step 2 + Customization inputs & Compact Time Picker DOM runtime
+const baseVals = {
+  edit_grno: 'LR-901', edit_grdt: '12-10-2026', edit_ewaybilldt: '12-10-2026',
+  edit_customer: 'HIMALAYA WELLNESS COMPANY', edit_org: 'Delhi', edit_dest: 'Mumbai',
+  edit_pickup_point: 'Delhi', edit_delivery_point: 'Mumbai',
+  edit_vehno: 'KA23B5235', edit_vehtype: 'Market',
+  edit_cngr: 'HIMALAYA', edit_cngrgst: '27ABCDE1234F1Z5', edit_cnge: 'APEX',
+  edit_cngegst: '', edit_reference: 'REF-1', edit_shipment_no: '',
+  edit_goods: 'Ayurvedic Medicine', edit_loading_date: '31-02-2026', edit_loading_time: '00:30 AM',
+  edit_loading_time_error: '',
+  edit_loading_time_wrap: '',
+  edit_loading_time_picker_btn: '',
+  loading_time_picker_popup: '',
+  ltp_hour: '', ltp_minute: '', ltp_period: '', ltp_cancel_btn: '', ltp_done_btn: '',
+  edit_order_no: '', edit_order_date: '',
+  custom_customer: 'HIMALAYA WELLNESS COMPANY', custom_dept: '', custom_counter: 'DELHI',
+  custom_veh_category: 'Market', custom_freight: '1850', custom_product_type: 'Surface-FTL',
+  custom_driver_name: 'RAMESH', custom_driver_mobile: '9876543210',
+  custom_license_no: 'KA23 20180001234', custom_license_valid: '31-12-2030',
+};
+for (const [k, v] of Object.entries(baseVals)) mockEls[k] = makeEl(k, v);
+mockEls['screen4b_customization'] = makeEl('screen4b_customization', '');
+
+const missing = sandbox.getEmptyMandatoryFields();
+sandbox.highlightEmptyFieldsStep2();
+
+const ids = missing.map(m => m.id);
+if (!ids.includes('edit_shipment_no') || !ids.includes('edit_loading_date') || !ids.includes('edit_loading_time')) {
+  throw new Error('Expected missing/invalid ShipmentNo, LoadingDate, LoadingTime; got ' + JSON.stringify(ids));
+}
+const shipCfg = missing.find(m => m.id === 'edit_shipment_no');
+if (shipCfg.tab !== 'parties' || shipCfg.tabLabel !== 'Consignor / Consignee') {
+  throw new Error('ShipmentNo must point to parties tab, got ' + JSON.stringify(shipCfg));
+}
+if (ids.includes('edit_order_no') || ids.includes('edit_order_date')) {
+  throw new Error('Optional OrderNo/OrderDate must NOT appear in missing mandatory fields: ' + JSON.stringify(ids));
+}
+if (!mockEls['edit_loading_date'].classList.contains('border-red-500')) {
+  throw new Error('Loading Date must have red highlight when invalid');
+}
+if (!mockEls['edit_loading_time'].classList.contains('border-red-500') || mockEls['edit_loading_time_error'].classList.contains('hidden')) {
+  throw new Error('Loading Time must have red highlight and error text when invalid (00:30 AM)');
+}
+if (mockEls['edit_order_no'].classList.contains('border-red-500') || mockEls['edit_order_date'].classList.contains('border-red-500')) {
+  throw new Error('Empty Order No / Order Date must NOT show red validation borders');
+}
+
+// Incomplete '03:30' (missing AM/PM) and '13:30 PM' must also fail UI validation
+for (const badUi of ['03:30', '13:30 PM', '25:70 PM']) {
+  mockEls['edit_loading_time'].value = badUi;
+  sandbox.highlightEmptyFieldsStep2();
+  if (!sandbox.getEmptyMandatoryFields().map(m => m.id).includes('edit_loading_time')) {
+    throw new Error('UI must reject invalid/incomplete Loading Time: ' + badUi);
+  }
+}
+
+// Compact Time Picker workflow:
+// Open when invalid/unselected -> dropdowns start unselected, Done disabled, original invalid value preserved on Cancel
+sandbox.openLoadingTimePickerPopupWeb();
+if (mockEls['loading_time_picker_popup'].classList.contains('hidden')) {
+  throw new Error('Expected popup to open on clock click');
+}
+if (mockEls['ltp_hour'].children.length !== 12 || mockEls['ltp_minute'].children.length !== 60) {
+  throw new Error('Expected 12 hour options (01..12) and 60 minute options (00..59)');
+}
+if (mockEls['ltp_hour'].value !== '' || mockEls['ltp_minute'].value !== '' || mockEls['ltp_period'].value !== '' || !mockEls['ltp_done_btn'].disabled) {
+  throw new Error('Expected selectors unselected and Done disabled initially for invalid/empty input');
+}
+mockEls['ltp_hour'].value = '04';
+mockEls['ltp_hour'].dispatchEvent({ type: 'change' });
+if (!mockEls['ltp_done_btn'].disabled) {
+  throw new Error('Done must stay disabled when only Hour is selected');
+}
+mockEls['ltp_minute'].value = '15';
+mockEls['ltp_minute'].dispatchEvent({ type: 'change' });
+if (!mockEls['ltp_done_btn'].disabled) {
+  throw new Error('Done must stay disabled until Period is also selected');
+}
+// Cancel preserves previous text unchanged!
+mockEls['edit_loading_time'].value = '25:70 PM';
+sandbox.closeLoadingTimePickerPopupWeb();
+if (mockEls['edit_loading_time'].value !== '25:70 PM' || !mockEls['loading_time_picker_popup'].classList.contains('hidden')) {
+  throw new Error('Cancel must close popup without changing previous input value');
+}
+
+// Open again, select 03:30 PM, Done enables & populates input + clears error
+sandbox.openLoadingTimePickerPopupWeb();
+mockEls['ltp_hour'].value = '03';
+mockEls['ltp_hour'].dispatchEvent({ type: 'change' });
+mockEls['ltp_minute'].value = '30';
+mockEls['ltp_minute'].dispatchEvent({ type: 'change' });
+mockEls['ltp_period'].value = 'PM';
+mockEls['ltp_period'].dispatchEvent({ type: 'change' });
+if (mockEls['ltp_done_btn'].disabled) {
+  throw new Error('Done must enable once Hour, Minute, and AM/PM are all selected');
+}
+sandbox.confirmLoadingTimePickerPopupWeb();
+if (mockEls['edit_loading_time'].value !== '03:30 PM' || !mockEls['loading_time_picker_popup'].classList.contains('hidden')) {
+  throw new Error('Done must populate 03:30 PM and close popup; got ' + mockEls['edit_loading_time'].value);
+}
+if (mockEls['edit_loading_time'].classList.contains('border-red-500') || !mockEls['edit_loading_time_error'].classList.contains('hidden')) {
+  throw new Error('Valid picked time 03:30 PM must clear red highlight and error text');
+}
+
+// Re-open with 03:30 PM already present -> dropdowns initialize to 03, 30, PM & Done enabled;
+// changing selection then Cancel preserves 03:30 PM
+sandbox.openLoadingTimePickerPopupWeb();
+if (mockEls['ltp_hour'].value !== '03' || mockEls['ltp_minute'].value !== '30' || mockEls['ltp_period'].value !== 'PM' || mockEls['ltp_done_btn'].disabled) {
+  throw new Error('Reopening popup must initialize dropdowns from existing 03:30 PM');
+}
+mockEls['ltp_hour'].value = '11';
+mockEls['ltp_period'].value = 'AM';
+sandbox.closeLoadingTimePickerPopupWeb();
+if (mockEls['edit_loading_time'].value !== '03:30 PM') {
+  throw new Error('Cancel after changing dropdowns must preserve 03:30 PM');
+}
+
+// Anchored positioning checks: flip upward when insufficient space below + clamp on narrow screen
+mockWindow.innerHeight = 600;
+mockWindow.innerWidth = 360;
+mockEls['edit_loading_time_wrap']._rect = { left: 190, right: 344, top: 520, bottom: 554, width: 154, height: 34 };
+sandbox.openLoadingTimePickerPopupWeb();
+const topFlipped = parseFloat(mockEls['loading_time_picker_popup'].style.top);
+const leftClamped = parseFloat(mockEls['loading_time_picker_popup'].style.left);
+if (!(topFlipped < 520 && topFlipped >= 8)) {
+  throw new Error('Popup must flip above anchor when space below is insufficient; top=' + topFlipped);
+}
+if (!(leftClamped >= 8 && leftClamped + 276 <= 352)) {
+  throw new Error('Popup must clamp horizontally within narrow 360px viewport; left=' + leftClamped);
+}
+sandbox.closeLoadingTimePickerPopupWeb();
+
+// Clearing Loading Date empty also fails & highlights red; valid inputs pass completely
+mockEls['edit_shipment_no'].value = 'SHP-901';
+mockEls['edit_loading_date'].value = '';
+sandbox.highlightEmptyFieldsStep2();
+const missingEmptyLd = sandbox.getEmptyMandatoryFields().map(m => m.id);
+if (!missingEmptyLd.includes('edit_loading_date') || !mockEls['edit_loading_date'].classList.contains('border-red-500')) {
+  throw new Error('Empty Loading Date must fail validation and highlight red');
+}
+mockEls['edit_loading_date'].value = '13-10-2026';
+sandbox.highlightEmptyFieldsStep2();
+const missingNone = sandbox.getEmptyMandatoryFields();
+if (missingNone.length !== 0) {
+  throw new Error('Expected 0 missing fields with empty optional Order No/Date, got ' + JSON.stringify(missingNone.map(m => m.id)));
+}
+console.log('WEB_RUNTIME_OK');
+"""
+        proc = subprocess.run(
+            ["node", "-e", js_driver, str(INDEX_HTML_PATH)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, f"Node runtime verification failed:\n{proc.stderr}\n{proc.stdout}")
+        self.assertIn("WEB_RUNTIME_OK", proc.stdout)
 
 
 if __name__ == "__main__":

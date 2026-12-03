@@ -441,18 +441,18 @@ def _format_snapshot_time(val: Any) -> str:
     m12 = re.match(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])$', s)
     if m12:
         h, m_i = int(m12.group(1)), int(m12.group(2))
-        ap = m12.group(4).lower()
+        ap = m12.group(4).upper()
         if 1 <= h <= 12 and 0 <= m_i <= 59:
-            if ap == "pm" and h != 12:
-                h += 12
-            elif ap == "am" and h == 12:
-                h = 0
-            return f"{h:02d}:{m_i:02d}"
+            return f"{h:02d}:{m_i:02d} {ap}"
     m24 = re.match(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?$', s)
     if m24:
         h, m_i = int(m24.group(1)), int(m24.group(2))
         if 0 <= h <= 23 and 0 <= m_i <= 59:
-            return f"{h:02d}:{m_i:02d}"
+            ap = "PM" if h >= 12 else "AM"
+            h12 = h % 12
+            if h12 == 0:
+                h12 = 12
+            return f"{h12:02d}:{m_i:02d} {ap}"
     return s
 
 

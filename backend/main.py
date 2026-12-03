@@ -1065,11 +1065,15 @@ def _parse_to_time_obj(raw) -> time | None:
 
 
 def _format_time_hhmm(raw) -> str:
-    """Formats a valid time string/object into 24-hour HH:MM; returns '' if invalid or empty."""
+    """Formats a valid time string/object into locale-independent 12-hour HH:MM AM/PM; returns '' if invalid or empty."""
     t = _parse_to_time_obj(raw)
     if t is None:
         return ""
-    return t.strftime("%H:%M")
+    ap = "PM" if t.hour >= 12 else "AM"
+    h12 = t.hour % 12
+    if h12 == 0:
+        h12 = 12
+    return f"{h12:02d}:{t.minute:02d} {ap}"
 
 
 def _calculate_expected_delivery_date(base_date_val, transit_days_val) -> str:
@@ -4073,7 +4077,7 @@ def _build_workbook_for_docs(
                     t_val = _parse_to_time_obj(val)
                     if t_val is not None:
                         c.value = t_val
-                        c.number_format = 'hh:mm'
+                        c.number_format = 'hh:mm AM/PM'
                     else:
                         c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                 else:
@@ -4150,7 +4154,7 @@ def _build_workbook_for_docs(
                     t_val = _parse_to_time_obj(val)
                     if t_val is not None:
                         c.value = t_val
-                        c.number_format = 'hh:mm'
+                        c.number_format = 'hh:mm AM/PM'
                     else:
                         c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                 else:
@@ -4243,7 +4247,7 @@ def _build_workbook_for_docs(
                     t_val = _parse_to_time_obj(val)
                     if t_val is not None:
                         cell.value = t_val
-                        cell.number_format = 'hh:mm'
+                        cell.number_format = 'hh:mm AM/PM'
                     else:
                         cell.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                 else:
@@ -4369,7 +4373,7 @@ def _build_workbook_for_docs(
                     t_val = _parse_to_time_obj(val)
                     if t_val is not None:
                         c.value = t_val
-                        c.number_format = 'hh:mm'
+                        c.number_format = 'hh:mm AM/PM'
                     else:
                         c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                 else:

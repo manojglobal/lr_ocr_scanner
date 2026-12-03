@@ -87,7 +87,7 @@ def test_full_date_formatting():
     lt_cell = ws_read.cell(2, loading_time_col)
     assert isinstance(lt_cell.value, dt_time), f"LoadingTime must be native time, got {type(lt_cell.value)}"
     assert lt_cell.value == dt_time(14, 30), f"Expected 14:30, got {lt_cell.value}"
-    assert lt_cell.number_format == 'hh:mm', f"Expected 'hh:mm', got {lt_cell.number_format}"
+    assert lt_cell.number_format == 'hh:mm AM/PM', f"Expected 'hh:mm AM/PM', got {lt_cell.number_format}"
 
     # Verify exact dates:
     # GrDate (Col 3 / C) and EwayBillDate (Col 47 / AU) should default to 2025-09-16

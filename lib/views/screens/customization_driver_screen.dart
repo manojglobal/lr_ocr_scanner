@@ -317,7 +317,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Total: $count missing mandatory field${count == 1 ? '' : 's'}:',
+                'Total: $count missing or invalid mandatory field${count == 1 ? '' : 's'}:',
                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF334155)),
               ),
               const SizedBox(height: 10),
@@ -654,8 +654,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     final emptyMandatory = <Map<String, String>>[];
 
     void checkStep2(String key, String label, String tabLabel, int tabIndex) {
-      final val = candidate.resolveField(key).trim();
-      if (val.isEmpty || val == '-' || val.toLowerCase() == 'null' || val.toLowerCase() == 'none') {
+      if (candidate.isMandatoryFieldMissingOrInvalid(key)) {
         emptyMandatory.add({
           'key': key,
           'label': label,
@@ -670,15 +669,13 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
     checkStep2('grdt *', 'LR Date *', 'Basic Details', 0);
     checkStep2('Vehicle No *', 'Vehicle No. *', 'Basic Details', 0);
     checkStep2('Vehicle Type *', 'Vehicle Type *', 'Basic Details', 0);
-    checkStep2('ShipmentNo', 'Shipment No *', 'Basic Details', 0);
     checkStep2('cngr *', 'Consignor Name *', 'Consignor / Consignee', 1);
     checkStep2('cngrgstno *', 'Consignor GSTIN *', 'Consignor / Consignee', 1);
     checkStep2('cnge *', 'Consignee Name *', 'Consignor / Consignee', 1);
+    checkStep2('ShipmentNo', 'Shipment No *', 'Consignor / Consignee', 1);
     checkStep2('goods', 'Description of Goods *', 'Cargo Details', 2);
     checkStep2('Loading Start date *', 'Loading Date *', 'Cargo Details', 2);
     checkStep2('LoadingTime', 'Loading Time *', 'Cargo Details', 2);
-    checkStep2('OrderNo', 'Order No *', 'Cargo Details', 2);
-    checkStep2('OrderDate', 'Order Date *', 'Cargo Details', 2);
 
     void checkCustom(String val, String key, String label) {
       if (val.trim().isEmpty || val == '-' || val.toLowerCase() == 'null' || val.toLowerCase() == 'none') {

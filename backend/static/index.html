@@ -990,14 +990,6 @@
 
               </div>
 
-              <div>
-
-                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Shipment No *</label>
-
-                <input type="text" id="edit_shipment_no" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
-
-              </div>
-
             </div>
 
 
@@ -1043,6 +1035,14 @@
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Reference</label>
 
                 <input type="text" id="edit_reference" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
+
+              </div>
+
+              <div>
+
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Shipment No *</label>
+
+                <input type="text" id="edit_shipment_no" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
 
               </div>
 
@@ -1150,19 +1150,19 @@
 
                   <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Loading Time *</label>
 
-                  <div class="relative">
+                  <div class="relative" id="edit_loading_time_wrap">
 
-                    <input type="text" id="edit_loading_time" placeholder="HH:MM" class="w-full px-2.5 py-1.5 pr-8 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
+                    <input type="text" id="edit_loading_time" placeholder="HH:MM AM/PM" autocomplete="off" class="w-full px-2.5 py-1.5 pr-9 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
 
-                    <div class="absolute inset-y-0 right-0 pr-2.5 flex items-center cursor-pointer text-slate-400 hover:text-sky-600" onclick="openHybridTimePickerWeb('edit_loading_time', 'edit_loading_time_picker')">
+                    <button type="button" id="edit_loading_time_picker_btn" onclick="toggleLoadingTimePickerPopupWeb(event)" aria-label="Select Loading Time" title="Open Loading Time Picker" class="absolute inset-y-0 right-0 px-2.5 flex items-center cursor-pointer text-slate-400 hover:text-sky-600 focus:outline-none">
 
                       <i data-lucide="clock" class="w-3.5 h-3.5"></i>
 
-                      <input type="time" id="edit_loading_time_picker" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer pointer-events-auto" />
-
-                    </div>
+                    </button>
 
                   </div>
+
+                  <p id="edit_loading_time_error" class="hidden text-[10px] text-red-600 font-semibold mt-0.5 leading-tight"></p>
 
                 </div>
 
@@ -1172,7 +1172,7 @@
 
                 <div>
 
-                  <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Order No *</label>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Order No</label>
 
                   <input type="text" id="edit_order_no" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
 
@@ -1180,7 +1180,7 @@
 
                 <div>
 
-                  <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Order Date *</label>
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Order Date</label>
 
                   <div class="relative">
 
@@ -3636,6 +3636,47 @@
 
 
 
+  <!-- Compact Floating Loading Time Picker Popup (Anchored, Never Full-Screen) -->
+  <div id="loading_time_picker_popup" role="dialog" aria-label="Select Loading Time" class="hidden fixed z-[75] w-[276px] max-w-[calc(100vw-16px)] bg-white border border-slate-200 rounded-xl shadow-xl p-3 select-none">
+    <div class="flex items-center justify-between mb-2">
+      <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+        <i data-lucide="clock" class="w-3.5 h-3.5 text-sky-600"></i>
+        Select Loading Time
+      </span>
+      <span class="text-[10px] font-medium text-slate-400">HH:MM AM/PM</span>
+    </div>
+    <div class="grid grid-cols-3 gap-1.5 mb-2.5">
+      <div>
+        <label for="ltp_hour" class="block text-[10px] font-semibold text-slate-500 mb-0.5">Hour</label>
+        <select id="ltp_hour" class="w-full px-1.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg text-slate-800 outline-none focus:border-sky-500 focus:bg-white cursor-pointer">
+          <option value="">Hr</option>
+        </select>
+      </div>
+      <div>
+        <label for="ltp_minute" class="block text-[10px] font-semibold text-slate-500 mb-0.5">Minute</label>
+        <select id="ltp_minute" class="w-full px-1.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg text-slate-800 outline-none focus:border-sky-500 focus:bg-white cursor-pointer">
+          <option value="">Min</option>
+        </select>
+      </div>
+      <div>
+        <label for="ltp_period" class="block text-[10px] font-semibold text-slate-500 mb-0.5">AM/PM</label>
+        <select id="ltp_period" class="w-full px-1.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-200 rounded-lg text-slate-800 outline-none focus:border-sky-500 focus:bg-white cursor-pointer">
+          <option value="">AM/PM</option>
+          <option value="AM">AM</option>
+          <option value="PM">PM</option>
+        </select>
+      </div>
+    </div>
+    <div class="flex items-center justify-end gap-2 pt-1.5 border-t border-slate-100">
+      <button type="button" id="ltp_cancel_btn" onclick="closeLoadingTimePickerPopupWeb()" class="px-3 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 transition cursor-pointer">
+        Cancel
+      </button>
+      <button type="button" id="ltp_done_btn" onclick="confirmLoadingTimePickerPopupWeb()" disabled class="px-3.5 py-1 text-xs font-bold text-white bg-sky-600 hover:bg-sky-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed rounded-lg shadow-xs transition cursor-pointer">
+        Done
+      </button>
+    </div>
+  </div>
+
   <!-- Application Logic -->
 
   <script>
@@ -3754,8 +3795,6 @@
       'DrivingValidUpto',
       'LoadingStartDate',
       'LoadingTime',
-      'OrderNo',
-      'OrderDate',
       'Freight'
     ];
 
@@ -3890,10 +3929,35 @@
       return null;
     }
 
-    function formatTimeHhMmWeb(val) {
+    function parseStrictTime12hWeb(val) {
+      if (val === null || val === undefined) return null;
+      const s = String(val).trim();
+      if (!s) return null;
+      const low = s.toLowerCase();
+      if (['none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'].includes(low)) return null;
+      const m12 = s.match(/^(\d{1,2}):(\d{2})\s*([AaPp][Mm])$/);
+      if (!m12) return null;
+      const h12 = parseInt(m12[1], 10);
+      const min = parseInt(m12[2], 10);
+      const period = m12[3].toUpperCase();
+      if (h12 < 1 || h12 > 12 || min < 0 || min > 59) return null;
+      let hour24 = h12;
+      if (period === 'PM' && h12 !== 12) hour24 += 12;
+      if (period === 'AM' && h12 === 12) hour24 = 0;
+      return { hour: hour24, minute: min, hour12: h12, period };
+    }
+
+    function formatTime12hAmPmWeb(val) {
       const t = parseTimeHmWeb(val);
       if (!t) return '';
-      return `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
+      const period = t.hour >= 12 ? 'PM' : 'AM';
+      let h12 = t.hour % 12;
+      if (h12 === 0) h12 = 12;
+      return `${String(h12).padStart(2, '0')}:${String(t.minute).padStart(2, '0')} ${period}`;
+    }
+
+    function formatTimeHhMmWeb(val) {
+      return formatTime12hAmPmWeb(val);
     }
 
     function computeTransitDaysFromGrAndEwbWeb(data) {
@@ -3920,8 +3984,15 @@
         const rawMan = data['LoadingStartDate'] ?? data['Loading Start date *'] ?? data['Loading Date'] ?? data['loading_start_date'] ?? '';
         return formatValidDdMmYyyyWeb(rawMan);
       }
-      const explicit = formatValidDdMmYyyyWeb(data['LoadingStartDate'] || data['Loading Start date *'] || data['Loading Date'] || data['loading_start_date'] || '');
-      if (explicit) return explicit;
+      const explicitRaw = data['LoadingStartDate'] || data['Loading Start date *'] || data['Loading Date'] || data['loading_start_date'] || '';
+      const explicitTrim = String(explicitRaw).trim();
+      if (explicitTrim) {
+        const explicitFormatted = formatValidDdMmYyyyWeb(explicitTrim);
+        if (explicitFormatted) return explicitFormatted;
+        if (!['none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--', 'tbd'].includes(explicitTrim.toLowerCase())) {
+          return '';
+        }
+      }
       return formatValidDdMmYyyyWeb(data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt '] || data['stockdt'] || data['date'] || '');
     }
 
@@ -4106,7 +4177,10 @@
           return formatValidDdMmYyyyWeb(data['OrderDate'] ?? data['Order Date'] ?? data['order_date'] ?? data['orderdate'] ?? data['orderdt'] ?? '');
         case 'LoadingTime': {
           const rawLt = data['LoadingTime'] ?? data['Loading Time'] ?? data['loading_time'] ?? data['loadingtime'] ?? '';
-          return formatTimeHhMmWeb(rawLt) || (rawLt ? String(rawLt).trim() : '');
+          if (String(data['_loading_time_manual'] || '') === 'true') {
+            return parseStrictTime12hWeb(rawLt) ? formatTime12hAmPmWeb(rawLt) : (rawLt ? String(rawLt).trim() : '');
+          }
+          return formatTime12hAmPmWeb(rawLt) || (rawLt ? String(rawLt).trim() : '');
         }
       }
 
@@ -6259,6 +6333,8 @@
 
 
     function navigateTo(screenId, options = {}) {
+
+      if (typeof closeLoadingTimePickerPopupWeb === 'function') closeLoadingTimePickerPopupWeb();
 
       // Security Gate: Redirect to Screen 1 if trying to access screens without OTP
 
@@ -10494,10 +10570,35 @@
       return null;
     }
 
-    function formatTimeHhMmWeb(val) {
+    function parseStrictTime12hWeb(val) {
+      if (val === null || val === undefined) return null;
+      const s = String(val).trim();
+      if (!s) return null;
+      const low = s.toLowerCase();
+      if (['none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'].includes(low)) return null;
+      const m12 = s.match(/^(\d{1,2}):(\d{2})\s*([AaPp][Mm])$/);
+      if (!m12) return null;
+      const h12 = parseInt(m12[1], 10);
+      const min = parseInt(m12[2], 10);
+      const period = m12[3].toUpperCase();
+      if (h12 < 1 || h12 > 12 || min < 0 || min > 59) return null;
+      let hour24 = h12;
+      if (period === 'PM' && h12 !== 12) hour24 += 12;
+      if (period === 'AM' && h12 === 12) hour24 = 0;
+      return { hour: hour24, minute: min, hour12: h12, period };
+    }
+
+    function formatTime12hAmPmWeb(val) {
       const t = parseTimeHmWeb(val);
       if (!t) return '';
-      return `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
+      const period = t.hour >= 12 ? 'PM' : 'AM';
+      let h12 = t.hour % 12;
+      if (h12 === 0) h12 = 12;
+      return `${String(h12).padStart(2, '0')}:${String(t.minute).padStart(2, '0')} ${period}`;
+    }
+
+    function formatTimeHhMmWeb(val) {
+      return formatTime12hAmPmWeb(val);
     }
 
     function computeTransitDaysFromGrAndEwbWeb(data) {
@@ -10524,8 +10625,15 @@
         const rawMan = data['LoadingStartDate'] ?? data['Loading Start date *'] ?? data['Loading Date'] ?? data['loading_start_date'] ?? '';
         return formatValidDdMmYyyyWeb(rawMan);
       }
-      const explicit = formatValidDdMmYyyyWeb(data['LoadingStartDate'] || data['Loading Start date *'] || data['Loading Date'] || data['loading_start_date'] || '');
-      if (explicit) return explicit;
+      const explicitRaw = data['LoadingStartDate'] || data['Loading Start date *'] || data['Loading Date'] || data['loading_start_date'] || '';
+      const explicitTrim = String(explicitRaw).trim();
+      if (explicitTrim) {
+        const explicitFormatted = formatValidDdMmYyyyWeb(explicitTrim);
+        if (explicitFormatted) return explicitFormatted;
+        if (!['none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--', 'tbd'].includes(explicitTrim.toLowerCase())) {
+          return '';
+        }
+      }
       return formatValidDdMmYyyyWeb(data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt '] || data['stockdt'] || data['date'] || '');
     }
 
@@ -10656,10 +10764,35 @@
       return null;
     }
 
-    function formatTimeHhMmWeb(val) {
+    function parseStrictTime12hWeb(val) {
+      if (val === null || val === undefined) return null;
+      const s = String(val).trim();
+      if (!s) return null;
+      const low = s.toLowerCase();
+      if (['none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'].includes(low)) return null;
+      const m12 = s.match(/^(\d{1,2}):(\d{2})\s*([AaPp][Mm])$/);
+      if (!m12) return null;
+      const h12 = parseInt(m12[1], 10);
+      const min = parseInt(m12[2], 10);
+      const period = m12[3].toUpperCase();
+      if (h12 < 1 || h12 > 12 || min < 0 || min > 59) return null;
+      let hour24 = h12;
+      if (period === 'PM' && h12 !== 12) hour24 += 12;
+      if (period === 'AM' && h12 === 12) hour24 = 0;
+      return { hour: hour24, minute: min, hour12: h12, period };
+    }
+
+    function formatTime12hAmPmWeb(val) {
       const t = parseTimeHmWeb(val);
       if (!t) return '';
-      return `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
+      const period = t.hour >= 12 ? 'PM' : 'AM';
+      let h12 = t.hour % 12;
+      if (h12 === 0) h12 = 12;
+      return `${String(h12).padStart(2, '0')}:${String(t.minute).padStart(2, '0')} ${period}`;
+    }
+
+    function formatTimeHhMmWeb(val) {
+      return formatTime12hAmPmWeb(val);
     }
 
     function computeTransitDaysFromGrAndEwbWeb(data) {
@@ -10686,8 +10819,15 @@
         const rawMan = data['LoadingStartDate'] ?? data['Loading Start date *'] ?? data['Loading Date'] ?? data['loading_start_date'] ?? '';
         return formatValidDdMmYyyyWeb(rawMan);
       }
-      const explicit = formatValidDdMmYyyyWeb(data['LoadingStartDate'] || data['Loading Start date *'] || data['Loading Date'] || data['loading_start_date'] || '');
-      if (explicit) return explicit;
+      const explicitRaw = data['LoadingStartDate'] || data['Loading Start date *'] || data['Loading Date'] || data['loading_start_date'] || '';
+      const explicitTrim = String(explicitRaw).trim();
+      if (explicitTrim) {
+        const explicitFormatted = formatValidDdMmYyyyWeb(explicitTrim);
+        if (explicitFormatted) return explicitFormatted;
+        if (!['none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--', 'tbd'].includes(explicitTrim.toLowerCase())) {
+          return '';
+        }
+      }
       return formatValidDdMmYyyyWeb(data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt '] || data['stockdt'] || data['date'] || '');
     }
 
@@ -10817,10 +10957,35 @@
       return null;
     }
 
-    function formatTimeHhMmWeb(val) {
+    function parseStrictTime12hWeb(val) {
+      if (val === null || val === undefined) return null;
+      const s = String(val).trim();
+      if (!s) return null;
+      const low = s.toLowerCase();
+      if (['none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'].includes(low)) return null;
+      const m12 = s.match(/^(\d{1,2}):(\d{2})\s*([AaPp][Mm])$/);
+      if (!m12) return null;
+      const h12 = parseInt(m12[1], 10);
+      const min = parseInt(m12[2], 10);
+      const period = m12[3].toUpperCase();
+      if (h12 < 1 || h12 > 12 || min < 0 || min > 59) return null;
+      let hour24 = h12;
+      if (period === 'PM' && h12 !== 12) hour24 += 12;
+      if (period === 'AM' && h12 === 12) hour24 = 0;
+      return { hour: hour24, minute: min, hour12: h12, period };
+    }
+
+    function formatTime12hAmPmWeb(val) {
       const t = parseTimeHmWeb(val);
       if (!t) return '';
-      return `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
+      const period = t.hour >= 12 ? 'PM' : 'AM';
+      let h12 = t.hour % 12;
+      if (h12 === 0) h12 = 12;
+      return `${String(h12).padStart(2, '0')}:${String(t.minute).padStart(2, '0')} ${period}`;
+    }
+
+    function formatTimeHhMmWeb(val) {
+      return formatTime12hAmPmWeb(val);
     }
 
     function computeTransitDaysFromGrAndEwbWeb(data) {
@@ -10847,8 +11012,15 @@
         const rawMan = data['LoadingStartDate'] ?? data['Loading Start date *'] ?? data['Loading Date'] ?? data['loading_start_date'] ?? '';
         return formatValidDdMmYyyyWeb(rawMan);
       }
-      const explicit = formatValidDdMmYyyyWeb(data['LoadingStartDate'] || data['Loading Start date *'] || data['Loading Date'] || data['loading_start_date'] || '');
-      if (explicit) return explicit;
+      const explicitRaw = data['LoadingStartDate'] || data['Loading Start date *'] || data['Loading Date'] || data['loading_start_date'] || '';
+      const explicitTrim = String(explicitRaw).trim();
+      if (explicitTrim) {
+        const explicitFormatted = formatValidDdMmYyyyWeb(explicitTrim);
+        if (explicitFormatted) return explicitFormatted;
+        if (!['none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--', 'tbd'].includes(explicitTrim.toLowerCase())) {
+          return '';
+        }
+      }
       return formatValidDdMmYyyyWeb(data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt '] || data['stockdt'] || data['date'] || '');
     }
 
@@ -11587,25 +11759,176 @@
       pickerEl.focus();
     }
 
-    function syncHybridTimePickerValueWeb(textInputId, pickerInputId) {
-      const textEl = document.getElementById(textInputId);
-      const pickerEl = document.getElementById(pickerInputId);
-      if (!textEl || !pickerEl) return;
-      const hhmm = formatTimeHhMmWeb(textEl.value);
-      if (hhmm) pickerEl.value = hhmm;
+    var loadingTimePickerBoundWeb = false;
+
+    function syncLoadingTimePickerDoneStateWeb() {
+      const hrEl = document.getElementById('ltp_hour');
+      const minEl = document.getElementById('ltp_minute');
+      const perEl = document.getElementById('ltp_period');
+      const doneBtn = document.getElementById('ltp_done_btn');
+      if (!doneBtn) return;
+      const ready = Boolean(hrEl && hrEl.value && minEl && minEl.value && perEl && perEl.value);
+      doneBtn.disabled = !ready;
     }
 
-    function openHybridTimePickerWeb(textInputId, pickerInputId) {
-      syncHybridTimePickerValueWeb(textInputId, pickerInputId);
-      const pickerEl = document.getElementById(pickerInputId);
-      if (!pickerEl) return;
-      if (typeof pickerEl.showPicker === 'function') {
-        try {
-          pickerEl.showPicker();
-          return;
-        } catch (_) {}
+    function positionLoadingTimePickerPopupWeb() {
+      const popup = document.getElementById('loading_time_picker_popup');
+      const anchor = document.getElementById('edit_loading_time_wrap') || document.getElementById('edit_loading_time');
+      if (!popup || !anchor || popup.classList.contains('hidden')) return;
+
+      const rect = anchor.getBoundingClientRect();
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 768;
+      const margin = 8;
+      const gap = 6;
+
+      popup.style.maxWidth = `${Math.max(220, vw - margin * 2)}px`;
+      const pRect = popup.getBoundingClientRect();
+      const popupW = pRect.width || Math.min(276, vw - margin * 2);
+      const popupH = pRect.height || 136;
+
+      let left = rect.right - popupW;
+      if (left < margin) left = rect.left;
+      const maxLeft = Math.max(margin, vw - popupW - margin);
+      left = Math.min(Math.max(margin, left), maxLeft);
+
+      const spaceBelow = vh - rect.bottom - margin;
+      const spaceAbove = rect.top - margin;
+      let top;
+      if (spaceBelow >= popupH + gap) {
+        top = rect.bottom + gap;
+      } else if (spaceAbove >= popupH + gap || spaceAbove > spaceBelow) {
+        top = rect.top - popupH - gap;
+      } else {
+        top = rect.bottom + gap;
       }
-      pickerEl.focus();
+      const maxTop = Math.max(margin, vh - popupH - margin);
+      top = Math.min(Math.max(margin, top), maxTop);
+
+      popup.style.left = `${Math.round(left)}px`;
+      popup.style.top = `${Math.round(top)}px`;
+    }
+
+    function initLoadingTimePickerPopupWeb() {
+      const popup = document.getElementById('loading_time_picker_popup');
+      const hrEl = document.getElementById('ltp_hour');
+      const minEl = document.getElementById('ltp_minute');
+      const perEl = document.getElementById('ltp_period');
+      if (!popup || !hrEl || !minEl || !perEl) return;
+
+      if (hrEl.dataset.populated !== 'true') {
+        hrEl.innerHTML = '<option value="">Hr</option>';
+        for (let h = 1; h <= 12; h++) {
+          const val = String(h).padStart(2, '0');
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = val;
+          hrEl.appendChild(opt);
+        }
+        hrEl.dataset.populated = 'true';
+      }
+
+      if (minEl.dataset.populated !== 'true') {
+        minEl.innerHTML = '<option value="">Min</option>';
+        for (let m = 0; m <= 59; m++) {
+          const val = String(m).padStart(2, '0');
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = val;
+          minEl.appendChild(opt);
+        }
+        minEl.dataset.populated = 'true';
+      }
+
+      if (popup.dataset.eventsBound !== 'true') {
+        hrEl.addEventListener('change', syncLoadingTimePickerDoneStateWeb);
+        minEl.addEventListener('change', syncLoadingTimePickerDoneStateWeb);
+        perEl.addEventListener('change', syncLoadingTimePickerDoneStateWeb);
+        popup.dataset.eventsBound = 'true';
+      }
+
+      if (!loadingTimePickerBoundWeb && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        loadingTimePickerBoundWeb = true;
+        document.addEventListener('pointerdown', (ev) => {
+          const p = document.getElementById('loading_time_picker_popup');
+          const btn = document.getElementById('edit_loading_time_picker_btn');
+          if (!p || p.classList.contains('hidden')) return;
+          if (p.contains(ev.target) || (btn && btn.contains(ev.target))) return;
+          closeLoadingTimePickerPopupWeb();
+        });
+        document.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Escape') {
+            closeLoadingTimePickerPopupWeb();
+          }
+        });
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+          window.addEventListener('resize', positionLoadingTimePickerPopupWeb);
+          window.addEventListener('scroll', positionLoadingTimePickerPopupWeb, true);
+        }
+      }
+    }
+
+    function openLoadingTimePickerPopupWeb() {
+      initLoadingTimePickerPopupWeb();
+      const popup = document.getElementById('loading_time_picker_popup');
+      const textEl = document.getElementById('edit_loading_time');
+      const hrEl = document.getElementById('ltp_hour');
+      const minEl = document.getElementById('ltp_minute');
+      const perEl = document.getElementById('ltp_period');
+      if (!popup || !hrEl || !minEl || !perEl) return;
+
+      const parsed = textEl ? parseStrictTime12hWeb(textEl.value) : null;
+      if (parsed) {
+        hrEl.value = String(parsed.hour12).padStart(2, '0');
+        minEl.value = String(parsed.minute).padStart(2, '0');
+        perEl.value = parsed.period;
+      } else {
+        hrEl.value = '';
+        minEl.value = '';
+        perEl.value = '';
+      }
+      syncLoadingTimePickerDoneStateWeb();
+
+      popup.classList.remove('hidden');
+      positionLoadingTimePickerPopupWeb();
+      if (window.lucide && lucide.createIcons) lucide.createIcons();
+    }
+
+    function closeLoadingTimePickerPopupWeb() {
+      const popup = document.getElementById('loading_time_picker_popup');
+      if (!popup) return;
+      popup.classList.add('hidden');
+    }
+
+    function toggleLoadingTimePickerPopupWeb(ev) {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      const popup = document.getElementById('loading_time_picker_popup');
+      if (!popup) return;
+      if (popup.classList.contains('hidden')) {
+        openLoadingTimePickerPopupWeb();
+      } else {
+        closeLoadingTimePickerPopupWeb();
+      }
+    }
+
+    function confirmLoadingTimePickerPopupWeb() {
+      const hrEl = document.getElementById('ltp_hour');
+      const minEl = document.getElementById('ltp_minute');
+      const perEl = document.getElementById('ltp_period');
+      const textEl = document.getElementById('edit_loading_time');
+      if (!hrEl || !minEl || !perEl || !textEl) return;
+      if (!hrEl.value || !minEl.value || !perEl.value) return;
+
+      const formatted = `${hrEl.value}:${minEl.value} ${perEl.value}`;
+      textEl.value = formatted;
+      textEl.dataset.manualOverride = 'true';
+      if (typeof textEl.dispatchEvent === 'function' && typeof Event === 'function') {
+        textEl.dispatchEvent(new Event('input', { bubbles: true }));
+        textEl.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      updateStep2FieldHighlightByIdWeb('edit_loading_time');
+      if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem();
+      closeLoadingTimePickerPopupWeb();
     }
 
     function initHybridDatePickersWeb() {
@@ -11647,26 +11970,7 @@
         });
       });
 
-      const timePairs = [
-        { textId: 'edit_loading_time', pickerId: 'edit_loading_time_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
-      ];
-      timePairs.forEach(({ textId, pickerId, onAfterChange }) => {
-        const textEl = document.getElementById(textId);
-        const pickerEl = document.getElementById(pickerId);
-        if (!textEl || !pickerEl || pickerEl.dataset.hybridBound) return;
-        pickerEl.dataset.hybridBound = 'true';
-        pickerEl.addEventListener('mousedown', () => syncHybridTimePickerValueWeb(textId, pickerId));
-        pickerEl.addEventListener('focus', () => syncHybridTimePickerValueWeb(textId, pickerId));
-        pickerEl.addEventListener('change', () => {
-          if (pickerEl.value) {
-            const formatted = formatTimeHhMmWeb(pickerEl.value) || pickerEl.value;
-            textEl.value = formatted;
-            textEl.dispatchEvent(new Event('input', { bubbles: true }));
-            textEl.dispatchEvent(new Event('change', { bubbles: true }));
-          }
-          if (typeof onAfterChange === 'function') onAfterChange();
-        });
-      });
+      initLoadingTimePickerPopupWeb();
     }
 
     function initSearchableDropdownsWeb() {
@@ -11796,8 +12100,6 @@
 
       { id: 'edit_vehtype', tab: 'basic', tabLabel: 'Basic Details', label: 'Vehicle Type *', required: true },
 
-      { id: 'edit_shipment_no', tab: 'basic', tabLabel: 'Basic Details', label: 'Shipment No *', required: true },
-
       // Tab 2: Consignor / Consignee
 
       { id: 'edit_cngr', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Consignor Name *', required: true },
@@ -11809,6 +12111,8 @@
       { id: 'edit_cngegst', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Consignee GSTIN', required: false },
 
       { id: 'edit_reference', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Reference', required: false },
+
+      { id: 'edit_shipment_no', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Shipment No *', required: true },
 
       // Tab 3: Cargo Details
 
@@ -11830,9 +12134,9 @@
 
       { id: 'edit_loading_time', tab: 'goods', tabLabel: 'Cargo Details', label: 'Loading Time *', required: true },
 
-      { id: 'edit_order_no', tab: 'goods', tabLabel: 'Cargo Details', label: 'Order No *', required: true },
+      { id: 'edit_order_no', tab: 'goods', tabLabel: 'Cargo Details', label: 'Order No', required: false },
 
-      { id: 'edit_order_date', tab: 'goods', tabLabel: 'Cargo Details', label: 'Order Date *', required: true },
+      { id: 'edit_order_date', tab: 'goods', tabLabel: 'Cargo Details', label: 'Order Date', required: false },
 
       // Tab 4: Other Details
 
@@ -11924,23 +12228,53 @@
 
     function isStep2FieldInvalidOrEmptyWeb(cfg, el) {
 
+      if (!cfg || !cfg.required) return false;
+
       if (!el) return true;
 
       if (isFieldValueEmpty(el)) return true;
 
-      if (cfg && (cfg.id === 'edit_loading_date' || cfg.id === 'edit_order_date')) {
+      if (cfg.id === 'edit_loading_date') {
 
         return !parseValidDateObjWeb(el.value);
 
       }
 
-      if (cfg && cfg.id === 'edit_loading_time') {
+      if (cfg.id === 'edit_loading_time') {
 
-        return !parseTimeHmWeb(el.value);
+        return !parseStrictTime12hWeb(el.value);
 
       }
 
       return false;
+
+    }
+
+    function updateLoadingTimeErrorUiWeb(el, isInvalid) {
+
+      const errEl = document.getElementById('edit_loading_time_error');
+
+      if (!errEl) return;
+
+      if (isInvalid) {
+
+        const raw = (el && el.value ? String(el.value) : '').trim();
+
+        errEl.textContent = (!raw || raw === '-' || raw === 'null' || raw === 'None')
+
+          ? 'Loading Time is required (HH:MM AM/PM)'
+
+          : 'Invalid time. Enter HH:MM AM/PM (e.g. 03:30 PM)';
+
+        errEl.classList.remove('hidden');
+
+      } else {
+
+        errEl.textContent = '';
+
+        errEl.classList.add('hidden');
+
+      }
 
     }
 
@@ -11952,13 +12286,21 @@
 
       if (!el) return;
 
-      if (cfg && cfg.required && isStep2FieldInvalidOrEmptyWeb(cfg, el)) {
+      const isInvalid = Boolean(cfg && cfg.required && isStep2FieldInvalidOrEmptyWeb(cfg, el));
+
+      if (isInvalid) {
 
         applyRedFieldHighlight(el);
 
       } else {
 
         removeRedFieldHighlight(el);
+
+      }
+
+      if (id === 'edit_loading_time') {
+
+        updateLoadingTimeErrorUiWeb(el, isInvalid);
 
       }
 
@@ -12034,13 +12376,21 @@
 
         if (!el) return;
 
-        if (cfg.required && isStep2FieldInvalidOrEmptyWeb(cfg, el)) {
+        const isInvalid = Boolean(cfg.required && isStep2FieldInvalidOrEmptyWeb(cfg, el));
+
+        if (isInvalid) {
 
           applyRedFieldHighlight(el);
 
         } else {
 
           removeRedFieldHighlight(el);
+
+        }
+
+        if (cfg.id === 'edit_loading_time') {
+
+          updateLoadingTimeErrorUiWeb(el, isInvalid);
 
         }
 
@@ -12092,6 +12442,16 @@
 
       });
 
+      const ltErr = document.getElementById('edit_loading_time_error');
+
+      if (ltErr) {
+
+        ltErr.textContent = '';
+
+        ltErr.classList.add('hidden');
+
+      }
+
     }
 
 
@@ -12131,21 +12491,27 @@
 
         const updateHighlight = () => {
 
-          if (cfg.required) {
+          const isInvalid = Boolean(cfg.required && isStep2FieldInvalidOrEmptyWeb(cfg, el));
 
-            if (isStep2FieldInvalidOrEmptyWeb(cfg, el)) {
+          if (isInvalid) {
 
-              applyRedFieldHighlight(el);
-
-            } else {
-
-              removeRedFieldHighlight(el);
-
-            }
+            applyRedFieldHighlight(el);
 
           } else {
 
             removeRedFieldHighlight(el);
+
+          }
+
+          if (cfg.id === 'edit_loading_time') {
+
+            if (!isPopulatingEditFormWeb) {
+
+              el.dataset.manualOverride = 'true';
+
+            }
+
+            updateLoadingTimeErrorUiWeb(el, isInvalid);
 
           }
 
@@ -12156,6 +12522,30 @@
         el.addEventListener('input', updateHighlight);
 
         el.addEventListener('change', updateHighlight);
+
+        if (cfg.id === 'edit_loading_time') {
+
+          el.addEventListener('blur', () => {
+
+            const raw = (el.value || '').trim();
+
+            if (raw && parseStrictTime12hWeb(raw)) {
+
+              const norm = formatTime12hAmPmWeb(raw);
+
+              if (norm && el.value !== norm) {
+
+                el.value = norm;
+
+              }
+
+            }
+
+            updateHighlight();
+
+          });
+
+        }
 
       });
 
@@ -12436,7 +12826,7 @@
 
 
 
-      const msg = `Total: ${count} missing mandatory field${count === 1 ? '' : 's'}:\n\n${listItems}\n\nPlease complete all mandatory (*) fields to verify and save this record.`;
+      const msg = `Total: ${count} missing or invalid mandatory field${count === 1 ? '' : 's'}:\n\n${listItems}\n\nPlease complete all mandatory (*) fields with valid values to verify and save this record.`;
 
 
 
@@ -12589,7 +12979,15 @@
         }
 
         const rawLoadingTime = d['LoadingTime'] ?? d['Loading Time'] ?? d['loading_time'] ?? d['loadingtime'] ?? '';
-        setVal('edit_loading_time', formatTimeHhMmWeb(rawLoadingTime) || (rawLoadingTime ? String(rawLoadingTime).trim() : ''));
+        const isManualLt = String(d['_loading_time_manual'] || '') === 'true';
+        const formattedLt = isManualLt
+          ? (parseStrictTime12hWeb(rawLoadingTime) ? formatTime12hAmPmWeb(rawLoadingTime) : String(rawLoadingTime || '').trim())
+          : (formatTime12hAmPmWeb(rawLoadingTime) || (rawLoadingTime ? String(rawLoadingTime).trim() : ''));
+        setVal('edit_loading_time', formattedLt);
+        const loadingTmEl = document.getElementById('edit_loading_time');
+        if (loadingTmEl) {
+          loadingTmEl.dataset.manualOverride = isManualLt ? 'true' : '';
+        }
 
         setVal('edit_order_no', d['OrderNo'] ?? d['Order No'] ?? d['order_no'] ?? d['orderno'] ?? '');
         setVal('edit_order_date', formatValidDdMmYyyyWeb(d['OrderDate'] ?? d['Order Date'] ?? d['order_date'] ?? d['orderdate'] ?? d['orderdt'] ?? ''));
@@ -12688,6 +13086,8 @@
 
 
     function switchTab(tabId) {
+
+      if (typeof closeLoadingTimePickerPopupWeb === 'function') closeLoadingTimePickerPopupWeb();
 
       currentEditTab = tabId;
 
@@ -13972,10 +14372,17 @@
       const loadingTmEl = document.getElementById('edit_loading_time');
       if (loadingTmEl) {
         const rawLt = loadingTmEl.value.trim();
-        const finalLt = formatTimeHhMmWeb(rawLt) || rawLt;
+        const isValid12h = Boolean(parseStrictTime12hWeb(rawLt));
+        const finalLt = isValid12h ? formatTime12hAmPmWeb(rawLt) : rawLt;
+        if (isValid12h && loadingTmEl.value !== finalLt) {
+          loadingTmEl.value = finalLt;
+        }
         d['LoadingTime'] = finalLt;
         d['Loading Time'] = finalLt;
         d['loading_time'] = finalLt;
+        if (loadingTmEl.dataset.manualOverride === 'true' || rawLt) {
+          d['_loading_time_manual'] = 'true';
+        }
       }
 
       const orderNoEl = document.getElementById('edit_order_no');
@@ -16683,7 +17090,7 @@
 
         const val = getBnfFieldValue(d, col);
 
-        const hasVal = (
+        let hasVal = (
 
           val !== undefined &&
 
@@ -16698,6 +17105,18 @@
           String(val).trim() !== 'None'
 
         );
+
+        if (hasVal && col === 'LoadingStartDate') {
+
+          hasVal = Boolean(parseValidDateObjWeb(val));
+
+        } else if (hasVal && col === 'LoadingTime') {
+
+          const isManLt = String(d['_loading_time_manual'] || '') === 'true';
+
+          hasVal = Boolean(isManLt ? parseStrictTime12hWeb(val) : parseTimeHmWeb(val));
+
+        }
 
         if (!hasVal) {
 
@@ -20148,7 +20567,7 @@
             const tm = parseTimeHmWeb(rawVal);
             if (tm) {
               const timeSerial = (tm.hour * 3600 + tm.minute * 60) / 86400;
-              ws1[cellRef] = { t: 'n', v: timeSerial, z: 'hh:mm' };
+              ws1[cellRef] = { t: 'n', v: timeSerial, z: 'hh:mm AM/PM' };
             }
           }
         }

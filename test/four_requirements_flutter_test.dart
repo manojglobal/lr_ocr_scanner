@@ -251,19 +251,20 @@ void main() {
         },
       );
 
-      // Tab 0: Basic Details -> Shipment No *
+      // Tab 0: Basic Details must NOT contain ShipmentNo
       await tester.pumpWidget(
         MaterialApp(home: EditBiltyScreen(item: item, controller: controller, initialTab: 0)),
       );
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('field_ShipmentNo')), findsOneWidget);
+      expect(find.byKey(const Key('field_ShipmentNo')), findsNothing);
 
-      // Switch to Tab 1: Consignor / Consignee -> Reference
+      // Switch to Tab 1: Consignor / Consignee -> Reference & Shipment No *
       await tester.tap(find.text('Consignor / Consignee'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('field_Reference')), findsOneWidget);
+      expect(find.byKey(const Key('field_ShipmentNo')), findsOneWidget);
 
-      // Switch to Tab 2: Cargo Details -> Paired rows & pickers
+      // Switch to Tab 2: Cargo Details -> Paired rows, pickers & optional Order No / Order Date labels (no *)
       await tester.tap(find.text('Cargo Details'));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('row_loading_date_time')), findsOneWidget);
@@ -271,6 +272,10 @@ void main() {
       expect(find.byKey(const Key('date_picker_btn_Loading Start date *')), findsOneWidget);
       expect(find.byKey(const Key('time_picker_btn_LoadingTime')), findsOneWidget);
       expect(find.byKey(const Key('date_picker_btn_OrderDate')), findsOneWidget);
+      expect(find.text('Order No'), findsOneWidget);
+      expect(find.text('Order Date'), findsOneWidget);
+      expect(find.text('Order No *'), findsNothing);
+      expect(find.text('Order Date *'), findsNothing);
 
       // Switch to Tab 3: Other Details -> Expected Delivery Date & Transit Days auto-calc + manual override
       await tester.tap(find.text('Other Details'));

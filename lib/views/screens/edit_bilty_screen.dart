@@ -67,7 +67,6 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     'DeliveryPoint',
     'Vehicle No *',
     'Vehicle Type *',
-    'ShipmentNo',
     'ewaybilldt',
   ];
 
@@ -77,6 +76,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     'cnge *',
     'cngegstno *',
     'Reference',
+    'ShipmentNo',
   ];
 
   final List<String> _cargoKeys = [
@@ -146,12 +146,39 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       if (key == 'Valid Upto') {
         val = BatchItem.sanitizeEwbValidUpto(val);
       }
+      if (key == 'LoadingTime' && val.isEmpty) {
+        for (final ltKey in const ['LoadingTime', 'Loading Time', 'loading_time', 'loadingtime']) {
+          final rawLt = (_currentItem.record[ltKey] ?? '').trim();
+          if (rawLt.isNotEmpty &&
+              !const {'none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'}.contains(rawLt.toLowerCase())) {
+            val = rawLt;
+            break;
+          }
+        }
+      }
       _fieldControllers[key] = TextEditingController(text: val);
       _fieldFocusNodes[key] = FocusNode();
       _fieldGlobalKeys[key] = GlobalKey();
       _fieldControllers[key]!.addListener(() {
         if (mounted) setState(() {});
       });
+      if (key == 'LoadingTime') {
+        _fieldFocusNodes[key]!.addListener(() {
+          if (!(_fieldFocusNodes[key]?.hasFocus ?? true)) {
+            final c = _fieldControllers[key]!;
+            final txt = c.text.trim();
+            if (txt.isNotEmpty && BatchItem.parseStrictTime12h(txt) != null) {
+              final norm = BatchItem.formatTime12hAmPm(txt);
+              if (norm.isNotEmpty && c.text != norm) {
+                c.value = TextEditingValue(
+                  text: norm,
+                  selection: TextSelection.collapsed(offset: norm.length),
+                );
+              }
+            }
+          }
+        });
+      }
     }
 
     _prevMirrorGrdt = (_fieldControllers['grdt *']?.text ?? '').trim();
@@ -502,11 +529,14 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         updated['LoadingStartDate'] = finalLd;
         updated['loading_start_date'] = finalLd;
       } else if (entry.key == 'LoadingTime') {
-        final cleanLt = BatchItem.formatTimeHhMm(textVal);
-        final finalLt = cleanLt.isNotEmpty ? cleanLt : textVal;
+        final parsedStrict = BatchItem.parseStrictTime12h(textVal);
+        final finalLt = parsedStrict != null ? BatchItem.formatTime12hAmPm(textVal) : textVal;
         updated['LoadingTime'] = finalLt;
         updated['Loading Time'] = finalLt;
         updated['loading_time'] = finalLt;
+        if (textVal.isNotEmpty || parsedStrict != null) {
+          updated['_loading_time_manual'] = 'true';
+        }
       } else if (entry.key == 'OrderNo') {
         updated['OrderNo'] = textVal;
         updated['Order No'] = textVal;
@@ -844,7 +874,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     const currentStep = 2; // Step 2: LR & Master Verification
 
     return Scaffold(
-      resizeToAvoidBottomInset: true,
+      resizeToAvoidBottomInset: false,
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
         backgroundColor: Colors.white,
@@ -1185,11 +1215,11 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     if (trimmed.isEmpty || trimmed == '-' || trimmed.toLowerCase() == 'null' || trimmed.toLowerCase() == 'none') {
       return true;
     }
-    if (key == 'Loading Start date *' || key == 'OrderDate') {
+    if (key == 'Loading Start date *') {
       return BatchItem.parseValidDate(trimmed) == null;
     }
     if (key == 'LoadingTime') {
-      return BatchItem.parseTimeHm(trimmed) == null;
+      return BatchItem.parseStrictTime12h(trimmed) == null;
     }
     return false;
   }
@@ -1218,6 +1248,12 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         final fieldDecoration = InputDecoration(
           labelText: _getFieldLabel(key),
           hintText: _getFieldPlaceholder(key),
+          errorText: isTime && isRed
+              ? (value.text.trim().isEmpty
+                  ? 'Required (HH:MM AM/PM)'
+                  : 'Enter valid HH:MM AM/PM')
+              : null,
+          errorMaxLines: 2,
           hintStyle: const TextStyle(
             color: Color(0xFF94A3B8),
             fontSize: 13,
@@ -1239,7 +1275,11 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
                   key: Key('time_picker_btn_$key'),
                   icon: const Icon(Icons.access_time, size: 16, color: Colors.blueGrey),
                   tooltip: 'Select time',
-                  onPressed: () => pickTimeForController(context, ctrl),
+                  onPressed: () => pickTimeForController(
+                    context,
+                    ctrl,
+                    anchorContext: _fieldGlobalKeys[key]?.currentContext ?? context,
+                  ),
                 )
               : (isDate
                   ? IconButton(
@@ -1383,7 +1423,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
   Widget _buildFormList(List<String> keys, IconData sectionIcon, String sectionTitle) {
     return ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
       children: [
         Row(
           children: [
@@ -1490,7 +1530,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       case 'Loading Start date *':
         return 'DD-MM-YYYY';
       case 'LoadingTime':
-        return 'HH:MM';
+        return 'HH:MM AM/PM';
       case 'ShipmentNo':
         return 'Enter Shipment No';
       case 'Reference':
@@ -1552,8 +1592,8 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       case 'Valid Up to *': return 'Valid Up to *';
       case 'Loading Start date *': return 'Loading Date *';
       case 'LoadingTime': return 'Loading Time *';
-      case 'OrderNo': return 'Order No *';
-      case 'OrderDate': return 'Order Date *';
+      case 'OrderNo': return 'Order No';
+      case 'OrderDate': return 'Order Date';
       case 'freight  *': return 'Freight Charge *';
       default: return key;
     }

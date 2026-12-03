@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:excel/excel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,7 +12,31 @@ import 'package:ocr_to_excel/state/batch_controller.dart';
 import 'package:ocr_to_excel/views/screens/batch_queue_screen.dart';
 import 'package:ocr_to_excel/views/screens/customization_driver_screen.dart';
 import 'package:ocr_to_excel/views/screens/edit_bilty_screen.dart';
+import 'package:ocr_to_excel/views/screens/excel_preview_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+Map<String, String> _unzipUtf8Entries(List<int> zipBytes) {
+  final out = <String, String>{};
+  final data = ByteData.sublistView(Uint8List.fromList(zipBytes));
+  var offset = 0;
+  while (offset + 30 <= zipBytes.length) {
+    if (data.getUint32(offset, Endian.little) != 0x04034b50) break;
+    final method = data.getUint16(offset + 8, Endian.little);
+    final compSize = data.getUint32(offset + 18, Endian.little);
+    final nameLen = data.getUint16(offset + 26, Endian.little);
+    final extraLen = data.getUint16(offset + 28, Endian.little);
+    final nameStart = offset + 30;
+    final name = utf8.decode(zipBytes.sublist(nameStart, nameStart + nameLen));
+    final payloadStart = nameStart + nameLen + extraLen;
+    final payload = zipBytes.sublist(payloadStart, payloadStart + compSize);
+    if (name.endsWith('.xml')) {
+      final rawBytes = method == 8 ? ZLibDecoder(raw: true).convert(payload) : payload;
+      out[name] = utf8.decode(rawBytes, allowMalformed: true);
+    }
+    offset = payloadStart + compSize;
+  }
+  return out;
+}
 
 class StubOcrService extends OcrService {
   @override
@@ -48,6 +75,18 @@ Map<String, String> _baseCompleteRecord([Map<String, String>? overrides]) {
     rec.addAll(overrides);
   }
   return rec;
+}
+
+Future<void> _pickDropdownItem(WidgetTester tester, Key dropdownKey, String label) async {
+  await tester.tap(find.byKey(dropdownKey));
+  await tester.pumpAndSettle();
+  final tappable = find.text(label).hitTestable();
+  for (var i = 0; i < 30 && tappable.evaluate().isEmpty; i++) {
+    await tester.drag(find.byType(Scrollable).last, const Offset(0, -120));
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(tappable.last);
+  await tester.pumpAndSettle();
 }
 
 TextField _findTextFieldByLabel(WidgetTester tester, String labelText) {
@@ -219,25 +258,41 @@ void main() {
   });
 
   group('Req 2 & 4: Consignee GSTIN Optional & Description of Goods Mandatory', () {
-    test('BatchItem.mandatoryKeys excludes Consignee GSTIN and includes Description of Goods * and 5 confirmed mandatory fields', () {
+    test('BatchItem.mandatoryKeys excludes Consignee GSTIN & Order No/Date and enforces ShipmentNo, Loading Date, Loading Time', () {
       expect(BatchItem.mandatoryKeys.contains('cngegstno *'), isFalse);
+      expect(BatchItem.mandatoryKeys.contains('OrderNo'), isFalse);
+      expect(BatchItem.mandatoryKeys.contains('OrderDate'), isFalse);
       expect(BatchItem.mandatoryKeys.contains('goods'), isTrue);
       expect(BatchItem.mandatoryLabels['goods'], 'Description of Goods *');
       expect(BatchItem.mandatoryKeys.contains('ShipmentNo'), isTrue);
       expect(BatchItem.mandatoryKeys.contains('Loading Start date *'), isTrue);
       expect(BatchItem.mandatoryKeys.contains('LoadingTime'), isTrue);
-      expect(BatchItem.mandatoryKeys.contains('OrderNo'), isTrue);
-      expect(BatchItem.mandatoryKeys.contains('OrderDate'), isTrue);
 
-      final verifiedWithoutCngeGst = BatchItem(
-        id: 'opt-cnge-1',
+      final verifiedWithoutCngeGstAndOrder = BatchItem(
+        id: 'opt-cnge-ord-1',
         fileName: 'opt.jpg',
         imagePath: '/tmp/opt.jpg',
         status: BatchItemStatus.completed,
         createdAt: DateTime.now(),
-        record: _baseCompleteRecord({'cngegstno *': ''}),
+        record: _baseCompleteRecord({
+          'cngegstno *': '',
+          'OrderNo': '',
+          'OrderDate': '',
+        }),
       );
-      expect(verifiedWithoutCngeGst.isVerified, isTrue);
+      expect(verifiedWithoutCngeGstAndOrder.isVerified, isTrue);
+
+      final unverifiedInvalidLoadingDate = BatchItem(
+        id: 'req-ld-invalid-1',
+        fileName: 'ld.jpg',
+        imagePath: '/tmp/ld.jpg',
+        status: BatchItemStatus.completed,
+        createdAt: DateTime.now(),
+        record: _baseCompleteRecord({
+          'Loading Start date *': '31-02-2026',
+        }),
+      );
+      expect(unverifiedInvalidLoadingDate.isVerified, isFalse);
 
       final unverifiedWithoutGoods = BatchItem(
         id: 'req-goods-1',
@@ -512,7 +567,7 @@ void main() {
     });
 
     testWidgets(
-      'Missing ShipmentNo/OrderNo/LoadingTime blocks Save & Verify without clearing entered optional values',
+      'Missing or invalid ShipmentNo/LoadingDate/LoadingTime blocks Save & Verify while empty OrderNo/OrderDate are optional and non-red',
       (tester) async {
         tester.view.physicalSize = const Size(1080, 2400);
         tester.view.devicePixelRatio = 1.0;
@@ -532,7 +587,9 @@ void main() {
           createdAt: DateTime.now(),
           record: _baseCompleteRecord({
             'ShipmentNo': '',
-            'LoadingTime': '',
+            'Loading Start date *': '31-02-2026',
+            '_loading_date_manual': 'true',
+            'LoadingTime': '99:99',
             'OrderNo': '',
             'OrderDate': '',
             'Reference': 'KEEP-MY-REF',
@@ -542,6 +599,29 @@ void main() {
         );
         controller.addItemDirectly(incompleteItem);
 
+        // First verify EditBiltyScreen Tab 2 (Cargo Details) shows red border on invalid Loading Date / Loading Time
+        // and NO red border on optional empty Order No / Order Date
+        await tester.pumpWidget(
+          MaterialApp(
+            home: EditBiltyScreen(item: incompleteItem, controller: controller, initialTab: 2),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final loadingDtTf = _findTextFieldByLabel(tester, 'Loading Date *');
+        final loadingTmTf = _findTextFieldByLabel(tester, 'Loading Time *');
+        final orderNoTf = _findTextFieldByLabel(tester, 'Order No');
+        final orderDtTf = _findTextFieldByLabel(tester, 'Order Date');
+        expect(loadingDtTf.decoration?.labelStyle?.color, const Color(0xFFDC2626));
+        expect(loadingDtTf.decoration?.fillColor, const Color(0xFFFEF2F2));
+        expect(loadingTmTf.decoration?.labelStyle?.color, const Color(0xFFDC2626));
+        expect(orderNoTf.decoration?.labelStyle?.color, isNot(const Color(0xFFDC2626)));
+        expect(orderNoTf.decoration?.fillColor, isNot(const Color(0xFFFEF2F2)));
+        expect(orderDtTf.decoration?.labelStyle?.color, isNot(const Color(0xFFDC2626)));
+        expect(orderDtTf.decoration?.fillColor, isNot(const Color(0xFFFEF2F2)));
+
+        // Now verify CustomizationDriverScreen Save & Verify blocks missing/invalid ShipmentNo, Loading Date, Loading Time
+        // and does NOT block or report OrderNo / OrderDate
         await tester.pumpWidget(
           MaterialApp(
             home: CustomizationDriverScreen(item: incompleteItem, controller: controller),
@@ -555,16 +635,341 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Mandatory Fields Incomplete'), findsOneWidget);
-        expect(find.textContaining('Shipment No *'), findsWidgets);
-        expect(find.textContaining('Loading Time *'), findsWidgets);
-        expect(find.textContaining('Order No *'), findsWidgets);
-        expect(find.textContaining('Order Date *'), findsWidgets);
+        expect(find.text('Shipment No * (Consignor / Consignee)'), findsOneWidget);
+        expect(find.text('Loading Date * (Cargo Details)'), findsOneWidget);
+        expect(find.text('Loading Time * (Cargo Details)'), findsOneWidget);
+        expect(find.textContaining('Order No'), findsNothing);
+        expect(find.textContaining('Order Date'), findsNothing);
 
         final preserved = controller.items.firstWhere((i) => i.id == 'missing-new-mandatory-1');
         expect(preserved.record['Reference'], 'KEEP-MY-REF');
         expect(preserved.record['ExpectedDeliveryDate'], '22-10-2026');
         expect(preserved.record['_expected_delivery_manual'], 'true');
+        expect(preserved.record['Loading Start date *'], '31-02-2026');
         expect(preserved.record['freight  *'], '1850');
+
+        // Re-verify with valid ShipmentNo, Loading Date, Loading Time while Order No & Order Date remain EMPTY
+        final validWithoutOrderItem = incompleteItem.copyWith(
+          record: _baseCompleteRecord({
+            'ShipmentNo': 'SHP-7009',
+            'Loading Start date *': '13-10-2026',
+            'LoadingTime': '11:45 AM',
+            'OrderNo': '',
+            'OrderDate': '',
+          }),
+        );
+        controller.updateItem(validWithoutOrderItem);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            key: const ValueKey('valid-no-order-flow'),
+            home: CustomizationDriverScreen(item: validWithoutOrderItem, controller: controller),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final saveBtn2 = find.text('Save & Verify');
+        await tester.ensureVisible(saveBtn2);
+        await tester.tap(saveBtn2);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Mandatory Fields Incomplete'), findsNothing);
+        expect(find.byType(BatchQueueScreen), findsOneWidget);
+        final verifiedSaved = controller.items.firstWhere((i) => i.id == 'missing-new-mandatory-1');
+        expect(verifiedSaved.record['is_verified'], 'true');
+        expect(verifiedSaved.record['ShipmentNo'], 'SHP-7009');
+        expect(verifiedSaved.resolveField('LoadingStartDate'), '13-10-2026');
+        expect(verifiedSaved.record['LoadingTime'], '11:45 AM');
+        expect(verifiedSaved.record['OrderNo'] ?? '', '');
+        expect(verifiedSaved.record['OrderDate'] ?? '', '');
+
+        // Confirm ExcelService 58-col export maps LoadingStartDate(AA), Reference(BB), ShipmentNo(BC), OrderNo(BD), OrderDate(BE), LoadingTime(BF)
+        final bytes = ExcelService().generateExcelBytes(items: [verifiedSaved], schema: DocumentSchema.grBnf);
+        final wb = Excel.decodeBytes(bytes);
+        final sheet = wb.tables[wb.tables.keys.first]!;
+        final hdrs = sheet.rows.first.map((c) => c?.value?.toString() ?? '').toList();
+        final r1 = sheet.rows[1];
+        expect(hdrs[7], 'TransitDays');
+        expect(hdrs[26], 'LoadingStartDate');
+        expect(hdrs[52], 'ExpectedDeliveryDate');
+        expect(hdrs[53], 'Reference');
+        expect(hdrs[54], 'ShipmentNo');
+        expect(hdrs[55], 'OrderNo');
+        expect(hdrs[56], 'OrderDate');
+        expect(hdrs[57], 'LoadingTime');
+        final ldVal = r1[26]?.value;
+        expect(ldVal, isA<DateCellValue>());
+        expect((ldVal as DateCellValue).day, 13);
+        expect(r1[54]?.value?.toString(), 'SHP-7009');
+        expect(r1[55]?.value?.toString() ?? '', '');
+        expect(r1[56]?.value?.toString() ?? '', '');
+        expect(r1[57]?.value, isA<TimeCellValue>());
+        final xmlFiles1 = _unzipUtf8Entries(bytes);
+        expect(xmlFiles1['xl/styles.xml'], contains('formatCode="hh:mm AM/PM"'));
+      },
+    );
+
+    test('LoadingTime strict HH:MM AM/PM parsing, formatting, manual invalidation & native hh:mm AM/PM Excel cell', () {
+      for (final valid in ['03:30 PM', '11:45 AM', '12:00 AM', '12:00 PM', '3:30pm']) {
+        expect(BatchItem.parseStrictTime12h(valid), isNotNull, reason: 'Expected valid 12h time: $valid');
+      }
+      expect(BatchItem.formatTime12hAmPm('3:30pm'), '03:30 PM');
+      expect(BatchItem.formatTime12hAmPm('12:00 am'), '12:00 AM');
+      expect(BatchItem.formatTime12hAmPm('12:00 pm'), '12:00 PM');
+      expect(BatchItem.formatTime12hAmPm('15:45'), '03:45 PM');
+
+      for (final invalid in ['25:70 PM', '00:30 AM', '13:30 PM', '03:30', '14:30', '3:5 PM', '03:', '']) {
+        expect(BatchItem.parseStrictTime12h(invalid), isNull, reason: 'Expected invalid 12h time: $invalid');
+      }
+
+      final manualIncomplete = BatchItem(
+        id: 'lt-manual-incomplete',
+        fileName: 'lt.jpg',
+        imagePath: '/tmp/lt.jpg',
+        createdAt: DateTime.now(),
+        record: _baseCompleteRecord({
+          'LoadingTime': '03:30',
+          '_loading_time_manual': 'true',
+        }),
+      );
+      expect(manualIncomplete.resolveField('LoadingTime'), '03:30');
+      expect(manualIncomplete.isMandatoryFieldMissingOrInvalid('LoadingTime'), isTrue);
+
+      final validItem = BatchItem(
+        id: 'lt-valid-export',
+        fileName: 'lt2.jpg',
+        imagePath: '/tmp/lt2.jpg',
+        createdAt: DateTime.now(),
+        record: _baseCompleteRecord({
+          'LoadingTime': '03:30 PM',
+          '_loading_time_manual': 'true',
+          'is_verified': 'true',
+        }),
+      );
+      expect(validItem.isMandatoryFieldMissingOrInvalid('LoadingTime'), isFalse);
+      final xlsBytes = ExcelService().generateExcelBytes(items: [validItem], schema: DocumentSchema.grBnf);
+      final wb = Excel.decodeBytes(xlsBytes);
+      final ws = wb.tables[wb.tables.keys.first]!;
+      final headers = ws.rows.first.map((c) => c?.value?.toString() ?? '').toList();
+      expect(headers.length, 58);
+      final ltCell = ws.rows[1][57];
+      expect(ltCell?.value, isA<TimeCellValue>());
+      final tm = ltCell!.value as TimeCellValue;
+      expect(tm.hour, 15);
+      expect(tm.minute, 30);
+      final xmlFiles = _unzipUtf8Entries(xlsBytes);
+      final stylesXml = xmlFiles['xl/styles.xml'] ?? '';
+      expect(stylesXml, contains('formatCode="hh:mm AM/PM"'));
+    });
+
+    testWidgets(
+      'Compact Loading Time picker UI, Hour/Min/AM-PM Done/Cancel, manual HH:MM AM/PM, tab/reload persistence & Excel Preview',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+        addTearDown(() => tester.view.resetDevicePixelRatio());
+
+        final controller = BatchProcessingController(
+          useGeminiBackend: false,
+          ocrService: StubOcrService(),
+        );
+        addTearDown(controller.dispose);
+
+        final item = BatchItem(
+          id: 'lt-widget-1',
+          fileName: 'lt_widget.jpg',
+          imagePath: '/tmp/lt_widget.jpg',
+          createdAt: DateTime.now(),
+          record: _baseCompleteRecord({
+            'LoadingTime': '',
+            'Reference': 'REF-PRESERVED',
+          }),
+        );
+        controller.addItemDirectly(item);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: EditBiltyScreen(item: item, controller: controller, initialTab: 2),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Placeholder is HH:MM AM/PM and error is shown for empty mandatory field
+        final ltTf = _findTextFieldByLabel(tester, 'Loading Time *');
+        expect(ltTf.decoration?.hintText, 'HH:MM AM/PM');
+        expect(find.text('Required (HH:MM AM/PM)'), findsOneWidget);
+
+        // Tap clock button -> compact popup opens (not full-screen!)
+        await tester.tap(find.byKey(const Key('time_picker_btn_LoadingTime')));
+        await tester.pumpAndSettle();
+
+        final popupFinder = find.byKey(const Key('loading_time_picker_popup'));
+        expect(popupFinder, findsOneWidget);
+        final popupRect = tester.getRect(popupFinder);
+        expect(popupRect.width, lessThan(400));
+        expect(popupRect.height, lessThan(300));
+        // Background Verify & Edit LR remains visible behind popup
+        expect(find.text('Verify & Edit LR'), findsOneWidget);
+
+        // Done starts disabled until Hour, Minute, AM/PM are ALL selected
+        FilledButton doneBtn = tester.widget<FilledButton>(find.byKey(const Key('loading_time_done_btn')));
+        expect(doneBtn.onPressed, isNull);
+
+        await _pickDropdownItem(tester, const Key('loading_time_hour_dropdown'), '03');
+        doneBtn = tester.widget<FilledButton>(find.byKey(const Key('loading_time_done_btn')));
+        expect(doneBtn.onPressed, isNull);
+
+        await _pickDropdownItem(tester, const Key('loading_time_minute_dropdown'), '30');
+        doneBtn = tester.widget<FilledButton>(find.byKey(const Key('loading_time_done_btn')));
+        expect(doneBtn.onPressed, isNull);
+
+        await _pickDropdownItem(tester, const Key('loading_time_period_dropdown'), 'PM');
+        doneBtn = tester.widget<FilledButton>(find.byKey(const Key('loading_time_done_btn')));
+        expect(doneBtn.onPressed, isNotNull);
+
+        // Confirm with Done -> closes popup and populates 03:30 PM immediately
+        await tester.tap(find.byKey(const Key('loading_time_done_btn')));
+        await tester.pumpAndSettle();
+        expect(popupFinder, findsNothing);
+        expect(_findTextFieldByLabel(tester, 'Loading Time *').controller?.text, '03:30 PM');
+        expect(find.text('Required (HH:MM AM/PM)'), findsNothing);
+
+        // Navigate Basic Details -> Cargo Details -> time is preserved
+        await tester.tap(find.text('Basic Details'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cargo Details'));
+        await tester.pumpAndSettle();
+        expect(_findTextFieldByLabel(tester, 'Loading Time *').controller?.text, '03:30 PM');
+
+        // Re-open picker -> prefilled with 03, 30, PM; change and Cancel -> preserves 03:30 PM
+        await tester.tap(find.byKey(const Key('time_picker_btn_LoadingTime')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('loading_time_period_dropdown')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('AM').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('loading_time_cancel_btn')));
+        await tester.pumpAndSettle();
+        expect(_findTextFieldByLabel(tester, 'Loading Time *').controller?.text, '03:30 PM');
+
+        // Manual invalid / incomplete values trigger validation highlight + error message, preserved across Cancel
+        for (final bad in ['25:70 PM', '00:30 AM', '13:30 PM', '03:30']) {
+          await tester.enterText(find.byKey(const Key('field_LoadingTime')), bad);
+          await tester.pumpAndSettle();
+          final badTf = _findTextFieldByLabel(tester, 'Loading Time *');
+          expect(badTf.decoration?.fillColor, const Color(0xFFFEF2F2));
+          expect(find.text('Enter valid HH:MM AM/PM'), findsOneWidget);
+        }
+        await tester.tap(find.byKey(const Key('time_picker_btn_LoadingTime')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('loading_time_cancel_btn')));
+        await tester.pumpAndSettle();
+        expect(_findTextFieldByLabel(tester, 'Loading Time *').controller?.text, '03:30');
+
+        // Clear and manually enter valid 12h time, then Proceed -> Save & Verify -> Excel Preview
+        await tester.enterText(find.byKey(const Key('field_LoadingTime')), '');
+        await tester.pumpAndSettle();
+        expect(find.text('Required (HH:MM AM/PM)'), findsOneWidget);
+
+        await tester.enterText(find.byKey(const Key('field_LoadingTime')), '03:30 PM');
+        await tester.pumpAndSettle();
+        expect(find.text('Enter valid HH:MM AM/PM'), findsNothing);
+
+        // Tap Next (Cargo -> Other -> Customization & Driver -> Save & Verify)
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Next: Master Data'));
+        await tester.pumpAndSettle();
+        // Inside CustomizationDriverScreen: tap Save & Verify
+        final finalSaveBtn = find.text('Save & Verify');
+        await tester.ensureVisible(finalSaveBtn);
+        await tester.tap(finalSaveBtn);
+        await tester.pumpAndSettle();
+
+        final saved = controller.items.firstWhere((i) => i.id == 'lt-widget-1');
+        expect(saved.record['is_verified'], 'true');
+        expect(saved.record['LoadingTime'], '03:30 PM');
+        expect(saved.record['Reference'], 'REF-PRESERVED');
+
+        // Simulate local save/reload and cloud doc round-trip
+        final reloaded = BatchItem.fromLocalJson(saved.toLocalJson());
+        expect(reloaded.resolveField('LoadingTime'), '03:30 PM');
+        final cloudReloaded = BatchItem.fromCloudDoc(saved.toCloudDoc());
+        expect(cloudReloaded.resolveField('LoadingTime'), '03:30 PM');
+
+        // Verify ExcelPreviewScreen displays '03:30 PM'
+        await tester.pumpWidget(
+          MaterialApp(
+            key: const ValueKey('excel-preview-loading-time'),
+            home: ExcelPreviewScreen(controller: controller, initialTab: 0),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('03:30 PM'), findsWidgets);
+      },
+    );
+
+    testWidgets(
+      'Compact Loading Time picker avoids clipping on small screens and stays above open Android keyboard',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 568);
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+        addTearDown(() => tester.view.resetViewInsets());
+        addTearDown(() => tester.view.resetPhysicalSize());
+        addTearDown(() => tester.view.resetDevicePixelRatio());
+
+        final controller = BatchProcessingController(
+          useGeminiBackend: false,
+          ocrService: StubOcrService(),
+        );
+        addTearDown(controller.dispose);
+
+        final item = BatchItem(
+          id: 'lt-small-kbd',
+          fileName: 'lt_small.jpg',
+          imagePath: '/tmp/lt_small.jpg',
+          createdAt: DateTime.now(),
+          record: _baseCompleteRecord({'LoadingTime': ''}),
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: EditBiltyScreen(item: item, controller: controller, initialTab: 2),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final clockBtn = find.byKey(const Key('time_picker_btn_LoadingTime'));
+        await tester.ensureVisible(clockBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(clockBtn);
+        await tester.pumpAndSettle();
+
+        final popupFinder = find.byKey(const Key('loading_time_picker_popup'));
+        expect(popupFinder, findsOneWidget);
+        final popupRect = tester.getRect(popupFinder);
+        final cancelRect = tester.getRect(find.byKey(const Key('loading_time_cancel_btn')));
+        final doneRect = tester.getRect(find.byKey(const Key('loading_time_done_btn')));
+
+        // Strictly inside 320px width and strictly above 240px keyboard (568 - 240 = 328)
+        expect(popupRect.left, greaterThanOrEqualTo(0));
+        expect(popupRect.right, lessThanOrEqualTo(320));
+        expect(popupRect.top, greaterThanOrEqualTo(0));
+        expect(popupRect.bottom, lessThanOrEqualTo(328));
+        expect(cancelRect.bottom, lessThanOrEqualTo(328));
+        expect(doneRect.bottom, lessThanOrEqualTo(328));
+        expect(popupRect.height, lessThan(250));
+
+        // Select 11:45 AM & confirm Done cleanly while keyboard viewInsets active
+        await _pickDropdownItem(tester, const Key('loading_time_hour_dropdown'), '11');
+        await _pickDropdownItem(tester, const Key('loading_time_minute_dropdown'), '45');
+        await _pickDropdownItem(tester, const Key('loading_time_period_dropdown'), 'AM');
+        await tester.tap(find.byKey(const Key('loading_time_done_btn')));
+        await tester.pumpAndSettle();
+
+        expect(_findTextFieldByLabel(tester, 'Loading Time *').controller?.text, '11:45 AM');
       },
     );
   });
