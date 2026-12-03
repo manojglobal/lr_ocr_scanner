@@ -286,7 +286,7 @@ def get_font(size: int, bold: bool = False):
         return None
 
 
-LR_FORMAT_52_HEADERS = [
+LR_FORMAT_58_HEADERS = [
     "Branch", "GrNo", "GrDate", "GrType", "Customer", "CustomerDepartment",
     "Countername", "TransitDays", "Origen", "Destination", "PickupPoint",
     "DeliveryPoint", "Consignor", "ConsignorGST", "Consignee", "ConsigneeGST",
@@ -297,12 +297,16 @@ LR_FORMAT_52_HEADERS = [
     "ActualWeight", "ChargableWeight", "ContractWeight", "ExtraMt",
     "CustomerRefcode", "staxpaidby", "DeliveryType", "EwayBillNo",
     "EwayBillDate", "ValidUpto", "InvoiceNo", "InvoieDate",
-    "ValueOfGoods", "viaborder"
+    "ValueOfGoods", "viaborder",
+    "ExpectedDeliveryDate", "Reference", "ShipmentNo",
+    "OrderNo", "OrderDate", "LoadingTime"
 ]
-LR_FORMAT_49_HEADERS = LR_FORMAT_52_HEADERS
-BNF_52_COLUMNS = LR_FORMAT_52_HEADERS
-BNF_49_COLUMNS = LR_FORMAT_52_HEADERS
-BNF_50_COLUMNS = LR_FORMAT_52_HEADERS
+LR_FORMAT_52_HEADERS = LR_FORMAT_58_HEADERS
+LR_FORMAT_49_HEADERS = LR_FORMAT_58_HEADERS
+BNF_58_COLUMNS = LR_FORMAT_58_HEADERS
+BNF_52_COLUMNS = LR_FORMAT_58_HEADERS
+BNF_49_COLUMNS = LR_FORMAT_58_HEADERS
+BNF_50_COLUMNS = LR_FORMAT_58_HEADERS
 
 _XLSX_EXTRACTION_CACHE: dict[tuple[str, float], list] = {}
 
@@ -400,11 +404,75 @@ def _extract_docs_from_xlsx(filename: str) -> list:
                 pass
 
 
+_SNAPSHOT_DATE_COLS = {
+    "GrDate", "DrivingValidUpto", "LoadingStartDate", "EwayBillDate",
+    "ValidUpto", "InvoieDate", "ExpectedDeliveryDate", "OrderDate",
+    "Loading Start date *", "Valid Upto", "Valid Up to *", "stockdt", "stockdt ",
+}
+
+
+def _format_snapshot_date(val: Any) -> str:
+    if val in (None, ""):
+        return ""
+    s = str(val).strip()
+    s = re.sub(r'T\d{2}:.*$', '', s)
+    s = re.sub(r'\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?.*$', '', s).strip()
+    m_dmy = re.match(r'^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$', s)
+    if m_dmy:
+        d_i, m_i, y_raw = int(m_dmy.group(1)), int(m_dmy.group(2)), int(m_dmy.group(3))
+        y_i = y_raw + 2000 if y_raw < 100 else y_raw
+        try:
+            return datetime(y_i, m_i, d_i).strftime("%d-%m-%Y")
+        except ValueError:
+            return ""
+    m_ymd = re.match(r'^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})$', s)
+    if m_ymd:
+        try:
+            return datetime(int(m_ymd.group(1)), int(m_ymd.group(2)), int(m_ymd.group(3))).strftime("%d-%m-%Y")
+        except ValueError:
+            return ""
+    return s
+
+
+def _format_snapshot_time(val: Any) -> str:
+    if val in (None, ""):
+        return ""
+    s = str(val).strip()
+    m12 = re.match(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])$', s)
+    if m12:
+        h, m_i = int(m12.group(1)), int(m12.group(2))
+        ap = m12.group(4).lower()
+        if 1 <= h <= 12 and 0 <= m_i <= 59:
+            if ap == "pm" and h != 12:
+                h += 12
+            elif ap == "am" and h == 12:
+                h = 0
+            return f"{h:02d}:{m_i:02d}"
+    m24 = re.match(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?$', s)
+    if m24:
+        h, m_i = int(m24.group(1)), int(m24.group(2))
+        if 0 <= h <= 23 and 0 <= m_i <= 59:
+            return f"{h:02d}:{m_i:02d}"
+    return s
+
+
+def _normalize_snapshot_value(col: str, val: str) -> str:
+    if not val or val == "-":
+        return val
+    if col in _SNAPSHOT_DATE_COLS:
+        fmt = _format_snapshot_date(val)
+        return fmt if fmt else "-"
+    if col == "LoadingTime":
+        fmt = _format_snapshot_time(val)
+        return fmt if fmt else "-"
+    return val
+
+
 def _get_val_from_dict(d: dict, col: str) -> str:
     if not isinstance(d, dict):
         return "-"
     if col in d and d[col] not in (None, ""):
-        return str(d[col])
+        return _normalize_snapshot_value(col, str(d[col]))
     alias_map = {
         "Branch": ("branchrefcode", "branch"),
         "GrNo": ("grno (*)", "grno", "LR No *", "lrno", "biltyno"),
@@ -456,14 +524,20 @@ def _get_val_from_dict(d: dict, col: str) -> str:
         "InvoiceNo": ("invoiceno",),
         "InvoieDate": ("invoiedt",),
         "ValueOfGoods": ("valgoods",),
+        "ExpectedDeliveryDate": ("expected_delivery_date", "expecteddeliverydate", "Expected Delivery Date"),
+        "Reference": ("reference", "Reference No", "reference_no", "ref_no"),
+        "ShipmentNo": ("shipment_no", "shipmentno", "Shipment No *", "Shipment No"),
+        "OrderNo": ("order_no", "orderno", "Order No *", "Order No"),
+        "OrderDate": ("order_date", "orderdate", "orderdt", "Order Date *", "Order Date"),
+        "LoadingTime": ("loading_time", "loadingtime", "Loading Time *", "Loading Time"),
     }
     for alias in alias_map.get(col, ()):
         if alias in d and d[alias] not in (None, ""):
-            return str(d[alias])
+            return _normalize_snapshot_value(col, str(d[alias]))
     norm_col = _clean_str(col)
     for k, v in d.items():
         if _clean_str(k) == norm_col and v not in (None, ""):
-            return str(v)
+            return _normalize_snapshot_value(col, str(v))
     if col in ("Customer", "Customer Name *"):
         return str(d.get("cngr *") or d.get("cngr") or d.get("consignor") or "-")
     if col in ("GrNo", "LR No *"):

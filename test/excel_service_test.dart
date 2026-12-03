@@ -172,7 +172,7 @@ void main() {
       expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 7, rowIndex: 2)).value?.toString(), 'Balaji Logistics');
     });
 
-    test('generates exact 50-column GR IMport format_BNF for grBnf schema', () {
+    test('generates exact 58-column GR IMport format_BNF for grBnf schema', () {
       final now = DateTime(2026, 9, 29, 12, 0, 0);
       final items = [
         BatchItem(
@@ -206,7 +206,7 @@ void main() {
       expect(decodedExcel.sheets.keys.contains('Sheet1'), isTrue);
       final sheet = decodedExcel.sheets['Sheet1']!;
 
-      expect(sheet.maxColumns, 52);
+      expect(sheet.maxColumns, 58);
       // Clean User Export: Header row is at Row 0 (0 metadata rows, matching GTInfiniti & Web)
       expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0)).value?.toString(), 'Branch');
       expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: 0)).value?.toString(), 'GrNo');

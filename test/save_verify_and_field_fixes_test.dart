@@ -37,6 +37,10 @@ Map<String, String> _baseCompleteRecord([Map<String, String>? overrides]) {
     'Liscense No *': 'KA23 20180001234',
     'Valid Up to *': '31-12-2030',
     'Loading Start date *': '12-10-2026',
+    'LoadingTime': '10:30',
+    'ShipmentNo': 'SHP-7001',
+    'OrderNo': 'ORD-7001',
+    'OrderDate': '11-10-2026',
     'freight  *': '1850',
     'Valid Upto': '20-10-2026',
   };
@@ -215,10 +219,15 @@ void main() {
   });
 
   group('Req 2 & 4: Consignee GSTIN Optional & Description of Goods Mandatory', () {
-    test('BatchItem.mandatoryKeys excludes Consignee GSTIN and includes Description of Goods *', () {
+    test('BatchItem.mandatoryKeys excludes Consignee GSTIN and includes Description of Goods * and 5 confirmed mandatory fields', () {
       expect(BatchItem.mandatoryKeys.contains('cngegstno *'), isFalse);
       expect(BatchItem.mandatoryKeys.contains('goods'), isTrue);
       expect(BatchItem.mandatoryLabels['goods'], 'Description of Goods *');
+      expect(BatchItem.mandatoryKeys.contains('ShipmentNo'), isTrue);
+      expect(BatchItem.mandatoryKeys.contains('Loading Start date *'), isTrue);
+      expect(BatchItem.mandatoryKeys.contains('LoadingTime'), isTrue);
+      expect(BatchItem.mandatoryKeys.contains('OrderNo'), isTrue);
+      expect(BatchItem.mandatoryKeys.contains('OrderDate'), isTrue);
 
       final verifiedWithoutCngeGst = BatchItem(
         id: 'opt-cnge-1',
@@ -339,7 +348,7 @@ void main() {
     });
   });
 
-  group('Req 3 & 5: E-Way Bill Valid Upto Sanitization, DL Separation & 52-Col Excel Structure', () {
+  group('Req 3 & 5: E-Way Bill Valid Upto Sanitization, DL Separation & 58-Col Excel Structure', () {
     test('BatchItem.sanitizeEwbValidUpto clears invalid dates and keeps valid dates', () {
       expect(BatchItem.sanitizeEwbValidUpto('20/10/2026'), '20-10-2026');
       expect(BatchItem.sanitizeEwbValidUpto('20-OCT-2026 11:59 PM'), '20-10-2026');
@@ -351,7 +360,7 @@ void main() {
       expect(BatchItem.sanitizeEwbValidUpto(''), '');
     });
 
-    test('BatchItem.resolveField & ExcelService export keep Driver Valid Up to * strictly isolated from EWB Valid Upto and preserve 52 columns', () {
+    test('BatchItem.resolveField & ExcelService export keep Driver Valid Up to * strictly isolated from EWB Valid Upto and preserve 58 columns with native DateTime & Time cells', () {
       // Item 1: Invalid EWB Valid Upto + valid Driver DL + valid LR Date
       final itemInvalidEwb = BatchItem(
         id: 'ewb-sep-1',
@@ -392,6 +401,10 @@ void main() {
           'cngegstno *': '29AABCU9603R1ZM',
           'goods': 'Surgical Dressings',
           '_goods_manual': 'true',
+          'Reference': 'REF-7002',
+          'ExpectedDeliveryDate': '25-10-2026',
+          '_expected_delivery_manual': 'true',
+          'LoadingTime': '14:45',
           'is_verified': 'true',
         }),
       );
@@ -408,8 +421,8 @@ void main() {
       final sheet = decoded.tables[decoded.tables.keys.first]!;
 
       final headers = sheet.rows.first.map((c) => c?.value?.toString() ?? '').toList();
-      expect(headers.length, 52);
-      expect(headers, equals(ExcelService.lrFormat52Headers));
+      expect(headers.length, 58);
+      expect(headers, equals(ExcelService.lrFormat58Headers));
 
       final ewbCol = headers.indexOf('ValidUpto');
       final dlCol = headers.indexOf('DrivingValidUpto');
@@ -417,12 +430,21 @@ void main() {
       final goodsCol = headers.indexOf('Goods');
       final cngeGstCol = headers.indexOf('ConsigneeGST');
       final grdtCol = headers.indexOf('GrDate');
+      final expDelivCol = headers.indexOf('ExpectedDeliveryDate');
+      final refCol = headers.indexOf('Reference');
+      final shipCol = headers.indexOf('ShipmentNo');
+      final ordNoCol = headers.indexOf('OrderNo');
+      final ordDtCol = headers.indexOf('OrderDate');
+      final loadTmCol = headers.indexOf('LoadingTime');
 
       String cellStr(Data? cell) {
         final v = cell?.value;
         if (v == null) return '';
         if (v is DateCellValue) {
           return '${v.day.toString().padLeft(2, '0')}-${v.month.toString().padLeft(2, '0')}-${v.year}';
+        }
+        if (v is TimeCellValue) {
+          return '${v.hour.toString().padLeft(2, '0')}:${v.minute.toString().padLeft(2, '0')}';
         }
         return v.toString();
       }
@@ -442,6 +464,15 @@ void main() {
       expect(cellStr(row2[transitCol]), '8');
       expect(cellStr(row2[goodsCol]), 'Surgical Dressings');
       expect(cellStr(row2[cngeGstCol]), '29AABCU9603R1ZM');
+      expect(row2[expDelivCol]?.value, isA<DateCellValue>());
+      expect(cellStr(row2[expDelivCol]), '25-10-2026');
+      expect(row2[ordDtCol]?.value, isA<DateCellValue>());
+      expect(cellStr(row2[ordDtCol]), '11-10-2026');
+      expect(row2[loadTmCol]?.value, isA<TimeCellValue>());
+      expect(cellStr(row2[loadTmCol]), '14:45');
+      expect(cellStr(row2[refCol]), 'REF-7002');
+      expect(cellStr(row2[shipCol]), 'SHP-7001');
+      expect(cellStr(row2[ordNoCol]), 'ORD-7001');
     });
 
     testWidgets('EditBiltyScreen keeps E-Way Bill Valid Upto empty when only Driver DL Valid Up to * is populated',
@@ -479,5 +510,62 @@ void main() {
       final ewbTf = _findTextFieldByLabel(tester, 'E-Way Bill Valid Upto');
       expect(ewbTf.controller?.text, '');
     });
+
+    testWidgets(
+      'Missing ShipmentNo/OrderNo/LoadingTime blocks Save & Verify without clearing entered optional values',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+        addTearDown(() => tester.view.resetDevicePixelRatio());
+
+        final controller = BatchProcessingController(
+          useGeminiBackend: false,
+          ocrService: StubOcrService(),
+        );
+        addTearDown(controller.dispose);
+
+        final incompleteItem = BatchItem(
+          id: 'missing-new-mandatory-1',
+          fileName: 'incomplete_new.jpg',
+          imagePath: '/tmp/incomplete_new.jpg',
+          createdAt: DateTime.now(),
+          record: _baseCompleteRecord({
+            'ShipmentNo': '',
+            'LoadingTime': '',
+            'OrderNo': '',
+            'OrderDate': '',
+            'Reference': 'KEEP-MY-REF',
+            'ExpectedDeliveryDate': '22-10-2026',
+            '_expected_delivery_manual': 'true',
+          }),
+        );
+        controller.addItemDirectly(incompleteItem);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: CustomizationDriverScreen(item: incompleteItem, controller: controller),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final saveBtn = find.text('Save & Verify');
+        await tester.ensureVisible(saveBtn);
+        await tester.tap(saveBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Mandatory Fields Incomplete'), findsOneWidget);
+        expect(find.textContaining('Shipment No *'), findsWidgets);
+        expect(find.textContaining('Loading Time *'), findsWidgets);
+        expect(find.textContaining('Order No *'), findsWidgets);
+        expect(find.textContaining('Order Date *'), findsWidgets);
+
+        final preserved = controller.items.firstWhere((i) => i.id == 'missing-new-mandatory-1');
+        expect(preserved.record['Reference'], 'KEEP-MY-REF');
+        expect(preserved.record['ExpectedDeliveryDate'], '22-10-2026');
+        expect(preserved.record['_expected_delivery_manual'], 'true');
+        expect(preserved.record['freight  *'], '1850');
+      },
+    );
   });
 }

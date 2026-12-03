@@ -135,7 +135,7 @@ void main() {
       final excel = Excel.decodeBytes(bytes);
       final sheet = excel.tables['Sheet1']!;
 
-      expect(sheet.maxColumns, 52);
+      expect(sheet.maxColumns, 58);
       expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0)).value?.toString(), 'Branch');
       expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: 0)).value?.toString(), 'PickupPoint');
       expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: 0)).value?.toString(), 'DeliveryPoint');
@@ -384,6 +384,11 @@ void main() {
           'Mobile no   *': '9988776655',
           'Liscense No *': 'MH12 20200001234',
           'Valid Up to *': '31-12-2030',
+          'Loading Start date *': '24-11-2026',
+          'LoadingTime': '11:00',
+          'ShipmentNo': 'SHP-44556',
+          'OrderNo': 'ORD-44556',
+          'OrderDate': '23-11-2026',
           'freight  *': '9500',
         },
       );
@@ -412,7 +417,7 @@ void main() {
       expect(saved['Driver Name *'], 'OCR DRIVER');
     });
 
-    testWidgets('ExcelPreviewScreen displays 52 Columns badges', (tester) async {
+    testWidgets('ExcelPreviewScreen displays 58 Columns badges', (tester) async {
       tester.view.physicalSize = const Size(1080, 2000);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() => tester.view.resetPhysicalSize());
@@ -425,10 +430,10 @@ void main() {
       addTearDown(ctrl.dispose);
       await tester.pumpWidget(MaterialApp(home: ExcelPreviewScreen(controller: ctrl)));
       await tester.pumpAndSettle();
-      expect(find.text('Sheet 1: BNF Import Format (52 Columns)'), findsWidgets);
+      expect(find.text('Sheet 1: BNF Import Format (58 Columns)'), findsWidgets);
     });
 
-    testWidgets('ExcelGeneratedScreen displays 52 Columns badges', (tester) async {
+    testWidgets('ExcelGeneratedScreen displays 58 Columns badges', (tester) async {
       tester.view.physicalSize = const Size(1080, 2000);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() => tester.view.resetPhysicalSize());
@@ -448,8 +453,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('52 COLUMNS'), findsOneWidget);
-      expect(find.text('Clean BNF (All 52 Columns)'), findsOneWidget);
+      expect(find.text('58 COLUMNS'), findsOneWidget);
+      expect(find.text('Clean BNF (All 58 Columns)'), findsOneWidget);
     });
   });
 }

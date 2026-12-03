@@ -51,6 +51,10 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
   String _prevMirrorDest = '';
   final Map<String, String> _prevPartyNames = {};
   final Map<String, String> _prevAutoFilledGst = {};
+  bool _suppressAutoCalcListeners = false;
+  bool _loadingDateManual = false;
+  bool _transitDaysManual = false;
+  bool _expectedDeliveryManual = false;
 
   // 4 Tabs matching Web Version
   final List<String> _basicKeys = [
@@ -63,6 +67,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     'DeliveryPoint',
     'Vehicle No *',
     'Vehicle Type *',
+    'ShipmentNo',
     'ewaybilldt',
   ];
 
@@ -71,6 +76,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     'cngrgstno *',
     'cnge *',
     'cngegstno *',
+    'Reference',
   ];
 
   final List<String> _cargoKeys = [
@@ -81,6 +87,10 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     'bookedcweight',
     'pmark',
     'valgoods',
+    'Loading Start date *',
+    'LoadingTime',
+    'OrderNo',
+    'OrderDate',
   ];
 
   final List<String> _otherKeys = [
@@ -91,12 +101,17 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     'invoiedt',
     'grtype',
     'oamount',
+    'ExpectedDeliveryDate',
+    'Transit Days',
   ];
 
   @override
   void initState() {
     super.initState();
     _currentItem = widget.item;
+    _loadingDateManual = _currentItem.record['_loading_date_manual'] == 'true';
+    _transitDaysManual = _currentItem.record['_transit_days_manual'] == 'true';
+    _expectedDeliveryManual = _currentItem.record['_expected_delivery_manual'] == 'true';
     final startTab = widget.initialTab.clamp(0, 3);
     _tabController = TabController(length: 4, vsync: this, initialIndex: startTab);
     _tabController.addListener(() {
@@ -151,6 +166,8 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     _prevPartyNames['cnge *'] = (_fieldControllers['cnge *']?.text ?? '').trim();
     _fieldControllers['cngr *']?.addListener(() => _autoFillGstFromParty('cngr *', 'cngrgstno *'));
     _fieldControllers['cnge *']?.addListener(() => _autoFillGstFromParty('cnge *', 'cngegstno *'));
+
+    _bindDateAndDeliveryListeners();
 
     if (widget.initialTargetField != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -255,6 +272,105 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       }
       _prevAutoFilledGst[gstKey] = matched;
     }
+  }
+
+  void _setControllerTextSilently(String key, String newText) {
+    final ctrl = _fieldControllers[key];
+    if (ctrl == null || ctrl.text == newText) return;
+    _suppressAutoCalcListeners = true;
+    try {
+      ctrl.value = TextEditingValue(
+        text: newText,
+        selection: TextSelection.collapsed(offset: newText.length),
+      );
+    } finally {
+      _suppressAutoCalcListeners = false;
+    }
+  }
+
+  void _recomputeExpectedDeliveryFromForm({bool fromBaseOrEwb = false}) {
+    if (_suppressAutoCalcListeners) return;
+    final grdtCtrl = _fieldControllers['grdt *'];
+    final validUptoCtrl = _fieldControllers['Valid Upto'];
+    final loadingCtrl = _fieldControllers['Loading Start date *'];
+    final transitCtrl = _fieldControllers['Transit Days'];
+    final expCtrl = _fieldControllers['ExpectedDeliveryDate'];
+
+    final validGrdt = BatchItem.sanitizeDate(grdtCtrl?.text ?? '');
+    final validEwb = BatchItem.sanitizeEwbValidUpto(validUptoCtrl?.text ?? '');
+
+    if (fromBaseOrEwb && !_loadingDateManual && loadingCtrl != null) {
+      _setControllerTextSilently('Loading Start date *', validGrdt);
+    }
+
+    if (fromBaseOrEwb && !_transitDaysManual && transitCtrl != null) {
+      final d1 = BatchItem.parseValidDate(validGrdt);
+      final d2 = BatchItem.parseValidDate(validEwb);
+      if (d1 != null && d2 != null) {
+        final diff = d2.difference(d1).inDays;
+        if (diff >= 0) {
+          _setControllerTextSilently('Transit Days', diff.toString());
+        }
+      }
+    }
+
+    if (!_expectedDeliveryManual && expCtrl != null) {
+      final loadingValid = BatchItem.sanitizeDate(loadingCtrl?.text ?? '');
+      final baseDt = loadingValid.isNotEmpty ? loadingValid : validGrdt;
+      final tdVal = (transitCtrl?.text ?? '').trim();
+      final nextExp = BatchItem.addDaysDdMmYyyy(baseDt, tdVal);
+      _setControllerTextSilently('ExpectedDeliveryDate', nextExp);
+    }
+  }
+
+  void _bindDateAndDeliveryListeners() {
+    String prevLoading = _fieldControllers['Loading Start date *']?.text ?? '';
+    String prevTransit = _fieldControllers['Transit Days']?.text ?? '';
+    String prevExp = _fieldControllers['ExpectedDeliveryDate']?.text ?? '';
+    String prevGrdt = _fieldControllers['grdt *']?.text ?? '';
+    String prevValidUpto = _fieldControllers['Valid Upto']?.text ?? '';
+
+    _fieldControllers['Loading Start date *']?.addListener(() {
+      final cur = _fieldControllers['Loading Start date *']?.text ?? '';
+      if (cur == prevLoading) return;
+      prevLoading = cur;
+      if (_suppressAutoCalcListeners) return;
+      _loadingDateManual = true;
+      _recomputeExpectedDeliveryFromForm();
+    });
+
+    _fieldControllers['Transit Days']?.addListener(() {
+      final cur = _fieldControllers['Transit Days']?.text ?? '';
+      if (cur == prevTransit) return;
+      prevTransit = cur;
+      if (_suppressAutoCalcListeners) return;
+      _transitDaysManual = true;
+      _recomputeExpectedDeliveryFromForm();
+    });
+
+    _fieldControllers['ExpectedDeliveryDate']?.addListener(() {
+      final cur = _fieldControllers['ExpectedDeliveryDate']?.text ?? '';
+      if (cur == prevExp) return;
+      prevExp = cur;
+      if (_suppressAutoCalcListeners) return;
+      _expectedDeliveryManual = true;
+    });
+
+    _fieldControllers['grdt *']?.addListener(() {
+      final cur = _fieldControllers['grdt *']?.text ?? '';
+      if (cur == prevGrdt) return;
+      prevGrdt = cur;
+      if (_suppressAutoCalcListeners) return;
+      _recomputeExpectedDeliveryFromForm(fromBaseOrEwb: true);
+    });
+
+    _fieldControllers['Valid Upto']?.addListener(() {
+      final cur = _fieldControllers['Valid Upto']?.text ?? '';
+      if (cur == prevValidUpto) return;
+      prevValidUpto = cur;
+      if (_suppressAutoCalcListeners) return;
+      _recomputeExpectedDeliveryFromForm(fromBaseOrEwb: true);
+    });
   }
 
   List<String> _masterOptionsForKey(String key) {
@@ -372,7 +488,63 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         updated['stockcweight'] = textVal;
       } else if (entry.key == 'oamount') {
         updated['oamount'] = textVal.isNotEmpty ? textVal : '0.00';
+      } else if (entry.key == 'ShipmentNo') {
+        updated['ShipmentNo'] = textVal;
+        updated['Shipment No'] = textVal;
+        updated['shipment_no'] = textVal;
+      } else if (entry.key == 'Reference') {
+        updated['Reference'] = textVal;
+        updated['reference'] = textVal;
+      } else if (entry.key == 'Loading Start date *') {
+        final cleanLd = BatchItem.sanitizeDate(textVal);
+        final finalLd = cleanLd.isNotEmpty ? cleanLd : textVal;
+        updated['Loading Start date *'] = finalLd;
+        updated['LoadingStartDate'] = finalLd;
+        updated['loading_start_date'] = finalLd;
+      } else if (entry.key == 'LoadingTime') {
+        final cleanLt = BatchItem.formatTimeHhMm(textVal);
+        final finalLt = cleanLt.isNotEmpty ? cleanLt : textVal;
+        updated['LoadingTime'] = finalLt;
+        updated['Loading Time'] = finalLt;
+        updated['loading_time'] = finalLt;
+      } else if (entry.key == 'OrderNo') {
+        updated['OrderNo'] = textVal;
+        updated['Order No'] = textVal;
+        updated['order_no'] = textVal;
+      } else if (entry.key == 'OrderDate') {
+        final cleanOd = BatchItem.sanitizeDate(textVal);
+        final finalOd = cleanOd.isNotEmpty ? cleanOd : textVal;
+        updated['OrderDate'] = finalOd;
+        updated['Order Date'] = finalOd;
+        updated['order_date'] = finalOd;
+        updated['orderdt'] = finalOd;
+      } else if (entry.key == 'Transit Days') {
+        updated['Transit Days'] = textVal;
+        updated['TransitDays'] = textVal;
+        updated['transit_days'] = textVal;
+      } else if (entry.key == 'ExpectedDeliveryDate') {
+        final cleanEd = BatchItem.sanitizeDate(textVal);
+        final finalEd = cleanEd.isNotEmpty ? cleanEd : textVal;
+        updated['ExpectedDeliveryDate'] = finalEd;
+        updated['Expected Delivery Date'] = finalEd;
+        updated['expected_delivery_date'] = finalEd;
       }
+    }
+
+    if (_loadingDateManual) {
+      updated['_loading_date_manual'] = 'true';
+    } else {
+      updated.remove('_loading_date_manual');
+    }
+    if (_transitDaysManual) {
+      updated['_transit_days_manual'] = 'true';
+    } else {
+      updated.remove('_transit_days_manual');
+    }
+    if (_expectedDeliveryManual) {
+      updated['_expected_delivery_manual'] = 'true';
+    } else {
+      updated.remove('_expected_delivery_manual');
     }
     bool changedExported = false;
     if (_currentItem.isExported) {
@@ -421,7 +593,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     for (final key in BatchItem.mandatoryKeys) {
       final ctrl = _fieldControllers[key];
       final val = ctrl != null ? ctrl.text.trim() : _currentItem.resolveField(key);
-      if (val.isEmpty || val == '-' || val.toLowerCase() == 'null' || val.toLowerCase() == 'none') {
+      if (_isFieldInvalidOrEmpty(key, val)) {
         missing.add({
           'key': key,
           'label': _getFieldLabel(key),
@@ -614,14 +786,22 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         // Synchronize updatedItem from CustomizationDriverScreen back into edit form
         if (result['updatedItem'] is BatchItem) {
           final updatedItemReturned = result['updatedItem'] as BatchItem;
-          setState(() {
-            _currentItem = updatedItemReturned;
-            for (final entry in _fieldControllers.entries) {
-              if (updatedItemReturned.record.containsKey(entry.key)) {
-                entry.value.text = updatedItemReturned.record[entry.key] ?? '';
+          _suppressAutoCalcListeners = true;
+          try {
+            setState(() {
+              _currentItem = updatedItemReturned;
+              _loadingDateManual = updatedItemReturned.record['_loading_date_manual'] == 'true';
+              _transitDaysManual = updatedItemReturned.record['_transit_days_manual'] == 'true';
+              _expectedDeliveryManual = updatedItemReturned.record['_expected_delivery_manual'] == 'true';
+              for (final entry in _fieldControllers.entries) {
+                if (updatedItemReturned.record.containsKey(entry.key)) {
+                  entry.value.text = updatedItemReturned.record[entry.key] ?? '';
+                }
               }
-            }
-          });
+            });
+          } finally {
+            _suppressAutoCalcListeners = false;
+          }
         }
 
         final tabIndex = result['tabIndex'] as int? ?? 3;
@@ -1000,6 +1180,206 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     );
   }
 
+  bool _isFieldInvalidOrEmpty(String key, String rawText) {
+    final trimmed = rawText.trim();
+    if (trimmed.isEmpty || trimmed == '-' || trimmed.toLowerCase() == 'null' || trimmed.toLowerCase() == 'none') {
+      return true;
+    }
+    if (key == 'Loading Start date *' || key == 'OrderDate') {
+      return BatchItem.parseValidDate(trimmed) == null;
+    }
+    if (key == 'LoadingTime') {
+      return BatchItem.parseTimeHm(trimmed) == null;
+    }
+    return false;
+  }
+
+  Widget _buildSingleField(String key) {
+    final ctrl = _fieldControllers[key]!;
+    final isMandatory = BatchItem.mandatoryKeys.contains(key);
+    final isKeyDoc = key == 'grno (*)' || key == 'LR No *';
+    final isDate = key == 'Valid Upto' ||
+        key == 'invoiedt' ||
+        key == 'grdt *' ||
+        key == 'Loading Start date *' ||
+        key == 'OrderDate' ||
+        key == 'ExpectedDeliveryDate' ||
+        key == 'Valid Up to *' ||
+        key == 'ewaybilldt';
+    final isTime = key == 'LoadingTime';
+    final isMasterPicker = key == 'Customer Name *' || key == 'Vehicle Type *' || key == 'goods';
+    final isSearch = key == 'orgrefcode' || key == 'destrefcode';
+
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: ctrl,
+      builder: (context, value, _) {
+        final isRed = isMandatory && _isFieldInvalidOrEmpty(key, value.text);
+
+        final fieldDecoration = InputDecoration(
+          labelText: _getFieldLabel(key),
+          hintText: _getFieldPlaceholder(key),
+          hintStyle: const TextStyle(
+            color: Color(0xFF94A3B8),
+            fontSize: 13,
+            fontStyle: FontStyle.italic,
+            fontWeight: FontWeight.normal,
+          ),
+          labelStyle: TextStyle(
+            fontSize: 13,
+            color: isRed
+                ? const Color(0xFFDC2626)
+                : (isMandatory ? const Color(0xFF0284C7) : Colors.blueGrey),
+            fontWeight: (isRed || isMandatory) ? FontWeight.bold : FontWeight.normal,
+          ),
+          prefixIcon: isKeyDoc
+              ? Icon(Icons.vpn_key_outlined, size: 18, color: isRed ? const Color(0xFFDC2626) : const Color(0xFF0284C7))
+              : null,
+          suffixIcon: isTime
+              ? IconButton(
+                  key: Key('time_picker_btn_$key'),
+                  icon: const Icon(Icons.access_time, size: 16, color: Colors.blueGrey),
+                  tooltip: 'Select time',
+                  onPressed: () => pickTimeForController(context, ctrl),
+                )
+              : (isDate
+                  ? IconButton(
+                      key: Key('date_picker_btn_$key'),
+                      icon: const Icon(Icons.calendar_today, size: 16, color: Colors.blueGrey),
+                      tooltip: 'Select date',
+                      onPressed: () => pickDateForController(context, ctrl),
+                    )
+                  : (isMasterPicker
+                      ? null
+                      : (isSearch
+                          ? const Icon(Icons.search, size: 18, color: Colors.blueGrey)
+                          : null))),
+          filled: true,
+          fillColor: isRed ? const Color(0xFFFEF2F2) : const Color(0xFFF8FAFC),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(
+              color: isRed ? const Color(0xFFEF4444) : const Color(0xFFCBD5E1),
+              width: isRed ? 1.4 : 1.0,
+            ),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(
+              color: isRed ? const Color(0xFFEF4444) : const Color(0xFFE2E8F0),
+              width: isRed ? 1.4 : 1.0,
+            ),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide(
+              color: isRed ? const Color(0xFFDC2626) : const Color(0xFF0284C7),
+              width: 1.6,
+            ),
+          ),
+        );
+        const fieldStyle = TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+          color: Color(0xFF0F172A),
+          fontStyle: FontStyle.normal,
+        );
+
+        return Container(
+          key: _fieldGlobalKeys[key],
+          child: isMasterPicker
+              ? InlineSearchableDropdownField(
+                  fieldKey: Key('field_$key'),
+                  toggleButtonKey: Key('picker_btn_$key'),
+                  controller: ctrl,
+                  focusNode: _fieldFocusNodes[key],
+                  optionsProvider: () => _masterOptionsForKey(key),
+                  decoration: fieldDecoration,
+                  style: fieldStyle,
+                  emptyOptionsMessage: _masterOptionsForKey(key).isEmpty
+                      ? 'No master options loaded yet. Connect to server or type directly.'
+                      : 'No matching entries found',
+                  onOptionSelected: (_) {
+                    if (key == 'Customer Name *') {
+                      _autoFillGstFromParty('Customer Name *', 'cngrgstno *');
+                    }
+                  },
+                )
+              : TextField(
+                  key: Key('field_$key'),
+                  controller: ctrl,
+                  focusNode: _fieldFocusNodes[key],
+                  keyboardType: key == 'Transit Days'
+                      ? TextInputType.number
+                      : TextInputType.text,
+                  inputFormatters: (key == 'cngrgstno *' || key == 'cngegstno *')
+                      ? [
+                          FilteringTextInputFormatter.deny(RegExp(r'\s')),
+                          LengthLimitingTextInputFormatter(15),
+                        ]
+                      : (key == 'Transit Days'
+                          ? [FilteringTextInputFormatter.digitsOnly]
+                          : null),
+                  textCapitalization: (key == 'cngrgstno *' || key == 'cngegstno *')
+                      ? TextCapitalization.characters
+                      : TextCapitalization.none,
+                  style: fieldStyle,
+                  decoration: fieldDecoration,
+                ),
+        );
+      },
+    );
+  }
+
+  List<Widget> _buildFormFieldRows(List<String> keys) {
+    final rows = <Widget>[];
+    final skipKeys = <String>{};
+    for (final key in keys) {
+      if (skipKeys.contains(key)) continue;
+      if (key == 'Loading Start date *' && keys.contains('LoadingTime')) {
+        skipKeys.add('LoadingTime');
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Row(
+              key: const Key('row_loading_date_time'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _buildSingleField('Loading Start date *')),
+                const SizedBox(width: 10),
+                Expanded(child: _buildSingleField('LoadingTime')),
+              ],
+            ),
+          ),
+        );
+      } else if (key == 'OrderNo' && keys.contains('OrderDate')) {
+        skipKeys.add('OrderDate');
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Row(
+              key: const Key('row_order_no_date'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _buildSingleField('OrderNo')),
+                const SizedBox(width: 10),
+                Expanded(child: _buildSingleField('OrderDate')),
+              ],
+            ),
+          ),
+        );
+      } else {
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: _buildSingleField(key),
+          ),
+        );
+      }
+    }
+    return rows;
+  }
+
   Widget _buildFormList(List<String> keys, IconData sectionIcon, String sectionTitle) {
     return ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -1029,126 +1409,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
-              children: keys.map((key) {
-                final ctrl = _fieldControllers[key]!;
-                final isMandatory = BatchItem.mandatoryKeys.contains(key);
-                final isKeyDoc = key == 'grno (*)' || key == 'LR No *';
-                final isDate = key == 'Valid Upto' || key == 'invoiedt' || key == 'grdt *' || key == 'Loading Start date *' || key == 'Valid Up to *' || key == 'ewaybilldt';
-                final isMasterPicker = key == 'Customer Name *' || key == 'Vehicle Type *' || key == 'goods';
-                final isSearch = key == 'orgrefcode' || key == 'destrefcode';
-
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: ValueListenableBuilder<TextEditingValue>(
-                    valueListenable: ctrl,
-                    builder: (context, value, _) {
-                      final isValEmpty = value.text.trim().isEmpty || value.text.trim() == '-';
-                      // Highlight ONLY missing or invalid mandatory fields in red!
-                      // Optional fields must NEVER appear red or trigger validation errors.
-                      final isRed = isMandatory && isValEmpty;
-
-                      final fieldDecoration = InputDecoration(
-                        labelText: _getFieldLabel(key),
-                        hintText: _getFieldPlaceholder(key),
-                        hintStyle: const TextStyle(
-                          color: Color(0xFF94A3B8),
-                          fontSize: 13,
-                          fontStyle: FontStyle.italic,
-                          fontWeight: FontWeight.normal,
-                        ),
-                        labelStyle: TextStyle(
-                          fontSize: 13,
-                          color: isRed
-                              ? const Color(0xFFDC2626)
-                              : (isMandatory ? const Color(0xFF0284C7) : Colors.blueGrey),
-                          fontWeight: (isRed || isMandatory) ? FontWeight.bold : FontWeight.normal,
-                        ),
-                        prefixIcon: isKeyDoc
-                            ? Icon(Icons.vpn_key_outlined, size: 18, color: isRed ? const Color(0xFFDC2626) : const Color(0xFF0284C7))
-                            : null,
-                        suffixIcon: isDate
-                            ? IconButton(
-                                icon: const Icon(Icons.calendar_today, size: 16, color: Colors.blueGrey),
-                                tooltip: 'Select date',
-                                onPressed: () => pickDateForController(context, ctrl),
-                              )
-                            : (isMasterPicker
-                                  ? null
-                                  : (isSearch
-                                      ? const Icon(Icons.search, size: 18, color: Colors.blueGrey)
-                                      : null)),
-                        filled: true,
-                        fillColor: isRed ? const Color(0xFFFEF2F2) : const Color(0xFFF8FAFC),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: BorderSide(
-                            color: isRed ? const Color(0xFFEF4444) : const Color(0xFFCBD5E1),
-                            width: isRed ? 1.4 : 1.0,
-                          ),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: BorderSide(
-                            color: isRed ? const Color(0xFFEF4444) : const Color(0xFFE2E8F0),
-                            width: isRed ? 1.4 : 1.0,
-                          ),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: BorderSide(
-                            color: isRed ? const Color(0xFFDC2626) : const Color(0xFF0284C7),
-                            width: 1.6,
-                          ),
-                        ),
-                      );
-                      const fieldStyle = TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF0F172A),
-                        fontStyle: FontStyle.normal,
-                      );
-
-                      return Container(
-                        key: _fieldGlobalKeys[key],
-                        child: isMasterPicker
-                            ? InlineSearchableDropdownField(
-                                fieldKey: Key('field_$key'),
-                                toggleButtonKey: Key('picker_btn_$key'),
-                                controller: ctrl,
-                                focusNode: _fieldFocusNodes[key],
-                                optionsProvider: () => _masterOptionsForKey(key),
-                                decoration: fieldDecoration,
-                                style: fieldStyle,
-                                emptyOptionsMessage: _masterOptionsForKey(key).isEmpty
-                                    ? 'No master options loaded yet. Connect to server or type directly.'
-                                    : 'No matching entries found',
-                                onOptionSelected: (_) {
-                                  if (key == 'Customer Name *') {
-                                    _autoFillGstFromParty('Customer Name *', 'cngrgstno *');
-                                  }
-                                },
-                              )
-                            : TextField(
-                                controller: ctrl,
-                                focusNode: _fieldFocusNodes[key],
-                                inputFormatters: (key == 'cngrgstno *' || key == 'cngegstno *')
-                                    ? [
-                                        FilteringTextInputFormatter.deny(RegExp(r'\s')),
-                                        LengthLimitingTextInputFormatter(15),
-                                      ]
-                                    : null,
-                                textCapitalization: (key == 'cngrgstno *' || key == 'cngegstno *')
-                                    ? TextCapitalization.characters
-                                    : TextCapitalization.none,
-                                style: fieldStyle,
-                                decoration: fieldDecoration,
-                              ),
-                      );
-                    },
-                  ),
-                );
-              }).toList(),
+              children: _buildFormFieldRows(keys),
             ),
           ),
         ),
@@ -1228,6 +1489,20 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         return 'DD-MM-YYYY';
       case 'Loading Start date *':
         return 'DD-MM-YYYY';
+      case 'LoadingTime':
+        return 'HH:MM';
+      case 'ShipmentNo':
+        return 'Enter Shipment No';
+      case 'Reference':
+        return 'Enter Reference';
+      case 'OrderNo':
+        return 'Enter Order No';
+      case 'OrderDate':
+        return 'DD-MM-YYYY';
+      case 'ExpectedDeliveryDate':
+        return 'DD-MM-YYYY';
+      case 'Transit Days':
+        return 'Auto / Days';
       case 'freight  *':
         return '0.00';
       default:
@@ -1248,10 +1523,12 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       case 'DeliveryPoint': return 'Delivery Point';
       case 'Vehicle No *': return 'Vehicle No. *';
       case 'Vehicle Type *': return 'Vehicle Type *';
+      case 'ShipmentNo': return 'Shipment No *';
       case 'cngr *': return 'Consignor Name *';
       case 'cnge *': return 'Consignee Name *';
       case 'cngrgstno *': return 'Consignor GSTIN *';
       case 'cngegstno *': return 'Consignee GSTIN';
+      case 'Reference': return 'Reference';
       case 'Depatment Name': return 'Department Name';
       case 'goods': return 'Description of Goods *';
       case 'bookedpckgs': return 'Packages';
@@ -1267,11 +1544,16 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       case 'invoiedt': return 'Invoice Date';
       case 'grtype': return 'GR Type';
       case 'oamount': return 'Other Charges (₹)';
+      case 'ExpectedDeliveryDate': return 'Expected Delivery Date';
+      case 'Transit Days': return 'Transit Days';
       case 'Driver Name *': return 'Driver Name *';
       case 'Mobile no   *': return 'Mobile No *';
       case 'Liscense No *': return 'License No *';
       case 'Valid Up to *': return 'Valid Up to *';
-      case 'Loading Start date *': return 'Loading Start Date *';
+      case 'Loading Start date *': return 'Loading Date *';
+      case 'LoadingTime': return 'Loading Time *';
+      case 'OrderNo': return 'Order No *';
+      case 'OrderDate': return 'Order Date *';
       case 'freight  *': return 'Freight Charge *';
       default: return key;
     }

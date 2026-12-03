@@ -61,7 +61,13 @@ class MockGeminiBackendService extends GeminiBackendService {
 
 void _makeItemVerified(BatchProcessingController ctrl, String id) {
   for (final key in BatchItem.mandatoryKeys) {
-    ctrl.updateRecordField(id, key, 'Val-$key');
+    if (key == 'Loading Start date *' || key == 'OrderDate' || key == 'grdt *' || key == 'Valid Up to *') {
+      ctrl.updateRecordField(id, key, '12-10-2026');
+    } else if (key == 'LoadingTime') {
+      ctrl.updateRecordField(id, key, '09:30');
+    } else {
+      ctrl.updateRecordField(id, key, 'Val-$key');
+    }
   }
 }
 
@@ -133,7 +139,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Sheet 1 switcher button is present in the preview toolbar
-    final sheet1BtnFinder = find.widgetWithText(FilledButton, 'Sheet 1: BNF Import Format (52 Columns)');
+    final sheet1BtnFinder = find.widgetWithText(FilledButton, 'Sheet 1: BNF Import Format (58 Columns)');
     expect(sheet1BtnFinder, findsOneWidget);
 
     // Old duplicate History tab is removed from the bottom/preview toolbar (no Tab widget)

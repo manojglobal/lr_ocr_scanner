@@ -247,7 +247,7 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
     super.dispose();
   }
 
-  // The exact 52 columns of GTInfiniti BNF GR Import format
+  // The exact 58 columns of GTInfiniti BNF GR Import format
   final List<String> _headers = DocumentSchema.grBnf.fields.map((f) => f.key).toList();
 
   String _getCellValue(BatchItem item, String header) {
@@ -295,6 +295,24 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
     } else if (header == 'Valid Up to *' || header == 'DrivingValidUpto') {
       final dlRaw = (rec['DrivingValidUpto'] ?? rec['Valid Up to *'] ?? rec['Valid Up to'] ?? rec['valid_up_to'] ?? rec['dl_valid_till'] ?? rec['license_valid'] ?? rec['valid_upto'] ?? '').trim();
       return dlRaw.isNotEmpty ? ExcelService.formatToDdMmYyyy(dlRaw) : '';
+    } else if (header == 'Loading Start date *' || header == 'LoadingStartDate') {
+      return BatchItem.resolveLoadingStartDate(rec);
+    } else if (header == 'Transit Days' || header == 'TransitDays') {
+      return BatchItem.resolveTransitDays(rec);
+    } else if (header == 'ExpectedDeliveryDate') {
+      return BatchItem.resolveExpectedDeliveryDate(rec);
+    } else if (header == 'OrderDate') {
+      final rawOd = (rec['OrderDate'] ?? rec['Order Date'] ?? rec['order_date'] ?? rec['orderdate'] ?? rec['orderdt'] ?? '').trim();
+      return rawOd.isNotEmpty ? BatchItem.sanitizeDate(rawOd) : '';
+    } else if (header == 'LoadingTime') {
+      final rawLt = (rec['LoadingTime'] ?? rec['Loading Time'] ?? rec['loading_time'] ?? rec['loadingtime'] ?? '').trim();
+      return BatchItem.formatTimeHhMm(rawLt);
+    } else if (header == 'ShipmentNo') {
+      res = (rec['ShipmentNo'] ?? rec['Shipment No'] ?? rec['shipment_no'] ?? rec['shipmentno'] ?? '').trim();
+    } else if (header == 'Reference') {
+      res = (rec['Reference'] ?? rec['reference'] ?? rec['Ref'] ?? rec['ref_no'] ?? '').trim();
+    } else if (header == 'OrderNo') {
+      res = (rec['OrderNo'] ?? rec['Order No'] ?? rec['order_no'] ?? rec['orderno'] ?? '').trim();
     } else if (rec.containsKey(header)) {
       res = rec[header] ?? '';
     } else {
@@ -315,7 +333,8 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
     const dateHeaders = {
       'grdt *', 'grdt', 'stockdt', 'stockdt ', 'Loading Start date *',
       'invoiedt', 'Valid Upto', 'Valid Up to *', 'GrDate', 'LoadingStartDate',
-      'InvoieDate', 'DrivingValidUpto', 'EwayBillDate', 'ewaybilldt', 'ewaybilldate'
+      'InvoieDate', 'DrivingValidUpto', 'EwayBillDate', 'ewaybilldt', 'ewaybilldate',
+      'ExpectedDeliveryDate', 'Expected Delivery Date', 'OrderDate', 'Order Date', 'orderdt'
     };
     if (dateHeaders.contains(header) && res.isNotEmpty) {
       return ExcelService.formatToDdMmYyyy(res);
@@ -594,7 +613,7 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
                     },
                     icon: const Icon(Icons.table_view_outlined, size: 15),
                     label: const Text(
-                      'Sheet 1: BNF Import Format (52 Columns)',
+                      'Sheet 1: BNF Import Format (58 Columns)',
                       style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                     ),
                     style: FilledButton.styleFrom(
@@ -749,7 +768,7 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
                         children: [
                           const Flexible(
                             child: Text(
-                              'Sheet 1: BNF Import Format (52 Columns)',
+                              'Sheet 1: BNF Import Format (58 Columns)',
                               style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -762,7 +781,7 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: const Text(
-                              '52 Columns',
+                              '58 Columns',
                               style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF0369A1)),
                             ),
                           ),

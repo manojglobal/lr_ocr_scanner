@@ -177,6 +177,11 @@ void main() {
           'Mobile no   *': '9876543210',
           'Liscense No *': 'MH12 20200001234',
           'Valid Up to *': '31-12-2030',
+          'Loading Start date *': '24-11-2026',
+          'LoadingTime': '09:30',
+          'ShipmentNo': 'SHP-55667',
+          'OrderNo': 'ORD-55667',
+          'OrderDate': '23-11-2026',
           'freight  *': '5000',
         },
       );

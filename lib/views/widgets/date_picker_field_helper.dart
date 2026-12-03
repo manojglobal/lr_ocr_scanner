@@ -60,3 +60,52 @@ Future<void> pickDateForController(
   );
   onDatePicked?.call();
 }
+
+/// Opens a material time picker initialized from [controller.text] (HH:MM or
+/// H:MM AM/PM) and writes the selected time back in 24-hour `HH:MM` format.
+Future<void> pickTimeForController(
+  BuildContext context,
+  TextEditingController controller, {
+  VoidCallback? onTimePicked,
+}) async {
+  TimeOfDay initial = TimeOfDay.now();
+  final raw = controller.text.trim();
+  if (raw.isNotEmpty) {
+    final m12 = RegExp(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])$').firstMatch(raw);
+    if (m12 != null) {
+      var h = int.tryParse(m12.group(1)!) ?? 0;
+      final min = int.tryParse(m12.group(2)!) ?? 0;
+      final ap = m12.group(4)!.toLowerCase();
+      if (h >= 1 && h <= 12 && min >= 0 && min <= 59) {
+        if (ap == 'pm' && h != 12) h += 12;
+        if (ap == 'am' && h == 12) h = 0;
+        initial = TimeOfDay(hour: h, minute: min);
+      }
+    } else {
+      final m24 = RegExp(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?$').firstMatch(raw);
+      if (m24 != null) {
+        final h = int.tryParse(m24.group(1)!) ?? -1;
+        final min = int.tryParse(m24.group(2)!) ?? -1;
+        if (h >= 0 && h <= 23 && min >= 0 && min <= 59) {
+          initial = TimeOfDay(hour: h, minute: min);
+        }
+      }
+    }
+  }
+
+  final picked = await showTimePicker(
+    context: context,
+    initialTime: initial,
+  );
+  if (picked == null) return;
+
+  final hh = picked.hour.toString().padLeft(2, '0');
+  final mm = picked.minute.toString().padLeft(2, '0');
+  final formatted = '$hh:$mm';
+
+  controller.value = TextEditingValue(
+    text: formatted,
+    selection: TextSelection.collapsed(offset: formatted.length),
+  );
+  onTimePicked?.call();
+}

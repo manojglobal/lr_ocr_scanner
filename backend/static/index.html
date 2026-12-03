@@ -666,7 +666,7 @@
 
             <i data-lucide="circle" class="w-4 h-4 text-slate-300"></i>
 
-            <span>Mapping with BNF 52-Column Format</span>
+            <span>Mapping with BNF 58-Column Format</span>
 
           </div>
 
@@ -990,6 +990,14 @@
 
               </div>
 
+              <div>
+
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Shipment No *</label>
+
+                <input type="text" id="edit_shipment_no" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
+
+              </div>
+
             </div>
 
 
@@ -1027,6 +1035,14 @@
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Consignee GSTIN</label>
 
                 <input type="text" id="edit_cngegst" onkeydown="if(event.key===' ')event.preventDefault();" oninput="this.value=this.value.replace(/\s+/g,'').toUpperCase();" onpaste="setTimeout(()=>{this.value=this.value.replace(/\s+/g,'').toUpperCase();},0);" class="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
+
+              </div>
+
+              <div>
+
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Reference</label>
+
+                <input type="text" id="edit_reference" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
 
               </div>
 
@@ -1105,6 +1121,82 @@
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Invoice Value (₹)</label>
 
                 <input type="text" id="edit_valgoods" class="w-full px-2.5 py-1.5 text-xs font-bold text-emerald-700 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-sky-500 focus:bg-white transition" />
+
+              </div>
+
+              <div class="sm:col-span-2 grid grid-cols-2 gap-2.5">
+
+                <div>
+
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Loading Date *</label>
+
+                  <div class="relative">
+
+                    <input type="text" id="edit_loading_date" placeholder="DD-MM-YYYY" class="w-full px-2.5 py-1.5 pr-8 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
+
+                    <div class="absolute inset-y-0 right-0 pr-2.5 flex items-center cursor-pointer text-slate-400 hover:text-sky-600" onclick="openHybridDatePickerWeb('edit_loading_date', 'edit_loading_date_picker')">
+
+                      <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
+
+                      <input type="date" id="edit_loading_date_picker" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer pointer-events-auto" />
+
+                    </div>
+
+                  </div>
+
+                </div>
+
+                <div>
+
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Loading Time *</label>
+
+                  <div class="relative">
+
+                    <input type="text" id="edit_loading_time" placeholder="HH:MM" class="w-full px-2.5 py-1.5 pr-8 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
+
+                    <div class="absolute inset-y-0 right-0 pr-2.5 flex items-center cursor-pointer text-slate-400 hover:text-sky-600" onclick="openHybridTimePickerWeb('edit_loading_time', 'edit_loading_time_picker')">
+
+                      <i data-lucide="clock" class="w-3.5 h-3.5"></i>
+
+                      <input type="time" id="edit_loading_time_picker" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer pointer-events-auto" />
+
+                    </div>
+
+                  </div>
+
+                </div>
+
+              </div>
+
+              <div class="sm:col-span-2 grid grid-cols-2 gap-2.5">
+
+                <div>
+
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Order No *</label>
+
+                  <input type="text" id="edit_order_no" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
+
+                </div>
+
+                <div>
+
+                  <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Order Date *</label>
+
+                  <div class="relative">
+
+                    <input type="text" id="edit_order_date" placeholder="DD-MM-YYYY" class="w-full px-2.5 py-1.5 pr-8 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
+
+                    <div class="absolute inset-y-0 right-0 pr-2.5 flex items-center cursor-pointer text-slate-400 hover:text-sky-600" onclick="openHybridDatePickerWeb('edit_order_date', 'edit_order_date_picker')">
+
+                      <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
+
+                      <input type="date" id="edit_order_date_picker" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer pointer-events-auto" />
+
+                    </div>
+
+                  </div>
+
+                </div>
 
               </div>
 
@@ -1193,6 +1285,34 @@
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Other Charges (₹)</label>
 
                 <input type="text" id="edit_oamount" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-sky-500 focus:bg-white transition" />
+
+              </div>
+
+              <div>
+
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Expected Delivery Date</label>
+
+                <div class="relative">
+
+                  <input type="text" id="edit_expected_delivery_date" placeholder="DD-MM-YYYY" class="w-full px-2.5 py-1.5 pr-8 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
+
+                  <div class="absolute inset-y-0 right-0 pr-2.5 flex items-center cursor-pointer text-slate-400 hover:text-sky-600" onclick="openHybridDatePickerWeb('edit_expected_delivery_date', 'edit_expected_delivery_date_picker')">
+
+                    <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
+
+                    <input type="date" id="edit_expected_delivery_date_picker" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer pointer-events-auto" />
+
+                  </div>
+
+                </div>
+
+              </div>
+
+              <div>
+
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Transit Days</label>
+
+                <input type="number" min="0" step="1" id="edit_transit_days" placeholder="Auto / Days" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
 
               </div>
 
@@ -1930,9 +2050,9 @@
 
               <div class="flex items-center space-x-2">
 
-                <h3 class="text-sm font-bold text-slate-800">Sheet 1: BNF Import Format (52 Columns)</h3>
+                <h3 class="text-sm font-bold text-slate-800">Sheet 1: BNF Import Format (58 Columns)</h3>
 
-                <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-sky-100 text-sky-800">52 Columns</span>
+                <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-sky-100 text-sky-800">58 Columns</span>
 
               </div>
 
@@ -2228,7 +2348,7 @@
 
                 <span>Total Consignments: <b id="s9_cert_total">1 Bilty Records</b></span>
 
-                <span>Format: <b class="text-slate-800">BNF Standard 52-Column Format</b></span>
+                <span>Format: <b class="text-slate-800">BNF Standard 58-Column Format</b></span>
 
                 <span class="font-mono text-slate-500">Audit Hash: <b id="s9_cert_hash" class="text-slate-700">SHA256-0E006244CEF8FBFD</b></span>
 
@@ -2240,7 +2360,7 @@
 
 
 
-          <!-- Snapshot Preview Section (All 52 Excel Columns with Horizontal Scrolling) -->
+          <!-- Snapshot Preview Section (All 58 Excel Columns with Horizontal Scrolling) -->
 
           <div class="p-3.5 sm:p-4 space-y-2">
 
@@ -2248,7 +2368,7 @@
 
               <h4 class="text-xs font-bold text-slate-800" id="s9_snapshot_table_title">
 
-                Snapshot Preview (Top 1 of 1 Consignments • All 52 Excel Columns):
+                Snapshot Preview (Top 1 of 1 Consignments • All 58 Excel Columns):
 
               </h4>
 
@@ -2256,7 +2376,7 @@
 
                 <i data-lucide="move-horizontal" class="w-3.5 h-3.5"></i>
 
-                <span>Scroll horizontally to view all 52 columns &rarr;</span>
+                <span>Scroll horizontally to view all 58 columns &rarr;</span>
 
               </span>
 
@@ -3260,7 +3380,7 @@
 
         <div class="flex items-center space-x-2.5">
 
-          <span class="text-xs font-bold text-slate-800">Excel Export Preview - BNF 52 Columns</span>
+          <span class="text-xs font-bold text-slate-800">Excel Export Preview - BNF 58 Columns</span>
 
           <span class="text-slate-300">|</span>
 
@@ -3552,7 +3672,7 @@
 
 
 
-    // --- BNF 52 Logistics Columns (matching docs/Customer_Master_GTInfiniti-Consignment_Entry.xlsx exact headers, 0 asterisks) ---
+    // --- BNF 58 Logistics Columns (matching docs/Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx exact headers, 0 asterisks) ---
 
     const BNF_49_COLUMNS = [
       'Branch',
@@ -3606,9 +3726,16 @@
       'InvoiceNo',
       'InvoieDate',
       'ValueOfGoods',
-      'viaborder'
+      'viaborder',
+      'ExpectedDeliveryDate',
+      'Reference',
+      'ShipmentNo',
+      'OrderNo',
+      'OrderDate',
+      'LoadingTime'
     ];
     const BNF_52_COLUMNS = BNF_49_COLUMNS;
+    const BNF_58_COLUMNS = BNF_49_COLUMNS;
 
     const BNF_MANDATORY_FIELDS = [
       'GrNo',
@@ -3620,11 +3747,15 @@
       'Goods',
       'VehicleNo',
       'VehicleTypeName',
+      'ShipmentNo',
       'DriverName',
       'DriverMobileNo',
       'DrivingLicenseNo',
       'DrivingValidUpto',
       'LoadingStartDate',
+      'LoadingTime',
+      'OrderNo',
+      'OrderDate',
       'Freight'
     ];
 
@@ -3721,6 +3852,104 @@
       return '';
     }
 
+    function parseValidDateObjWeb(val) {
+      const ddmm = sanitizeEwbValidUptoWeb(val);
+      if (!ddmm) return null;
+      const m = ddmm.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+      if (!m) return null;
+      return new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10));
+    }
+
+    function formatValidDdMmYyyyWeb(val) {
+      return sanitizeEwbValidUptoWeb(val);
+    }
+
+    function parseTimeHmWeb(val) {
+      if (val === null || val === undefined) return null;
+      const s = String(val).trim();
+      if (!s) return null;
+      const low = s.toLowerCase();
+      if (['none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'].includes(low)) return null;
+      const m12 = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])$/);
+      if (m12) {
+        let h = parseInt(m12[1], 10);
+        const min = parseInt(m12[2], 10);
+        const ap = m12[4].toLowerCase();
+        if (h < 1 || h > 12 || min < 0 || min > 59) return null;
+        if (ap === 'pm' && h !== 12) h += 12;
+        if (ap === 'am' && h === 12) h = 0;
+        return { hour: h, minute: min };
+      }
+      const m24 = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+      if (m24) {
+        const h = parseInt(m24[1], 10);
+        const min = parseInt(m24[2], 10);
+        if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+        return { hour: h, minute: min };
+      }
+      return null;
+    }
+
+    function formatTimeHhMmWeb(val) {
+      const t = parseTimeHmWeb(val);
+      if (!t) return '';
+      return `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
+    }
+
+    function computeTransitDaysFromGrAndEwbWeb(data) {
+      if (!data) return '';
+      if (String(data['_transit_days_manual'] || '') === 'true') {
+        const exp = data['TransitDays'] ?? data['Transit Days'] ?? data['transit_days'] ?? data['transit days'] ?? '';
+        return (exp !== undefined && exp !== null && String(exp).trim() !== '') ? String(exp).trim() : '';
+      }
+      const startStr = data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt'] || data['stockdt '] || '';
+      const endStr = sanitizeEwbValidUptoWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
+      const d1 = parseValidDateObjWeb(startStr);
+      const d2 = parseValidDateObjWeb(endStr);
+      if (d1 && d2) {
+        const diffDays = Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
+        if (diffDays >= 0) return String(diffDays);
+      }
+      const exp = data['TransitDays'] ?? data['Transit Days'] ?? data['transit_days'] ?? data['transit days'] ?? '';
+      return (exp !== undefined && exp !== null && String(exp).trim() !== '') ? String(exp).trim() : '';
+    }
+
+    function resolveLoadingStartDateWeb(data) {
+      if (!data) return '';
+      if (String(data['_loading_date_manual'] || '') === 'true') {
+        const rawMan = data['LoadingStartDate'] ?? data['Loading Start date *'] ?? data['Loading Date'] ?? data['loading_start_date'] ?? '';
+        return formatValidDdMmYyyyWeb(rawMan);
+      }
+      const explicit = formatValidDdMmYyyyWeb(data['LoadingStartDate'] || data['Loading Start date *'] || data['Loading Date'] || data['loading_start_date'] || '');
+      if (explicit) return explicit;
+      return formatValidDdMmYyyyWeb(data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt '] || data['stockdt'] || data['date'] || '');
+    }
+
+    function addDaysToDdMmYyyyWeb(baseDateStr, transitDaysStr) {
+      const baseDt = parseValidDateObjWeb(baseDateStr);
+      if (!baseDt) return '';
+      const sDays = String(transitDaysStr ?? '').trim();
+      if (!sDays || !/^\d+$/.test(sDays)) return '';
+      const days = parseInt(sDays, 10);
+      const target = new Date(baseDt.getFullYear(), baseDt.getMonth(), baseDt.getDate() + days);
+      return `${String(target.getDate()).padStart(2, '0')}-${String(target.getMonth() + 1).padStart(2, '0')}-${target.getFullYear()}`;
+    }
+
+    function computeExpectedDeliveryDateWeb(data) {
+      if (!data) return '';
+      if (String(data['_expected_delivery_manual'] || '') === 'true') {
+        const rawMan = data['ExpectedDeliveryDate'] ?? data['Expected Delivery Date'] ?? data['expected_delivery_date'] ?? '';
+        return formatValidDdMmYyyyWeb(rawMan);
+      }
+      const loadingDt = resolveLoadingStartDateWeb(data);
+      const grDt = formatValidDdMmYyyyWeb(data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt '] || data['stockdt'] || '');
+      const baseDt = loadingDt || grDt;
+      const td = computeTransitDaysFromGrAndEwbWeb(data);
+      const calc = addDaysToDdMmYyyyWeb(baseDt, td);
+      if (calc) return calc;
+      return formatValidDdMmYyyyWeb(data['ExpectedDeliveryDate'] ?? data['Expected Delivery Date'] ?? data['expected_delivery_date'] ?? '');
+    }
+
     function getBnfFieldValue(data, fieldKey) {
 
       if (!data) return '';
@@ -3749,8 +3978,7 @@
         case 'Countername':
           return data['Countername'] || data['Counter name'] || data['counter name'] || data['Counter'] || data['counter'] || '';
         case 'TransitDays':
-          fieldKey = 'Transit Days';
-          break;
+          return computeTransitDaysFromGrAndEwbWeb(data);
         case 'Origen':
           return data['Origen'] || data['orgrefcode'] || data['from'] || data['origin'] || '';
         case 'Destination':
@@ -3796,8 +4024,7 @@
           fieldKey = 'Valid Up to *';
           break;
         case 'LoadingStartDate':
-          fieldKey = 'Loading Start date *';
-          break;
+          return resolveLoadingStartDateWeb(data);
         case 'Freight':
           fieldKey = 'freight  *';
           break;
@@ -3867,6 +4094,20 @@
           break;
         case 'viaborder':
           return data['viaborder'] || '';
+        case 'ExpectedDeliveryDate':
+          return computeExpectedDeliveryDateWeb(data);
+        case 'Reference':
+          return data['Reference'] ?? data['reference'] ?? data['Ref'] ?? data['ref_no'] ?? '';
+        case 'ShipmentNo':
+          return data['ShipmentNo'] ?? data['Shipment No'] ?? data['shipment_no'] ?? data['shipmentno'] ?? '';
+        case 'OrderNo':
+          return data['OrderNo'] ?? data['Order No'] ?? data['order_no'] ?? data['orderno'] ?? '';
+        case 'OrderDate':
+          return formatValidDdMmYyyyWeb(data['OrderDate'] ?? data['Order Date'] ?? data['order_date'] ?? data['orderdate'] ?? data['orderdt'] ?? '');
+        case 'LoadingTime': {
+          const rawLt = data['LoadingTime'] ?? data['Loading Time'] ?? data['loading_time'] ?? data['loadingtime'] ?? '';
+          return formatTimeHhMmWeb(rawLt) || (rawLt ? String(rawLt).trim() : '');
+        }
       }
 
       if (fieldKey === 'grdt *' || fieldKey === 'grdt' || fieldKey === 'stockdt ' || fieldKey === 'stockdt' || fieldKey === 'Loading Start date *' || fieldKey === 'invoiedt' || fieldKey === 'Valid Up to *') {
@@ -3978,60 +4219,10 @@
       if (fieldKey === 'Counter name' || fieldKey === 'counter name') return data['Counter name'] || data['counter name'] || data['Counter'] || data['counter'] || data['Booking Counter'] || data['booking counter'] || '';
 
       if (fieldKey === 'Transit Days' || fieldKey === 'transit days') {
-
-        const startStr = data['grdt *'] || data['grdt'] || data['stockdt'] || data['stockdt '] || '';
-
-        const endStr = sanitizeEwbValidUptoWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
-
-        if (startStr && endStr) {
-
-          const parseD = (val) => {
-
-            if (!val) return null;
-
-            const s = String(val).trim().replace(/T\d{2}:.*$/, '').replace(/\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?.*$/, '').trim();
-
-            const m = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$/);
-
-            if (m) {
-
-              let d = parseInt(m[1], 10), mo = parseInt(m[2], 10) - 1, yr = parseInt(m[3], 10);
-
-              if (yr < 100) yr += 2000;
-
-              const dt = new Date(yr, mo, d);
-
-              return isNaN(dt.getTime()) ? null : dt;
-
-            }
-
-            const dt2 = new Date(s);
-
-            return isNaN(dt2.getTime()) ? null : dt2;
-
-          };
-
-          const d1 = parseD(startStr);
-
-          const d2 = parseD(endStr);
-
-          if (d1 && d2) {
-
-            const diffDays = Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
-
-            if (diffDays >= 0) return diffDays;
-
-          }
-
-        }
-
-        const exp = data['Transit Days'] || data['transit_days'] || data['transit days'];
-
-        return (exp !== undefined && exp !== null && String(exp).trim() !== '') ? exp : '';
-
+        return computeTransitDaysFromGrAndEwbWeb(data);
       }
 
-      if (fieldKey === 'Loading Start date *') return data['Loading Start date *'] || data['grdt'] || data['date'] || '';
+      if (fieldKey === 'Loading Start date *') return resolveLoadingStartDateWeb(data);
 
       if (fieldKey === 'Valid Upto') return sanitizeEwbValidUptoWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
 
@@ -9278,13 +9469,14 @@
 
       data['grno (*)'] = baseName;
 
-      const today = new Date().toLocaleDateString('en-GB');
+      const today = formatValidDdMmYyyyWeb(new Date().toLocaleDateString('en-GB'));
 
       data['grdt *'] = today;
 
       data['stockdt '] = today;
 
       data['Loading Start date *'] = today;
+      data['LoadingStartDate'] = today;
 
 
 
@@ -9713,7 +9905,7 @@
           const s4 = document.getElementById('step4');
           if (s4) {
             s4.className = "flex items-center space-x-3 text-xs font-semibold text-slate-400";
-            s4.innerHTML = `<i data-lucide="circle" class="w-4 h-4 text-slate-300"></i><span>Mapping with BNF 52-Column Format</span>`;
+            s4.innerHTML = `<i data-lucide="circle" class="w-4 h-4 text-slate-300"></i><span>Mapping with BNF 58-Column Format</span>`;
           }
           const s5 = document.getElementById('step5');
           if (s5) {
@@ -9802,7 +9994,7 @@
           const s4Done = document.getElementById('step4');
           if (s4Done) {
             s4Done.className = "flex items-center space-x-3 text-xs font-semibold text-emerald-600";
-            s4Done.innerHTML = `<i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500"></i><span>Mapped with BNF 52-Column Format</span>`;
+            s4Done.innerHTML = `<i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500"></i><span>Mapped with BNF 58-Column Format</span>`;
           }
           const s5Done = document.getElementById('step5');
           if (s5Done) {
@@ -9870,7 +10062,7 @@
           const s4 = document.getElementById('step4');
           if (s4) {
             s4.className = "flex items-center space-x-3 text-xs font-semibold text-slate-400";
-            s4.innerHTML = `<i data-lucide="circle" class="w-4 h-4 text-slate-300"></i><span>Mapping with BNF 52-Column Format</span>`;
+            s4.innerHTML = `<i data-lucide="circle" class="w-4 h-4 text-slate-300"></i><span>Mapping with BNF 58-Column Format</span>`;
           }
           const s5 = document.getElementById('step5');
           if (s5) {
@@ -9975,7 +10167,7 @@
           const s4Done = document.getElementById('step4');
           if (s4Done) {
             s4Done.className = "flex items-center space-x-3 text-xs font-semibold text-emerald-600";
-            s4Done.innerHTML = `<i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500"></i><span>Mapped with BNF 52-Column Format</span>`;
+            s4Done.innerHTML = `<i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500"></i><span>Mapped with BNF 58-Column Format</span>`;
           }
           const s5Done = document.getElementById('step5');
           if (s5Done) {
@@ -10103,9 +10295,23 @@
         result.data['DeliveryPoint'] = destCity;
       }
 
-      for (const dk of ['grdt', 'grdt *', 'stockdt', 'Loading Start date *', 'invoiedt', 'ewaybilldt', 'EwayBillDate', 'Valid Up to *']) {
+      for (const dk of ['grdt', 'grdt *', 'stockdt', 'invoiedt', 'ewaybilldt', 'EwayBillDate', 'Valid Up to *', 'OrderDate', 'Order Date', 'ExpectedDeliveryDate', 'Expected Delivery Date']) {
         if (result.data[dk]) {
           result.data[dk] = formatDdMmYyyyWeb(result.data[dk]);
+        }
+      }
+      if ('Loading Start date *' in result.data || 'LoadingStartDate' in result.data || 'Loading Date' in result.data) {
+        const rawLd = result.data['LoadingStartDate'] || result.data['Loading Start date *'] || result.data['Loading Date'] || '';
+        const cleanLd = formatValidDdMmYyyyWeb(rawLd);
+        result.data['Loading Start date *'] = cleanLd;
+        result.data['LoadingStartDate'] = cleanLd;
+      }
+      if ('LoadingTime' in result.data || 'Loading Time' in result.data || 'loading_time' in result.data) {
+        const rawLt = result.data['LoadingTime'] || result.data['Loading Time'] || result.data['loading_time'] || '';
+        const cleanLt = formatTimeHhMmWeb(rawLt);
+        if (cleanLt) {
+          result.data['LoadingTime'] = cleanLt;
+          result.data['Loading Time'] = cleanLt;
         }
       }
       if ('Valid Upto' in result.data || 'validupto' in result.data || 'ewb valid upto' in result.data || 'ewb_valid_upto' in result.data || 'e-way bill valid upto' in result.data) {
@@ -10117,6 +10323,21 @@
       if (!result.data['ewaybilldt'] && !result.data['EwayBillDate'] && grdtDefault) {
         result.data['ewaybilldt'] = grdtDefault;
         result.data['EwayBillDate'] = grdtDefault;
+      }
+      if (!result.data['LoadingStartDate'] && !result.data['Loading Start date *']) {
+        const validGrdtDefault = formatValidDdMmYyyyWeb(grdtDefault);
+        result.data['LoadingStartDate'] = validGrdtDefault;
+        result.data['Loading Start date *'] = validGrdtDefault;
+      }
+      const computedTd = computeTransitDaysFromGrAndEwbWeb(result.data);
+      if (computedTd !== '') {
+        result.data['TransitDays'] = computedTd;
+        result.data['Transit Days'] = computedTd;
+      }
+      const computedExpDeliv = computeExpectedDeliveryDateWeb(result.data);
+      if (computedExpDeliv) {
+        result.data['ExpectedDeliveryDate'] = computedExpDeliv;
+        result.data['Expected Delivery Date'] = computedExpDeliv;
       }
     }
 
@@ -10235,6 +10456,104 @@
       return '';
     }
 
+    function parseValidDateObjWeb(val) {
+      const ddmm = sanitizeEwbValidUptoWeb(val);
+      if (!ddmm) return null;
+      const m = ddmm.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+      if (!m) return null;
+      return new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10));
+    }
+
+    function formatValidDdMmYyyyWeb(val) {
+      return sanitizeEwbValidUptoWeb(val);
+    }
+
+    function parseTimeHmWeb(val) {
+      if (val === null || val === undefined) return null;
+      const s = String(val).trim();
+      if (!s) return null;
+      const low = s.toLowerCase();
+      if (['none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'].includes(low)) return null;
+      const m12 = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])$/);
+      if (m12) {
+        let h = parseInt(m12[1], 10);
+        const min = parseInt(m12[2], 10);
+        const ap = m12[4].toLowerCase();
+        if (h < 1 || h > 12 || min < 0 || min > 59) return null;
+        if (ap === 'pm' && h !== 12) h += 12;
+        if (ap === 'am' && h === 12) h = 0;
+        return { hour: h, minute: min };
+      }
+      const m24 = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+      if (m24) {
+        const h = parseInt(m24[1], 10);
+        const min = parseInt(m24[2], 10);
+        if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+        return { hour: h, minute: min };
+      }
+      return null;
+    }
+
+    function formatTimeHhMmWeb(val) {
+      const t = parseTimeHmWeb(val);
+      if (!t) return '';
+      return `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
+    }
+
+    function computeTransitDaysFromGrAndEwbWeb(data) {
+      if (!data) return '';
+      if (String(data['_transit_days_manual'] || '') === 'true') {
+        const exp = data['TransitDays'] ?? data['Transit Days'] ?? data['transit_days'] ?? data['transit days'] ?? '';
+        return (exp !== undefined && exp !== null && String(exp).trim() !== '') ? String(exp).trim() : '';
+      }
+      const startStr = data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt'] || data['stockdt '] || '';
+      const endStr = sanitizeEwbValidUptoWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
+      const d1 = parseValidDateObjWeb(startStr);
+      const d2 = parseValidDateObjWeb(endStr);
+      if (d1 && d2) {
+        const diffDays = Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
+        if (diffDays >= 0) return String(diffDays);
+      }
+      const exp = data['TransitDays'] ?? data['Transit Days'] ?? data['transit_days'] ?? data['transit days'] ?? '';
+      return (exp !== undefined && exp !== null && String(exp).trim() !== '') ? String(exp).trim() : '';
+    }
+
+    function resolveLoadingStartDateWeb(data) {
+      if (!data) return '';
+      if (String(data['_loading_date_manual'] || '') === 'true') {
+        const rawMan = data['LoadingStartDate'] ?? data['Loading Start date *'] ?? data['Loading Date'] ?? data['loading_start_date'] ?? '';
+        return formatValidDdMmYyyyWeb(rawMan);
+      }
+      const explicit = formatValidDdMmYyyyWeb(data['LoadingStartDate'] || data['Loading Start date *'] || data['Loading Date'] || data['loading_start_date'] || '');
+      if (explicit) return explicit;
+      return formatValidDdMmYyyyWeb(data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt '] || data['stockdt'] || data['date'] || '');
+    }
+
+    function addDaysToDdMmYyyyWeb(baseDateStr, transitDaysStr) {
+      const baseDt = parseValidDateObjWeb(baseDateStr);
+      if (!baseDt) return '';
+      const sDays = String(transitDaysStr ?? '').trim();
+      if (!sDays || !/^\d+$/.test(sDays)) return '';
+      const days = parseInt(sDays, 10);
+      const target = new Date(baseDt.getFullYear(), baseDt.getMonth(), baseDt.getDate() + days);
+      return `${String(target.getDate()).padStart(2, '0')}-${String(target.getMonth() + 1).padStart(2, '0')}-${target.getFullYear()}`;
+    }
+
+    function computeExpectedDeliveryDateWeb(data) {
+      if (!data) return '';
+      if (String(data['_expected_delivery_manual'] || '') === 'true') {
+        const rawMan = data['ExpectedDeliveryDate'] ?? data['Expected Delivery Date'] ?? data['expected_delivery_date'] ?? '';
+        return formatValidDdMmYyyyWeb(rawMan);
+      }
+      const loadingDt = resolveLoadingStartDateWeb(data);
+      const grDt = formatValidDdMmYyyyWeb(data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt '] || data['stockdt'] || '');
+      const baseDt = loadingDt || grDt;
+      const td = computeTransitDaysFromGrAndEwbWeb(data);
+      const calc = addDaysToDdMmYyyyWeb(baseDt, td);
+      if (calc) return calc;
+      return formatValidDdMmYyyyWeb(data['ExpectedDeliveryDate'] ?? data['Expected Delivery Date'] ?? data['expected_delivery_date'] ?? '');
+    }
+
     function autoDetectCounterWeb(originCity, counterRaw, branchRaw) {
       const records = (Array.isArray(masterBookingCounterRecords) && masterBookingCounterRecords.length > 0)
         ? masterBookingCounterRecords
@@ -10299,6 +10618,104 @@
       return '';
     }
 
+    function parseValidDateObjWeb(val) {
+      const ddmm = sanitizeEwbValidUptoWeb(val);
+      if (!ddmm) return null;
+      const m = ddmm.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+      if (!m) return null;
+      return new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10));
+    }
+
+    function formatValidDdMmYyyyWeb(val) {
+      return sanitizeEwbValidUptoWeb(val);
+    }
+
+    function parseTimeHmWeb(val) {
+      if (val === null || val === undefined) return null;
+      const s = String(val).trim();
+      if (!s) return null;
+      const low = s.toLowerCase();
+      if (['none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'].includes(low)) return null;
+      const m12 = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])$/);
+      if (m12) {
+        let h = parseInt(m12[1], 10);
+        const min = parseInt(m12[2], 10);
+        const ap = m12[4].toLowerCase();
+        if (h < 1 || h > 12 || min < 0 || min > 59) return null;
+        if (ap === 'pm' && h !== 12) h += 12;
+        if (ap === 'am' && h === 12) h = 0;
+        return { hour: h, minute: min };
+      }
+      const m24 = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+      if (m24) {
+        const h = parseInt(m24[1], 10);
+        const min = parseInt(m24[2], 10);
+        if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+        return { hour: h, minute: min };
+      }
+      return null;
+    }
+
+    function formatTimeHhMmWeb(val) {
+      const t = parseTimeHmWeb(val);
+      if (!t) return '';
+      return `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
+    }
+
+    function computeTransitDaysFromGrAndEwbWeb(data) {
+      if (!data) return '';
+      if (String(data['_transit_days_manual'] || '') === 'true') {
+        const exp = data['TransitDays'] ?? data['Transit Days'] ?? data['transit_days'] ?? data['transit days'] ?? '';
+        return (exp !== undefined && exp !== null && String(exp).trim() !== '') ? String(exp).trim() : '';
+      }
+      const startStr = data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt'] || data['stockdt '] || '';
+      const endStr = sanitizeEwbValidUptoWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
+      const d1 = parseValidDateObjWeb(startStr);
+      const d2 = parseValidDateObjWeb(endStr);
+      if (d1 && d2) {
+        const diffDays = Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
+        if (diffDays >= 0) return String(diffDays);
+      }
+      const exp = data['TransitDays'] ?? data['Transit Days'] ?? data['transit_days'] ?? data['transit days'] ?? '';
+      return (exp !== undefined && exp !== null && String(exp).trim() !== '') ? String(exp).trim() : '';
+    }
+
+    function resolveLoadingStartDateWeb(data) {
+      if (!data) return '';
+      if (String(data['_loading_date_manual'] || '') === 'true') {
+        const rawMan = data['LoadingStartDate'] ?? data['Loading Start date *'] ?? data['Loading Date'] ?? data['loading_start_date'] ?? '';
+        return formatValidDdMmYyyyWeb(rawMan);
+      }
+      const explicit = formatValidDdMmYyyyWeb(data['LoadingStartDate'] || data['Loading Start date *'] || data['Loading Date'] || data['loading_start_date'] || '');
+      if (explicit) return explicit;
+      return formatValidDdMmYyyyWeb(data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt '] || data['stockdt'] || data['date'] || '');
+    }
+
+    function addDaysToDdMmYyyyWeb(baseDateStr, transitDaysStr) {
+      const baseDt = parseValidDateObjWeb(baseDateStr);
+      if (!baseDt) return '';
+      const sDays = String(transitDaysStr ?? '').trim();
+      if (!sDays || !/^\d+$/.test(sDays)) return '';
+      const days = parseInt(sDays, 10);
+      const target = new Date(baseDt.getFullYear(), baseDt.getMonth(), baseDt.getDate() + days);
+      return `${String(target.getDate()).padStart(2, '0')}-${String(target.getMonth() + 1).padStart(2, '0')}-${target.getFullYear()}`;
+    }
+
+    function computeExpectedDeliveryDateWeb(data) {
+      if (!data) return '';
+      if (String(data['_expected_delivery_manual'] || '') === 'true') {
+        const rawMan = data['ExpectedDeliveryDate'] ?? data['Expected Delivery Date'] ?? data['expected_delivery_date'] ?? '';
+        return formatValidDdMmYyyyWeb(rawMan);
+      }
+      const loadingDt = resolveLoadingStartDateWeb(data);
+      const grDt = formatValidDdMmYyyyWeb(data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt '] || data['stockdt'] || '');
+      const baseDt = loadingDt || grDt;
+      const td = computeTransitDaysFromGrAndEwbWeb(data);
+      const calc = addDaysToDdMmYyyyWeb(baseDt, td);
+      if (calc) return calc;
+      return formatValidDdMmYyyyWeb(data['ExpectedDeliveryDate'] ?? data['Expected Delivery Date'] ?? data['expected_delivery_date'] ?? '');
+    }
+
     function autoDetectDepartmentWeb(originCity, customer, deptRaw) {
       let candidateDepts = [];
       if (customer && masterCustomersMapping) {
@@ -10360,6 +10777,104 @@
         }
       }
       return '';
+    }
+
+    function parseValidDateObjWeb(val) {
+      const ddmm = sanitizeEwbValidUptoWeb(val);
+      if (!ddmm) return null;
+      const m = ddmm.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+      if (!m) return null;
+      return new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10));
+    }
+
+    function formatValidDdMmYyyyWeb(val) {
+      return sanitizeEwbValidUptoWeb(val);
+    }
+
+    function parseTimeHmWeb(val) {
+      if (val === null || val === undefined) return null;
+      const s = String(val).trim();
+      if (!s) return null;
+      const low = s.toLowerCase();
+      if (['none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'].includes(low)) return null;
+      const m12 = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])$/);
+      if (m12) {
+        let h = parseInt(m12[1], 10);
+        const min = parseInt(m12[2], 10);
+        const ap = m12[4].toLowerCase();
+        if (h < 1 || h > 12 || min < 0 || min > 59) return null;
+        if (ap === 'pm' && h !== 12) h += 12;
+        if (ap === 'am' && h === 12) h = 0;
+        return { hour: h, minute: min };
+      }
+      const m24 = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+      if (m24) {
+        const h = parseInt(m24[1], 10);
+        const min = parseInt(m24[2], 10);
+        if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+        return { hour: h, minute: min };
+      }
+      return null;
+    }
+
+    function formatTimeHhMmWeb(val) {
+      const t = parseTimeHmWeb(val);
+      if (!t) return '';
+      return `${String(t.hour).padStart(2, '0')}:${String(t.minute).padStart(2, '0')}`;
+    }
+
+    function computeTransitDaysFromGrAndEwbWeb(data) {
+      if (!data) return '';
+      if (String(data['_transit_days_manual'] || '') === 'true') {
+        const exp = data['TransitDays'] ?? data['Transit Days'] ?? data['transit_days'] ?? data['transit days'] ?? '';
+        return (exp !== undefined && exp !== null && String(exp).trim() !== '') ? String(exp).trim() : '';
+      }
+      const startStr = data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt'] || data['stockdt '] || '';
+      const endStr = sanitizeEwbValidUptoWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
+      const d1 = parseValidDateObjWeb(startStr);
+      const d2 = parseValidDateObjWeb(endStr);
+      if (d1 && d2) {
+        const diffDays = Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
+        if (diffDays >= 0) return String(diffDays);
+      }
+      const exp = data['TransitDays'] ?? data['Transit Days'] ?? data['transit_days'] ?? data['transit days'] ?? '';
+      return (exp !== undefined && exp !== null && String(exp).trim() !== '') ? String(exp).trim() : '';
+    }
+
+    function resolveLoadingStartDateWeb(data) {
+      if (!data) return '';
+      if (String(data['_loading_date_manual'] || '') === 'true') {
+        const rawMan = data['LoadingStartDate'] ?? data['Loading Start date *'] ?? data['Loading Date'] ?? data['loading_start_date'] ?? '';
+        return formatValidDdMmYyyyWeb(rawMan);
+      }
+      const explicit = formatValidDdMmYyyyWeb(data['LoadingStartDate'] || data['Loading Start date *'] || data['Loading Date'] || data['loading_start_date'] || '');
+      if (explicit) return explicit;
+      return formatValidDdMmYyyyWeb(data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt '] || data['stockdt'] || data['date'] || '');
+    }
+
+    function addDaysToDdMmYyyyWeb(baseDateStr, transitDaysStr) {
+      const baseDt = parseValidDateObjWeb(baseDateStr);
+      if (!baseDt) return '';
+      const sDays = String(transitDaysStr ?? '').trim();
+      if (!sDays || !/^\d+$/.test(sDays)) return '';
+      const days = parseInt(sDays, 10);
+      const target = new Date(baseDt.getFullYear(), baseDt.getMonth(), baseDt.getDate() + days);
+      return `${String(target.getDate()).padStart(2, '0')}-${String(target.getMonth() + 1).padStart(2, '0')}-${target.getFullYear()}`;
+    }
+
+    function computeExpectedDeliveryDateWeb(data) {
+      if (!data) return '';
+      if (String(data['_expected_delivery_manual'] || '') === 'true') {
+        const rawMan = data['ExpectedDeliveryDate'] ?? data['Expected Delivery Date'] ?? data['expected_delivery_date'] ?? '';
+        return formatValidDdMmYyyyWeb(rawMan);
+      }
+      const loadingDt = resolveLoadingStartDateWeb(data);
+      const grDt = formatValidDdMmYyyyWeb(data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt '] || data['stockdt'] || '');
+      const baseDt = loadingDt || grDt;
+      const td = computeTransitDaysFromGrAndEwbWeb(data);
+      const calc = addDaysToDdMmYyyyWeb(baseDt, td);
+      if (calc) return calc;
+      return formatValidDdMmYyyyWeb(data['ExpectedDeliveryDate'] ?? data['Expected Delivery Date'] ?? data['expected_delivery_date'] ?? '');
     }
 
     let masterPartiesList = [];
@@ -11072,12 +11587,36 @@
       pickerEl.focus();
     }
 
+    function syncHybridTimePickerValueWeb(textInputId, pickerInputId) {
+      const textEl = document.getElementById(textInputId);
+      const pickerEl = document.getElementById(pickerInputId);
+      if (!textEl || !pickerEl) return;
+      const hhmm = formatTimeHhMmWeb(textEl.value);
+      if (hhmm) pickerEl.value = hhmm;
+    }
+
+    function openHybridTimePickerWeb(textInputId, pickerInputId) {
+      syncHybridTimePickerValueWeb(textInputId, pickerInputId);
+      const pickerEl = document.getElementById(pickerInputId);
+      if (!pickerEl) return;
+      if (typeof pickerEl.showPicker === 'function') {
+        try {
+          pickerEl.showPicker();
+          return;
+        } catch (_) {}
+      }
+      pickerEl.focus();
+    }
+
     function initHybridDatePickersWeb() {
       const pairs = [
         { textId: 'edit_grdt', pickerId: 'edit_grdt_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
         { textId: 'edit_ewaybilldt', pickerId: 'edit_ewaybilldt_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
         { textId: 'edit_validupto', pickerId: 'edit_validupto_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
         { textId: 'edit_invdt', pickerId: 'edit_invdt_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
+        { textId: 'edit_loading_date', pickerId: 'edit_loading_date_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
+        { textId: 'edit_order_date', pickerId: 'edit_order_date_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
+        { textId: 'edit_expected_delivery_date', pickerId: 'edit_expected_delivery_date_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
         { textId: 'custom_license_valid', pickerId: 'custom_license_valid_picker', onAfterChange: () => {
           const el = document.getElementById('custom_license_valid');
           if (el && activeItem && activeItem.data) {
@@ -11103,6 +11642,27 @@
               textEl.dispatchEvent(new Event('input', { bubbles: true }));
               textEl.dispatchEvent(new Event('change', { bubbles: true }));
             }
+          }
+          if (typeof onAfterChange === 'function') onAfterChange();
+        });
+      });
+
+      const timePairs = [
+        { textId: 'edit_loading_time', pickerId: 'edit_loading_time_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
+      ];
+      timePairs.forEach(({ textId, pickerId, onAfterChange }) => {
+        const textEl = document.getElementById(textId);
+        const pickerEl = document.getElementById(pickerId);
+        if (!textEl || !pickerEl || pickerEl.dataset.hybridBound) return;
+        pickerEl.dataset.hybridBound = 'true';
+        pickerEl.addEventListener('mousedown', () => syncHybridTimePickerValueWeb(textId, pickerId));
+        pickerEl.addEventListener('focus', () => syncHybridTimePickerValueWeb(textId, pickerId));
+        pickerEl.addEventListener('change', () => {
+          if (pickerEl.value) {
+            const formatted = formatTimeHhMmWeb(pickerEl.value) || pickerEl.value;
+            textEl.value = formatted;
+            textEl.dispatchEvent(new Event('input', { bubbles: true }));
+            textEl.dispatchEvent(new Event('change', { bubbles: true }));
           }
           if (typeof onAfterChange === 'function') onAfterChange();
         });
@@ -11236,6 +11796,8 @@
 
       { id: 'edit_vehtype', tab: 'basic', tabLabel: 'Basic Details', label: 'Vehicle Type *', required: true },
 
+      { id: 'edit_shipment_no', tab: 'basic', tabLabel: 'Basic Details', label: 'Shipment No *', required: true },
+
       // Tab 2: Consignor / Consignee
 
       { id: 'edit_cngr', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Consignor Name *', required: true },
@@ -11245,6 +11807,8 @@
       { id: 'edit_cnge', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Consignee Name *', required: true },
 
       { id: 'edit_cngegst', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Consignee GSTIN', required: false },
+
+      { id: 'edit_reference', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Reference', required: false },
 
       // Tab 3: Cargo Details
 
@@ -11262,6 +11826,14 @@
 
       { id: 'edit_valgoods', tab: 'goods', tabLabel: 'Cargo Details', label: 'Declared Value', required: false },
 
+      { id: 'edit_loading_date', tab: 'goods', tabLabel: 'Cargo Details', label: 'Loading Date *', required: true },
+
+      { id: 'edit_loading_time', tab: 'goods', tabLabel: 'Cargo Details', label: 'Loading Time *', required: true },
+
+      { id: 'edit_order_no', tab: 'goods', tabLabel: 'Cargo Details', label: 'Order No *', required: true },
+
+      { id: 'edit_order_date', tab: 'goods', tabLabel: 'Cargo Details', label: 'Order Date *', required: true },
+
       // Tab 4: Other Details
 
       { id: 'edit_productcode', tab: 'other', tabLabel: 'Other Details', label: 'Product Code', required: false },
@@ -11276,7 +11848,11 @@
 
       { id: 'edit_grtype', tab: 'other', tabLabel: 'Other Details', label: 'GR Type', required: false },
 
-      { id: 'edit_oamount', tab: 'other', tabLabel: 'Other Details', label: 'Other Charges', required: false }
+      { id: 'edit_oamount', tab: 'other', tabLabel: 'Other Details', label: 'Other Charges', required: false },
+
+      { id: 'edit_expected_delivery_date', tab: 'other', tabLabel: 'Other Details', label: 'Expected Delivery Date', required: false },
+
+      { id: 'edit_transit_days', tab: 'other', tabLabel: 'Other Details', label: 'Transit Days', required: false }
 
     ];
 
@@ -11344,6 +11920,110 @@
 
 
 
+    let isPopulatingEditFormWeb = false;
+
+    function isStep2FieldInvalidOrEmptyWeb(cfg, el) {
+
+      if (!el) return true;
+
+      if (isFieldValueEmpty(el)) return true;
+
+      if (cfg && (cfg.id === 'edit_loading_date' || cfg.id === 'edit_order_date')) {
+
+        return !parseValidDateObjWeb(el.value);
+
+      }
+
+      if (cfg && cfg.id === 'edit_loading_time') {
+
+        return !parseTimeHmWeb(el.value);
+
+      }
+
+      return false;
+
+    }
+
+    function updateStep2FieldHighlightByIdWeb(id) {
+
+      const cfg = STEP2_INPUT_CONFIG.find(c => c.id === id);
+
+      const el = document.getElementById(id);
+
+      if (!el) return;
+
+      if (cfg && cfg.required && isStep2FieldInvalidOrEmptyWeb(cfg, el)) {
+
+        applyRedFieldHighlight(el);
+
+      } else {
+
+        removeRedFieldHighlight(el);
+
+      }
+
+    }
+
+    function recomputeAutoFieldsOnEditFormWeb(source) {
+
+      if (isPopulatingEditFormWeb) return;
+
+      const grdtEl = document.getElementById('edit_grdt');
+
+      const validUptoEl = document.getElementById('edit_validupto');
+
+      const loadingEl = document.getElementById('edit_loading_date');
+
+      const transitEl = document.getElementById('edit_transit_days');
+
+      const expEl = document.getElementById('edit_expected_delivery_date');
+
+      const validGrdt = formatValidDdMmYyyyWeb(grdtEl ? grdtEl.value : '');
+
+      const validEwb = formatValidDdMmYyyyWeb(validUptoEl ? validUptoEl.value : '');
+
+      if (source === 'grdt' && loadingEl && loadingEl.dataset.manualOverride !== 'true') {
+
+        loadingEl.value = validGrdt;
+
+        updateStep2FieldHighlightByIdWeb('edit_loading_date');
+
+      }
+
+      if ((source === 'grdt' || source === 'validupto') && transitEl && transitEl.dataset.manualOverride !== 'true') {
+
+        const d1 = parseValidDateObjWeb(validGrdt);
+
+        const d2 = parseValidDateObjWeb(validEwb);
+
+        if (d1 && d2) {
+
+          const diffDays = Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
+
+          if (diffDays >= 0) {
+
+            transitEl.value = String(diffDays);
+
+          }
+
+        }
+
+      }
+
+      if (expEl && expEl.dataset.manualOverride !== 'true') {
+
+        const loadingValid = formatValidDdMmYyyyWeb(loadingEl ? loadingEl.value : '');
+
+        const baseDt = loadingValid || validGrdt;
+
+        const tdVal = transitEl ? transitEl.value.trim() : '';
+
+        expEl.value = addDaysToDdMmYyyyWeb(baseDt, tdVal);
+
+      }
+
+    }
+
     // Highlight ONLY missing or invalid mandatory fields in red. Optional fields must never appear red.
 
     function highlightEmptyFieldsStep2() {
@@ -11354,7 +12034,7 @@
 
         if (!el) return;
 
-        if (cfg.required && isFieldValueEmpty(el)) {
+        if (cfg.required && isStep2FieldInvalidOrEmptyWeb(cfg, el)) {
 
           applyRedFieldHighlight(el);
 
@@ -11453,7 +12133,7 @@
 
           if (cfg.required) {
 
-            if (isFieldValueEmpty(el)) {
+            if (isStep2FieldInvalidOrEmptyWeb(cfg, el)) {
 
               applyRedFieldHighlight(el);
 
@@ -11477,6 +12157,30 @@
 
         el.addEventListener('change', updateHighlight);
 
+      });
+
+      const expBindings = [
+        { id: 'edit_loading_date', source: 'loading_date', manual: true },
+        { id: 'edit_transit_days', source: 'transit_days', manual: true },
+        { id: 'edit_expected_delivery_date', source: 'expected_delivery', manual: true },
+        { id: 'edit_grdt', source: 'grdt', manual: false },
+        { id: 'edit_validupto', source: 'validupto', manual: false },
+      ];
+      expBindings.forEach(cfg => {
+        const el = document.getElementById(cfg.id);
+        if (!el || el.dataset.expDelivBound) return;
+        el.dataset.expDelivBound = 'true';
+        const handler = () => {
+          if (isPopulatingEditFormWeb) return;
+          if (cfg.manual) {
+            el.dataset.manualOverride = 'true';
+          }
+          if (cfg.source !== 'expected_delivery') {
+            recomputeAutoFieldsOnEditFormWeb(cfg.source);
+          }
+        };
+        el.addEventListener('input', handler);
+        el.addEventListener('change', handler);
       });
 
 
@@ -11561,7 +12265,7 @@
 
         const el = document.getElementById(cfg.id);
 
-        if (el && isFieldValueEmpty(el)) {
+        if (el && isStep2FieldInvalidOrEmptyWeb(cfg, el)) {
 
           emptyList.push({ ...cfg, screen: 'step2', element: el });
 
@@ -11802,6 +12506,8 @@
 
       setVal('edit_vehtype', d['Vehicle Type *'] || d['VehicleTypeName'] || d['Vehicle Type'] || d['vehtype'] || '');
 
+      setVal('edit_shipment_no', d['ShipmentNo'] ?? d['Shipment No'] ?? d['shipment_no'] ?? d['shipmentno'] ?? '');
+
 
 
       // Tab 2: Consignor / Consignee with Party GST Auto-lookup
@@ -11840,6 +12546,8 @@
 
       setVal('edit_cngegst', cngeGstVal);
 
+      setVal('edit_reference', d['Reference'] ?? d['reference'] ?? d['Ref'] ?? d['ref_no'] ?? '');
+
 
 
       // Tab 3: Cargo Details (Leave raw OCR Goods blank if unmatched in GoodsMaster, but ALWAYS preserve manually entered Goods)
@@ -11871,6 +12579,21 @@
 
       setVal('edit_valgoods', d['valgoods'] || '');
 
+      isPopulatingEditFormWeb = true;
+      try {
+        const loadingEl = document.getElementById('edit_loading_date');
+        const resolvedLoadingDate = resolveLoadingStartDateWeb(d);
+        setVal('edit_loading_date', resolvedLoadingDate);
+        if (loadingEl) {
+          loadingEl.dataset.manualOverride = String(d['_loading_date_manual'] || '') === 'true' ? 'true' : '';
+        }
+
+        const rawLoadingTime = d['LoadingTime'] ?? d['Loading Time'] ?? d['loading_time'] ?? d['loadingtime'] ?? '';
+        setVal('edit_loading_time', formatTimeHhMmWeb(rawLoadingTime) || (rawLoadingTime ? String(rawLoadingTime).trim() : ''));
+
+        setVal('edit_order_no', d['OrderNo'] ?? d['Order No'] ?? d['order_no'] ?? d['orderno'] ?? '');
+        setVal('edit_order_date', formatValidDdMmYyyyWeb(d['OrderDate'] ?? d['Order Date'] ?? d['order_date'] ?? d['orderdate'] ?? d['orderdt'] ?? ''));
+
 
 
       // Tab 4: Other Details (Additional Details only)
@@ -11890,6 +12613,27 @@
       setVal('edit_grtype', d['grtype(Don’t know)'] || d['grtype'] || '');
 
       setVal('edit_oamount', d['oamount'] || d['Other Charges'] || d['other_amount'] || d['other charges'] || d['hamali'] || '');
+
+        const transitEl = document.getElementById('edit_transit_days');
+        const resolvedTransitDays = computeTransitDaysFromGrAndEwbWeb(d);
+        setVal('edit_transit_days', resolvedTransitDays);
+        if (transitEl) {
+          transitEl.dataset.manualOverride = String(d['_transit_days_manual'] || '') === 'true' ? 'true' : '';
+        }
+
+        const expEl = document.getElementById('edit_expected_delivery_date');
+        const resolvedExpDeliv = computeExpectedDeliveryDateWeb(d);
+        setVal('edit_expected_delivery_date', resolvedExpDeliv);
+        if (expEl) {
+          expEl.dataset.manualOverride = String(d['_expected_delivery_manual'] || '') === 'true' ? 'true' : '';
+        }
+      } finally {
+        isPopulatingEditFormWeb = false;
+      }
+
+      if (typeof initHybridDatePickersWeb === 'function') {
+        initHybridDatePickersWeb();
+      }
 
 
 
@@ -13112,6 +13856,14 @@
       d['Vehicle Type'] = vehTypeVal;
       d['vehtype'] = vehTypeVal;
 
+      const shipEl = document.getElementById('edit_shipment_no');
+      if (shipEl) {
+        const shipVal = shipEl.value.trim();
+        d['ShipmentNo'] = shipVal;
+        d['Shipment No'] = shipVal;
+        d['shipment_no'] = shipVal;
+      }
+
 
 
       d['cngr *'] = document.getElementById('edit_cngr').value.trim();
@@ -13125,6 +13877,13 @@
       const cngegstEl = document.getElementById('edit_cngegst');
 
       if (cngegstEl) d['cngegstno *'] = cngegstEl.value.trim();
+
+      const refEl = document.getElementById('edit_reference');
+      if (refEl) {
+        const refVal = refEl.value.trim();
+        d['Reference'] = refVal;
+        d['reference'] = refVal;
+      }
 
 
 
@@ -13195,6 +13954,74 @@
       d['grtype(Don’t know)'] = document.getElementById('edit_grtype').value.trim();
 
       d['oamount'] = document.getElementById('edit_oamount').value.trim();
+
+      const loadingDtEl = document.getElementById('edit_loading_date');
+      if (loadingDtEl) {
+        const rawLd = loadingDtEl.value.trim();
+        const finalLd = formatValidDdMmYyyyWeb(rawLd) || rawLd;
+        d['LoadingStartDate'] = finalLd;
+        d['Loading Start date *'] = finalLd;
+        d['loading_start_date'] = finalLd;
+        if (loadingDtEl.dataset.manualOverride === 'true') {
+          d['_loading_date_manual'] = 'true';
+        } else {
+          delete d['_loading_date_manual'];
+        }
+      }
+
+      const loadingTmEl = document.getElementById('edit_loading_time');
+      if (loadingTmEl) {
+        const rawLt = loadingTmEl.value.trim();
+        const finalLt = formatTimeHhMmWeb(rawLt) || rawLt;
+        d['LoadingTime'] = finalLt;
+        d['Loading Time'] = finalLt;
+        d['loading_time'] = finalLt;
+      }
+
+      const orderNoEl = document.getElementById('edit_order_no');
+      if (orderNoEl) {
+        const ordNoVal = orderNoEl.value.trim();
+        d['OrderNo'] = ordNoVal;
+        d['Order No'] = ordNoVal;
+        d['order_no'] = ordNoVal;
+      }
+
+      const orderDtEl = document.getElementById('edit_order_date');
+      if (orderDtEl) {
+        const rawOd = orderDtEl.value.trim();
+        const finalOd = formatValidDdMmYyyyWeb(rawOd) || rawOd;
+        d['OrderDate'] = finalOd;
+        d['Order Date'] = finalOd;
+        d['order_date'] = finalOd;
+        d['orderdt'] = finalOd;
+      }
+
+      const transitDaysEl = document.getElementById('edit_transit_days');
+      if (transitDaysEl) {
+        const tdVal = transitDaysEl.value.trim();
+        d['TransitDays'] = tdVal;
+        d['Transit Days'] = tdVal;
+        d['transit_days'] = tdVal;
+        if (transitDaysEl.dataset.manualOverride === 'true') {
+          d['_transit_days_manual'] = 'true';
+        } else {
+          delete d['_transit_days_manual'];
+        }
+      }
+
+      const expDelivEl = document.getElementById('edit_expected_delivery_date');
+      if (expDelivEl) {
+        const rawEd = expDelivEl.value.trim();
+        const finalEd = formatValidDdMmYyyyWeb(rawEd) || rawEd;
+        d['ExpectedDeliveryDate'] = finalEd;
+        d['Expected Delivery Date'] = finalEd;
+        d['expected_delivery_date'] = finalEd;
+        if (expDelivEl.dataset.manualOverride === 'true') {
+          d['_expected_delivery_manual'] = 'true';
+        } else {
+          delete d['_expected_delivery_manual'];
+        }
+      }
 
     }
 
@@ -17108,7 +17935,13 @@
 
         lower.includes('date') ||
 
+        lower.includes('time') ||
+
         lower.includes('stockdt') ||
+
+        lower.includes('shipment') ||
+
+        lower.includes('orderno') ||
 
         lower.includes('vehicle') ||
 
@@ -17274,7 +18107,7 @@
 
         }
 
-        if (l.includes('date') || l.includes('grdt') || l.includes('vehicle') || l.includes('branch') || l.includes('eway')) {
+        if (l.includes('date') || l.includes('time') || l.includes('grdt') || l.includes('vehicle') || l.includes('branch') || l.includes('eway') || l.includes('shipment') || l.includes('order')) {
 
           return 125;
 
@@ -19281,7 +20114,12 @@
 
 
 
-      // Sheet 1: gr_bnf_49 (Clean business data only for user download)
+      // Sheet 1: gr_bnf_58 (Clean business data only for user download)
+
+      const DATE_COL_SET_WEB = new Set([
+        'grdate', 'drivingvalidupto', 'loadingstartdate', 'ewaybilldate',
+        'validupto', 'invoiedate', 'expecteddeliverydate', 'orderdate'
+      ]);
 
       const s1Rows = verifiedOnly.map(item => {
 
@@ -19290,6 +20128,31 @@
       });
 
       const ws1 = XLSX.utils.aoa_to_sheet([BNF_49_COLUMNS, ...s1Rows]);
+
+      // Apply native Excel DateTime serials (dd-mm-yyyy) and Time serials (hh:mm) on Sheet 1
+      for (let rIdx = 0; rIdx < verifiedOnly.length; rIdx++) {
+        const rowNum = rIdx + 1;
+        for (let cIdx = 0; cIdx < BNF_49_COLUMNS.length; cIdx++) {
+          const header = BNF_49_COLUMNS[cIdx];
+          const cleanH = header.toLowerCase().replace(/[^a-z0-9]/g, '');
+          const rawVal = s1Rows[rIdx][cIdx];
+          if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') continue;
+          const cellRef = XLSX.utils.encode_cell({ r: rowNum, c: cIdx });
+          if (DATE_COL_SET_WEB.has(cleanH)) {
+            const dt = parseValidDateObjWeb(rawVal);
+            if (dt) {
+              const excelSerial = (Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate()) - Date.UTC(1899, 11, 30)) / 86400000;
+              ws1[cellRef] = { t: 'n', v: excelSerial, z: 'dd-mm-yyyy' };
+            }
+          } else if (cleanH === 'loadingtime') {
+            const tm = parseTimeHmWeb(rawVal);
+            if (tm) {
+              const timeSerial = (tm.hour * 3600 + tm.minute * 60) / 86400;
+              ws1[cellRef] = { t: 'n', v: timeSerial, z: 'hh:mm' };
+            }
+          }
+        }
+      }
 
 
 
@@ -19525,11 +20388,11 @@
 
       const elTitle = document.getElementById('s9_snapshot_table_title');
 
-      if (elTitle) elTitle.innerText = `Snapshot Preview (All ${totalCount} Consignments • All 52 Excel Columns):`;
+      if (elTitle) elTitle.innerText = `Snapshot Preview (All ${totalCount} Consignments • All 58 Excel Columns):`;
 
 
 
-      // Render Table Header with # and all 52 BNF columns in exact Excel order (Plain Headers)
+      // Render Table Header with # and all 58 BNF columns in exact Excel order (Plain Headers)
 
       const theadRow = document.getElementById('s9SnapshotTheadRow');
 

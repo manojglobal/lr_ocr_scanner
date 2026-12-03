@@ -312,6 +312,12 @@ class DocumentSchema {
       DocumentField(key: 'invoiedt', displayName: 'invoiedt', aliases: ['invoiedt', 'invoice date']),
       DocumentField(key: 'valgoods', displayName: 'valgoods', aliases: ['valgoods', 'declared value']),
       DocumentField(key: 'viaborder', displayName: 'viaborder', aliases: ['viaborder']),
+      DocumentField(key: 'ExpectedDeliveryDate', displayName: 'ExpectedDeliveryDate', aliases: ['expecteddeliverydate', 'expected delivery date', 'expected_delivery_date']),
+      DocumentField(key: 'Reference', displayName: 'Reference', aliases: ['reference', 'ref', 'ref_no']),
+      DocumentField(key: 'ShipmentNo', displayName: 'ShipmentNo', aliases: ['shipmentno', 'shipment no', 'shipment_no']),
+      DocumentField(key: 'OrderNo', displayName: 'OrderNo', aliases: ['orderno', 'order no', 'order_no']),
+      DocumentField(key: 'OrderDate', displayName: 'OrderDate', aliases: ['orderdate', 'order date', 'order_date', 'orderdt']),
+      DocumentField(key: 'LoadingTime', displayName: 'LoadingTime', aliases: ['loadingtime', 'loading time', 'loading_time']),
     ],
   );
 

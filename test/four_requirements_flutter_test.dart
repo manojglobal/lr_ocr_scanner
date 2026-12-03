@@ -121,20 +121,179 @@ void main() {
       expect(find.text('14-10-2026'), findsOneWidget);
     });
 
-    test('E-Way Bill Date, PickupPoint and DeliveryPoint are included in 52-column GTInfiniti Excel schema', () {
-      // 52-column canonical headers
-      expect(ExcelService.lrFormat52Headers.length, equals(52));
-      expect(ExcelService.lrFormat49Headers.length, equals(52));
-      expect(ExcelService.lrFormat52Headers.contains('PickupPoint'), isTrue);
-      expect(ExcelService.lrFormat52Headers.contains('DeliveryPoint'), isTrue);
-      expect(ExcelService.lrFormat52Headers.contains('EwayBillDate'), isTrue);
+    test('E-Way Bill Date, PickupPoint, DeliveryPoint and 6 new BA-BF columns form exact 58-column GTInfiniti Excel schema', () {
+      // 58-column canonical headers (without duplicating LoadingStartDate or TransitDays)
+      expect(ExcelService.lrFormat58Headers.length, equals(58));
+      expect(ExcelService.lrFormat52Headers.length, equals(58));
+      expect(ExcelService.lrFormat49Headers.length, equals(58));
+      expect(ExcelService.lrFormat58Headers.where((h) => h == 'LoadingStartDate').length, equals(1));
+      expect(ExcelService.lrFormat58Headers.where((h) => h == 'TransitDays').length, equals(1));
+      expect(ExcelService.lrFormat58Headers.contains('PickupPoint'), isTrue);
+      expect(ExcelService.lrFormat58Headers.contains('DeliveryPoint'), isTrue);
+      expect(ExcelService.lrFormat58Headers.contains('EwayBillDate'), isTrue);
+      expect(
+        ExcelService.lrFormat58Headers.sublist(52),
+        equals([
+          'ExpectedDeliveryDate',
+          'Reference',
+          'ShipmentNo',
+          'OrderNo',
+          'OrderDate',
+          'LoadingTime',
+        ]),
+      );
 
       // grBnf schema headers
-      expect(DocumentSchema.grBnf.fields.length, equals(52));
+      expect(DocumentSchema.grBnf.fields.length, equals(58));
       final grBnfKeys = DocumentSchema.grBnf.fields.map((f) => f.key).toList();
       expect(grBnfKeys.contains('PickupPoint'), isTrue);
       expect(grBnfKeys.contains('DeliveryPoint'), isTrue);
       expect(grBnfKeys.contains('EwayBillDate'), isTrue);
+      expect(
+        grBnfKeys.sublist(52),
+        equals([
+          'ExpectedDeliveryDate',
+          'Reference',
+          'ShipmentNo',
+          'OrderNo',
+          'OrderDate',
+          'LoadingTime',
+        ]),
+      );
+    });
+
+    test('LoadingStartDate, TransitDays, ExpectedDeliveryDate auto-calc and manual override logic', () {
+      // 1. GrDate fallback when LoadingStartDate not explicitly set, and blank when GrDate invalid
+      final invalidDateItem = BatchItem(
+        id: 'ld-invalid',
+        fileName: 'a.jpg',
+        imagePath: '/tmp/a.jpg',
+        createdAt: DateTime.now(),
+        record: {'grdt *': 'invalid-date'},
+      );
+      expect(invalidDateItem.resolveField('Loading Start date *'), equals(''));
+
+      // 2. LoadingDate + TransitDays -> ExpectedDeliveryDate auto-calc
+      final autoCalcItem = BatchItem(
+        id: 'exp-auto',
+        fileName: 'b.jpg',
+        imagePath: '/tmp/b.jpg',
+        createdAt: DateTime.now(),
+        record: {
+          'grdt *': '10-10-2026',
+          'Loading Start date *': '12-10-2026',
+          'Valid Upto': '19-10-2026', // GrDate -> ValidUpto = 9 days
+        },
+      );
+      expect(autoCalcItem.resolveField('Transit Days'), equals('9'));
+      expect(autoCalcItem.resolveField('ExpectedDeliveryDate'), equals('21-10-2026'));
+
+      // 3. Fallback base date to GrDate when LoadingDate is manually cleared
+      final baseFallbackItem = BatchItem(
+        id: 'exp-base-grdt',
+        fileName: 'c.jpg',
+        imagePath: '/tmp/c.jpg',
+        createdAt: DateTime.now(),
+        record: {
+          'grdt *': '10-10-2026',
+          'Loading Start date *': '',
+          '_loading_date_manual': 'true',
+          'Transit Days': '5',
+          '_transit_days_manual': 'true',
+        },
+      );
+      expect(baseFallbackItem.resolveField('Loading Start date *'), equals(''));
+      expect(baseFallbackItem.resolveField('ExpectedDeliveryDate'), equals('15-10-2026'));
+
+      // 4. Manual ExpectedDeliveryDate override preserved and does NOT overwrite TransitDays
+      final manualExpItem = BatchItem(
+        id: 'exp-manual',
+        fileName: 'd.jpg',
+        imagePath: '/tmp/d.jpg',
+        createdAt: DateTime.now(),
+        record: {
+          'grdt *': '10-10-2026',
+          'Loading Start date *': '12-10-2026',
+          'Transit Days': '6',
+          '_transit_days_manual': 'true',
+          'ExpectedDeliveryDate': '30-10-2026',
+          '_expected_delivery_manual': 'true',
+        },
+      );
+      expect(manualExpItem.resolveField('ExpectedDeliveryDate'), equals('30-10-2026'));
+      expect(manualExpItem.resolveField('Transit Days'), equals('6'));
+    });
+
+    testWidgets('EditBiltyScreen displays ShipmentNo, Reference, paired Loading Date/Time and Order No/Date rows, and auto-calculating Expected Delivery Date', (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+      addTearDown(() => tester.view.resetDevicePixelRatio());
+
+      final controller = BatchProcessingController(useGeminiBackend: false);
+      addTearDown(controller.dispose);
+
+      final item = BatchItem(
+        id: 'ui-58-1',
+        fileName: 'ui58.jpg',
+        imagePath: '/tmp/ui58.jpg',
+        createdAt: DateTime.now(),
+        record: {
+          'grno (*)': 'LR-5801',
+          'grdt *': '10-10-2026',
+          'Valid Upto': '14-10-2026',
+          'ShipmentNo': 'SHP-5801',
+          'Reference': 'REF-5801',
+          'OrderNo': 'ORD-5801',
+          'OrderDate': '09-10-2026',
+          'Loading Start date *': '12-10-2026',
+          'LoadingTime': '14:30',
+        },
+      );
+
+      // Tab 0: Basic Details -> Shipment No *
+      await tester.pumpWidget(
+        MaterialApp(home: EditBiltyScreen(item: item, controller: controller, initialTab: 0)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('field_ShipmentNo')), findsOneWidget);
+
+      // Switch to Tab 1: Consignor / Consignee -> Reference
+      await tester.tap(find.text('Consignor / Consignee'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('field_Reference')), findsOneWidget);
+
+      // Switch to Tab 2: Cargo Details -> Paired rows & pickers
+      await tester.tap(find.text('Cargo Details'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('row_loading_date_time')), findsOneWidget);
+      expect(find.byKey(const Key('row_order_no_date')), findsOneWidget);
+      expect(find.byKey(const Key('date_picker_btn_Loading Start date *')), findsOneWidget);
+      expect(find.byKey(const Key('time_picker_btn_LoadingTime')), findsOneWidget);
+      expect(find.byKey(const Key('date_picker_btn_OrderDate')), findsOneWidget);
+
+      // Switch to Tab 3: Other Details -> Expected Delivery Date & Transit Days auto-calc + manual override
+      await tester.tap(find.text('Other Details'));
+      await tester.pumpAndSettle();
+      final expField = tester.widget<TextField>(find.byKey(const Key('field_ExpectedDeliveryDate')));
+      final tdField = tester.widget<TextField>(find.byKey(const Key('field_Transit Days')));
+      expect(tdField.controller?.text, equals('4'));
+      expect(expField.controller?.text, equals('16-10-2026'));
+
+      // Change Transit Days to 7 -> recalculates Expected Delivery Date
+      await tester.enterText(find.byKey(const Key('field_Transit Days')), '7');
+      await tester.pumpAndSettle();
+      expect(expField.controller?.text, equals('19-10-2026'));
+
+      // Manually edit Expected Delivery Date -> preserved without changing Transit Days
+      await tester.enterText(find.byKey(const Key('field_ExpectedDeliveryDate')), '28-10-2026');
+      await tester.pumpAndSettle();
+      expect(tdField.controller?.text, equals('7'));
+
+      // Subsequent Transit Days change must NOT overwrite manually edited Expected Delivery Date
+      await tester.enterText(find.byKey(const Key('field_Transit Days')), '10');
+      await tester.pumpAndSettle();
+      expect(expField.controller?.text, equals('28-10-2026'));
     });
   });
 }

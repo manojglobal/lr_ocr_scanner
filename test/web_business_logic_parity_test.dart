@@ -373,7 +373,13 @@ BatchItem _makeVerifiedItem({
 }) {
   final rec = <String, String>{};
   for (final k in BatchItem.mandatoryKeys) {
-    rec[k] = 'VAL-$k';
+    if (k == 'Loading Start date *' || k == 'OrderDate' || k == 'grdt *' || k == 'Valid Up to *') {
+      rec[k] = '24/11/2026';
+    } else if (k == 'LoadingTime') {
+      rec[k] = '09:30';
+    } else {
+      rec[k] = 'VAL-$k';
+    }
   }
   rec['grno (*)'] = lrNo;
   rec['LR No *'] = lrNo;

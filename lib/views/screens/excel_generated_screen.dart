@@ -96,7 +96,7 @@ class ExcelGeneratedScreen extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               const Text(
-                'The consolidated 52-column BNF Excel document is ready for download.',
+                'The consolidated 58-column BNF Excel document is ready for download.',
                 style: TextStyle(fontSize: 12, color: Colors.grey),
                 textAlign: TextAlign.center,
               ),
@@ -164,7 +164,7 @@ class ExcelGeneratedScreen extends StatelessWidget {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 Text(
-                                  '$totalLrs Consignments • 52 Columns Clean BNF Format',
+                                  '$totalLrs Consignments • 58 Columns Clean BNF Format',
                                   style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
                                 ),
                               ],
@@ -603,7 +603,7 @@ class ExcelGeneratedScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
-                      child: _buildSnapshotMetaItem('Schema Format', 'Clean BNF (All 52 Columns)'),
+                      child: _buildSnapshotMetaItem('Schema Format', 'Clean BNF (All 58 Columns)'),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -641,7 +641,7 @@ class ExcelGeneratedScreen extends StatelessWidget {
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: const Text(
-                    '52 COLUMNS',
+                    '58 COLUMNS',
                     style: TextStyle(
                       fontSize: 9,
                       fontWeight: FontWeight.bold,

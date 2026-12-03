@@ -1658,9 +1658,23 @@ bool _duplicateNoticePending = false;
     }
 
     // 8. Standardize date fields strictly to DD-MM-YYYY
-    for (final dk in ['grdt', 'grdt *', 'stockdt', 'Loading Start date *', 'invoiedt', 'Valid Up to *', 'EwayBillDate', 'ewaybilldt']) {
+    for (final dk in ['grdt', 'grdt *', 'stockdt', 'invoiedt', 'Valid Up to *', 'EwayBillDate', 'ewaybilldt', 'OrderDate', 'Order Date', 'ExpectedDeliveryDate', 'Expected Delivery Date']) {
       if ((data[dk] ?? '').trim().isNotEmpty) {
         data[dk] = ExcelService.formatToDdMmYyyy(data[dk]);
+      }
+    }
+    if (data.containsKey('Loading Start date *') || data.containsKey('LoadingStartDate') || data.containsKey('Loading Date')) {
+      final rawLd = data['LoadingStartDate'] ?? data['Loading Start date *'] ?? data['Loading Date'] ?? '';
+      final cleanLd = BatchItem.sanitizeDate(rawLd);
+      data['Loading Start date *'] = cleanLd;
+      data['LoadingStartDate'] = cleanLd;
+    }
+    if (data.containsKey('LoadingTime') || data.containsKey('Loading Time') || data.containsKey('loading_time')) {
+      final rawLt = data['LoadingTime'] ?? data['Loading Time'] ?? data['loading_time'] ?? '';
+      final cleanLt = BatchItem.formatTimeHhMm(rawLt);
+      if (cleanLt.isNotEmpty) {
+        data['LoadingTime'] = cleanLt;
+        data['Loading Time'] = cleanLt;
       }
     }
     if (data.containsKey('Valid Upto') || data.containsKey('ValidUpto') || data.containsKey('validupto')) {
@@ -1676,6 +1690,23 @@ bool _duplicateNoticePending = false;
     if ((data['ewaybilldt'] ?? data['EwayBillDate'] ?? '').trim().isEmpty && grdtFmt.isNotEmpty) {
       data['ewaybilldt'] = grdtFmt;
       data['EwayBillDate'] = grdtFmt;
+    }
+    if ((data['LoadingStartDate'] ?? data['Loading Start date *'] ?? '').trim().isEmpty) {
+      final validGrdt = BatchItem.sanitizeDate(grdtFmt);
+      if (validGrdt.isNotEmpty) {
+        data['LoadingStartDate'] = validGrdt;
+        data['Loading Start date *'] = validGrdt;
+      }
+    }
+    final tdResolved = BatchItem.resolveTransitDays(data);
+    if (tdResolved.isNotEmpty) {
+      data['TransitDays'] = tdResolved;
+      data['Transit Days'] = tdResolved;
+    }
+    final expDelivResolved = BatchItem.resolveExpectedDeliveryDate(data);
+    if (expDelivResolved.isNotEmpty) {
+      data['ExpectedDeliveryDate'] = expDelivResolved;
+      data['Expected Delivery Date'] = expDelivResolved;
     }
     if ((data['PickupPoint'] ?? data['pickup_point'] ?? '').trim().isEmpty && rawOrg.isNotEmpty) {
       data['PickupPoint'] = rawOrg;

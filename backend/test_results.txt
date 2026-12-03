@@ -1,0 +1,16 @@
+============================================================
+RUNNING 15-PAGE LIMIT AND OCR VALIDATION TEST SUITE
+============================================================
+✓ Test 1 Passed: 16-page PDF -> Rejected with 422 PAGE_LIMIT_EXCEEDED & Page Limit Exceeded popup modal payload
+✓ Test 2 Passed: Two PDFs (10 + 6 pages = 16) -> Rejected with 422 PAGE_LIMIT_EXCEEDED
+✓ Test 3 Passed: Mixed PDF (10 pages) + 6 images = 16 pages -> Rejected with 422 PAGE_LIMIT_EXCEEDED
+✓ Test 4 Passed: 16 images -> Rejected with 422 PAGE_LIMIT_EXCEEDED
+✓ Test 5 Passed: Different LR numbers across files -> Rejected with 422 MULTIPLE_LRS
+✓ Test 6 Passed: 5-page PDF -> Exact page count is 5 <= 15 (Accept)
+✓ Test 7 Passed: 15-page PDF -> Exact page count is 15 <= 15 (Accept)
+✓ Test 8 Passed: Two PDFs (8 + 7 pages) -> Exact combined count is 15 <= 15 (Accept)
+✓ Test 9 Passed: 15 individual images -> Exact combined count is 15 <= 15 (Accept)
+✓ Test 10 Passed: /api/assemble-pdf with 16 images -> Rejected with 422 PAGE_LIMIT_EXCEEDED
+============================================================
+ALL 10 TESTS PASSED SUCCESSFULLY WITH 100% SUCCESS!
+============================================================

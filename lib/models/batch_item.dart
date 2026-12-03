@@ -123,13 +123,14 @@ class BatchItem {
     return ExtractionStatus.partial;
   }
 
-  /// 15 Mandatory BNF fields matching Web getLrMandatoryStatus()
+  /// 19 Mandatory BNF fields matching Web getLrMandatoryStatus()
   static const List<String> mandatoryKeys = [
     'grno (*)',
     'grdt *',
     'Customer Name *',
     'Vehicle No *',
     'Vehicle Type *',
+    'ShipmentNo',
     'cngr *',
     'cnge *',
     'cngrgstno *',
@@ -139,6 +140,9 @@ class BatchItem {
     'Liscense No *',
     'Valid Up to *',
     'Loading Start date *',
+    'LoadingTime',
+    'OrderNo',
+    'OrderDate',
     'freight  *',
   ];
 
@@ -148,6 +152,7 @@ class BatchItem {
     'Customer Name *': 'Customer Name *',
     'Vehicle No *': 'Vehicle No. *',
     'Vehicle Type *': 'Vehicle Type *',
+    'ShipmentNo': 'Shipment No *',
     'cngr *': 'Consignor Name *',
     'cnge *': 'Consignee Name *',
     'cngrgstno *': 'Consignor GSTIN *',
@@ -156,10 +161,143 @@ class BatchItem {
     'Mobile no   *': 'Mobile No *',
     'Liscense No *': 'License No *',
     'Valid Up to *': 'Valid Up to *',
-    'Loading Start date *': 'Loading Start Date *',
+    'Loading Start date *': 'Loading Date *',
+    'LoadingTime': 'Loading Time *',
+    'OrderNo': 'Order No *',
+    'OrderDate': 'Order Date *',
     'freight  *': 'Freight Charge *',
   };
   static String getMandatoryLabel(String key) => mandatoryLabels[key] ?? key;
+
+  static String sanitizeDate(String? val) => sanitizeEwbValidUpto(val);
+
+  static DateTime? parseValidDate(String? val) {
+    final norm = sanitizeDate(val);
+    if (norm.isEmpty) return null;
+    final parts = norm.split('-');
+    if (parts.length != 3) return null;
+    final d = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    final y = int.tryParse(parts[2]);
+    if (d == null || m == null || y == null) return null;
+    return DateTime(y, m, d);
+  }
+
+  static ({int hour, int minute})? parseTimeHm(String? val) {
+    if (val == null) return null;
+    final s = val.trim();
+    if (s.isEmpty) return null;
+    final low = s.toLowerCase();
+    if (const {'none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'}.contains(low)) {
+      return null;
+    }
+    final m12 = RegExp(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])$').firstMatch(s);
+    if (m12 != null) {
+      var h = int.tryParse(m12.group(1)!);
+      final min = int.tryParse(m12.group(2)!);
+      final ap = m12.group(4)!.toLowerCase();
+      if (h == null || min == null || h < 1 || h > 12 || min < 0 || min > 59) return null;
+      if (ap == 'pm' && h != 12) h += 12;
+      if (ap == 'am' && h == 12) h = 0;
+      return (hour: h, minute: min);
+    }
+    final m24 = RegExp(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?$').firstMatch(s);
+    if (m24 != null) {
+      final h = int.tryParse(m24.group(1)!);
+      final min = int.tryParse(m24.group(2)!);
+      if (h == null || min == null || h < 0 || h > 23 || min < 0 || min > 59) return null;
+      return (hour: h, minute: min);
+    }
+    return null;
+  }
+
+  static String formatTimeHhMm(String? val) {
+    final parsed = parseTimeHm(val);
+    if (parsed == null) return '';
+    return '${parsed.hour.toString().padLeft(2, '0')}:${parsed.minute.toString().padLeft(2, '0')}';
+  }
+
+  static String resolveLoadingStartDate(Map<String, String> rec) {
+    if (rec['_loading_date_manual'] == 'true') {
+      final raw = rec['LoadingStartDate'] ??
+          rec['Loading Start date *'] ??
+          rec['Loading Start Date *'] ??
+          rec['Loading Date'] ??
+          rec['loading_start_date'] ??
+          '';
+      return sanitizeDate(raw);
+    }
+    for (final k in ['LoadingStartDate', 'Loading Start date *', 'Loading Start Date *', 'Loading Date', 'loading_start_date']) {
+      final raw = rec[k];
+      if (raw != null && raw.trim().isNotEmpty) {
+        final clean = sanitizeDate(raw);
+        if (clean.isNotEmpty) return clean;
+      }
+    }
+    for (final k in ['GrDate', 'grdt *', 'grdt', 'stockdt ', 'stockdt', 'date']) {
+      final raw = rec[k];
+      if (raw != null && raw.trim().isNotEmpty) {
+        final clean = sanitizeDate(raw);
+        if (clean.isNotEmpty) return clean;
+      }
+    }
+    return '';
+  }
+
+  static String resolveTransitDays(Map<String, String> rec) {
+    if (rec['_transit_days_manual'] == 'true') {
+      for (final a in ['TransitDays', 'Transit Days', 'transit days', 'transit_days']) {
+        final v = rec[a];
+        if (v != null && v.trim().isNotEmpty) return v.trim();
+      }
+      return '';
+    }
+    final startStr = rec['GrDate'] ?? rec['grdt *'] ?? rec['grdt'] ?? rec['stockdt'] ?? rec['stockdt '] ?? '';
+    final rawEndStr = rec['ValidUpto'] ?? rec['Valid Upto'] ?? rec['validupto'] ?? rec['ewb valid upto'] ?? rec['ewb_valid_upto'] ?? '';
+    final endStr = sanitizeEwbValidUpto(rawEndStr);
+    if (startStr.isNotEmpty && endStr.isNotEmpty) {
+      final d1 = parseValidDate(startStr) ?? _parseDdMmYyyy(startStr);
+      final d2 = parseValidDate(endStr) ?? _parseDdMmYyyy(endStr);
+      if (d1 != null && d2 != null) {
+        final diff = d2.difference(d1).inDays;
+        if (diff >= 0) return diff.toString();
+      }
+    }
+    for (final a in ['TransitDays', 'Transit Days', 'transit days', 'transit_days']) {
+      final v = rec[a];
+      if (v != null && v.trim().isNotEmpty) return v.trim();
+    }
+    return '';
+  }
+
+  static String addDaysDdMmYyyy(String baseDateStr, String transitDaysStr) {
+    final baseDt = parseValidDate(baseDateStr);
+    if (baseDt == null) return '';
+    final sDays = transitDaysStr.trim();
+    if (sDays.isEmpty || !RegExp(r'^\d+$').hasMatch(sDays)) return '';
+    final days = int.tryParse(sDays);
+    if (days == null || days < 0) return '';
+    final target = DateTime(baseDt.year, baseDt.month, baseDt.day + days);
+    return '${target.day.toString().padLeft(2, '0')}-${target.month.toString().padLeft(2, '0')}-${target.year}';
+  }
+
+  static String resolveExpectedDeliveryDate(Map<String, String> rec) {
+    if (rec['_expected_delivery_manual'] == 'true') {
+      for (final a in ['ExpectedDeliveryDate', 'Expected Delivery Date', 'expected_delivery_date']) {
+        if (rec.containsKey(a)) {
+          return sanitizeDate(rec[a]);
+        }
+      }
+      return '';
+    }
+    final loadingDt = resolveLoadingStartDate(rec);
+    final grDt = sanitizeDate(rec['GrDate'] ?? rec['grdt *'] ?? rec['grdt'] ?? rec['stockdt '] ?? rec['stockdt'] ?? rec['date'] ?? '');
+    final baseDt = loadingDt.isNotEmpty ? loadingDt : grDt;
+    final td = resolveTransitDays(rec);
+    final calc = addDaysDdMmYyyy(baseDt, td);
+    if (calc.isNotEmpty) return calc;
+    return sanitizeDate(rec['ExpectedDeliveryDate'] ?? rec['Expected Delivery Date'] ?? rec['expected_delivery_date'] ?? '');
+  }
 
   /// Strictly validates & formats E-Way Bill Valid Upto dates to DD-MM-YYYY.
   /// Returns '' when missing, placeholder, unparseable, or calendar-invalid.
@@ -253,10 +391,19 @@ class BatchItem {
   String resolveField(String key) {
     final isEwbKey = key == 'Valid Upto' || key == 'validupto' || key == 'ValidUpto';
     final isDlKey = key == 'Valid Up to *' || key == 'Valid Up to';
-    final isTransitKey = key == 'Transit Days' || key == 'transit days' || key == 'transit_days';
-    if (!isEwbKey &&
-        !isDlKey &&
-        !isTransitKey &&
+    final isTransitKey = key == 'Transit Days' || key == 'TransitDays' || key == 'transit days' || key == 'transit_days';
+    final isSpecialResolvedKey = isEwbKey ||
+        isDlKey ||
+        isTransitKey ||
+        key == 'Loading Start date *' ||
+        key == 'LoadingStartDate' ||
+        key == 'LoadingTime' ||
+        key == 'Loading Time' ||
+        key == 'OrderDate' ||
+        key == 'Order Date' ||
+        key == 'ExpectedDeliveryDate' ||
+        key == 'Expected Delivery Date';
+    if (!isSpecialResolvedKey &&
         record.containsKey(key) &&
         record[key] != null &&
         record[key]!.trim().isNotEmpty) {
@@ -347,10 +494,45 @@ class BatchItem {
         }
       }
       return '';
-    } else if (key == 'Loading Start date *') {
-      for (final a in ['Loading Start date *', 'Loading Start Date *', 'grdt *', 'grdt', 'date']) {
-        if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) return record[a]!.trim();
+    } else if (key == 'Loading Start date *' || key == 'LoadingStartDate') {
+      return resolveLoadingStartDate(record);
+    } else if (key == 'LoadingTime' || key == 'Loading Time') {
+      for (final a in ['LoadingTime', 'Loading Time', 'loading_time', 'loadingtime']) {
+        if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) {
+          return formatTimeHhMm(record[a]);
+        }
       }
+      return '';
+    } else if (key == 'ShipmentNo' || key == 'Shipment No') {
+      for (final a in ['ShipmentNo', 'Shipment No', 'shipment_no', 'shipmentno']) {
+        if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) {
+          return record[a]!.trim();
+        }
+      }
+      return '';
+    } else if (key == 'OrderNo' || key == 'Order No') {
+      for (final a in ['OrderNo', 'Order No', 'order_no', 'orderno']) {
+        if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) {
+          return record[a]!.trim();
+        }
+      }
+      return '';
+    } else if (key == 'OrderDate' || key == 'Order Date') {
+      for (final a in ['OrderDate', 'Order Date', 'order_date', 'orderdate', 'orderdt']) {
+        if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) {
+          return sanitizeDate(record[a]);
+        }
+      }
+      return '';
+    } else if (key == 'Reference' || key == 'reference') {
+      for (final a in ['Reference', 'reference', 'Ref', 'ref_no']) {
+        if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) {
+          return record[a]!.trim();
+        }
+      }
+      return '';
+    } else if (key == 'ExpectedDeliveryDate' || key == 'Expected Delivery Date') {
+      return resolveExpectedDeliveryDate(record);
     } else if (key == 'freight  *' || key == 'freight') {
       for (final a in ['freight  *', 'freight', 'Freight Charge', 'basic freight', 'total freight']) {
         if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) return record[a]!.trim();
@@ -380,21 +562,8 @@ class BatchItem {
       for (final a in ['cweight', 'bookedcweight', 'charged weight', 'charged wt', 'stockcweight']) {
         if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) return record[a]!.trim();
       }
-    } else if (key == 'Transit Days' || key == 'transit days' || key == 'transit_days') {
-      final startStr = record['grdt *'] ?? record['grdt'] ?? record['stockdt'] ?? record['stockdt '] ?? '';
-      final rawEndStr = record['Valid Upto'] ?? record['ValidUpto'] ?? record['validupto'] ?? record['ewb valid upto'] ?? record['ewb_valid_upto'] ?? '';
-      final endStr = sanitizeEwbValidUpto(rawEndStr);
-      if (startStr.isNotEmpty && endStr.isNotEmpty) {
-        final d1 = _parseDdMmYyyy(startStr);
-        final d2 = _parseDdMmYyyy(endStr);
-        if (d1 != null && d2 != null) {
-          final diff = d2.difference(d1).inDays;
-          if (diff >= 0) return diff.toString();
-        }
-      }
-      for (final a in ['Transit Days', 'transit days', 'transit_days']) {
-        if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) return record[a]!.trim();
-      }
+    } else if (key == 'Transit Days' || key == 'TransitDays' || key == 'transit days' || key == 'transit_days') {
+      return resolveTransitDays(record);
     }
 
     final cleanKey = key.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toLowerCase();

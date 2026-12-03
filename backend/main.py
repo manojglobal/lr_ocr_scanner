@@ -7,7 +7,7 @@ import os
 import re
 import socket
 import uuid
-from datetime import datetime, date
+from datetime import datetime, date, time, timedelta
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Header, Query, Request, Response, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
@@ -238,7 +238,7 @@ GR_STOCK_38_HEADERS = [
     "invoiedt", "valgoods", "viaborder"
 ]
 
-LR_FORMAT_52_HEADERS = [
+LR_FORMAT_58_HEADERS = [
     "Branch", "GrNo", "GrDate", "GrType", "Customer", "CustomerDepartment",
     "Countername", "TransitDays", "Origen", "Destination", "PickupPoint",
     "DeliveryPoint", "Consignor", "ConsignorGST", "Consignee", "ConsigneeGST",
@@ -249,11 +249,15 @@ LR_FORMAT_52_HEADERS = [
     "ActualWeight", "ChargableWeight", "ContractWeight", "ExtraMt",
     "CustomerRefcode", "staxpaidby", "DeliveryType", "EwayBillNo",
     "EwayBillDate", "ValidUpto", "InvoiceNo", "InvoieDate",
-    "ValueOfGoods", "viaborder"
+    "ValueOfGoods", "viaborder",
+    "ExpectedDeliveryDate", "Reference", "ShipmentNo",
+    "OrderNo", "OrderDate", "LoadingTime"
 ]
-LR_FORMAT_49_HEADERS = LR_FORMAT_52_HEADERS
-GR_BNF_52_HEADERS = LR_FORMAT_52_HEADERS
-GR_BNF_49_HEADERS = LR_FORMAT_52_HEADERS
+LR_FORMAT_52_HEADERS = LR_FORMAT_58_HEADERS
+LR_FORMAT_49_HEADERS = LR_FORMAT_58_HEADERS
+GR_BNF_58_HEADERS = LR_FORMAT_58_HEADERS
+GR_BNF_52_HEADERS = LR_FORMAT_58_HEADERS
+GR_BNF_49_HEADERS = LR_FORMAT_58_HEADERS
 _OLD_GR_BNF_49_HEADERS = [
     "branchrefcode", "grno (*)", "grdt *", "grtype", "Customer Name *",
     "Depatment Name", "Counter name", "Transit Days", "orgrefcode", "destrefcode",
@@ -1015,8 +1019,73 @@ DATE_COLUMN_KEYS = {
     "grdate", "drivingvalidupto", "loadingstartdate", "ewaybilldate", "ewaybilldt",
     "validupto", "invoiedate", "stockdt", "grdt", "invoiedt", "exportdate",
     "date", "biltydate", "lrdate", "bookingdate", "deliverydate", "dispatchdate",
-    "entrydate", "invoicedate", "dlvalidupto", "dlvalidtill", "valid_up_to"
+    "entrydate", "invoicedate", "dlvalidupto", "dlvalidtill", "valid_up_to",
+    "expecteddeliverydate", "orderdate", "orderdt"
 }
+
+TIME_COLUMN_KEYS = {"loadingtime", "loading_time"}
+
+
+def _sanitize_valid_date_ddmmyyyy(raw) -> str:
+    """Normalizes a valid calendar date to DD-MM-YYYY; returns '' if missing or invalid."""
+    if raw is None:
+        return ""
+    s = str(raw).strip()
+    if not s or s.lower() in ("none", "null", "nan", "n/a", "na", "nil", "-", "--", "invalid", "tbd"):
+        return ""
+    dt = _parse_to_datetime_obj(s)
+    if dt is None or dt.year < 1900 or dt.year > 2100:
+        return ""
+    return dt.strftime("%d-%m-%Y")
+
+
+def _parse_to_time_obj(raw) -> time | None:
+    """Parses HH:MM, HH:MM:SS, or 12-hour AM/PM time strings / objects into datetime.time."""
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        return raw.time().replace(microsecond=0)
+    if isinstance(raw, time):
+        return raw.replace(microsecond=0)
+
+    s = str(raw).strip()
+    if not s or s.lower() in ("none", "null", "nan", "n/a", "na", "nil", "-", "--"):
+        return None
+
+    s_norm = re.sub(r'^(\d{1,2})\.(\d{2})(?:\.(\d{2}))?(\s*[AaPp][Mm])?$', r'\1:\2\3\4', s)
+    if re.match(r'^\d{1,2}:\d{4}(\s*[AaPp][Mm])?$', s_norm):
+        s_norm = re.sub(r'^(\d{1,2}):(\d{2})(\d{2})', r'\1:\2:\3', s_norm)
+
+    for fmt in ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M%p", "%I:%M:%S %p", "%I:%M:%S%p"):
+        try:
+            return datetime.strptime(s_norm.upper(), fmt).time().replace(microsecond=0)
+        except ValueError:
+            pass
+    return None
+
+
+def _format_time_hhmm(raw) -> str:
+    """Formats a valid time string/object into 24-hour HH:MM; returns '' if invalid or empty."""
+    t = _parse_to_time_obj(raw)
+    if t is None:
+        return ""
+    return t.strftime("%H:%M")
+
+
+def _calculate_expected_delivery_date(base_date_val, transit_days_val) -> str:
+    """Calculates ExpectedDeliveryDate = base_date + int(transit_days) in DD-MM-YYYY format."""
+    base_dt = _parse_to_datetime_obj(base_date_val)
+    if base_dt is None:
+        return ""
+    if transit_days_val is None or str(transit_days_val).strip() == "":
+        return ""
+    try:
+        days = int(float(str(transit_days_val).strip()))
+    except (ValueError, TypeError):
+        return ""
+    if days < 0:
+        return ""
+    return (base_dt + timedelta(days=days)).strftime("%d-%m-%Y")
 
 
 def _sanitize_ewb_valid_upto(raw) -> str:
@@ -1306,7 +1375,14 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
         raw_dl_upto = get_val("dl valid till", "license valid", "dl_valid_till", "driving licence valid", "permit valid", "fitness valid")
     valid_up_to = _format_date_ddmmyyyy(raw_dl_upto) if raw_dl_upto else ""
 
-    loading_date = _format_date_ddmmyyyy(get_val("Loading Start date *", "Loading Start date", "loading start date", "loading date", "dispatch date", default=grdt))
+    raw_loading_dt = get_val("LoadingStartDate", "Loading Start date *", "Loading Start date", "loading start date", "loading date", "loading_date", "dispatch date")
+    has_loading_key = any(k in data for k in ("LoadingStartDate", "Loading Start date *", "Loading Start date", "loading start date", "loading date", "loading_date", "dispatch date"))
+    if raw_loading_dt:
+        loading_date = _sanitize_valid_date_ddmmyyyy(raw_loading_dt)
+    elif has_loading_key and str(data.get("_loading_date_manual") or "").lower() == "true":
+        loading_date = ""
+    else:
+        loading_date = _sanitize_valid_date_ddmmyyyy(grdt)
     # Customer Name: Directly prioritize user edits from Customer Name * or Customer to prevent stale alias collisions
     raw_cust_direct = data.get("Customer Name *") or data.get("Customer") or data.get("Customer Name") or data.get("customer")
     if raw_cust_direct and str(raw_cust_direct).strip() and str(raw_cust_direct).strip().lower() not in ("none", "null", "nan"):
@@ -1339,13 +1415,36 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
 
     # Calculate 'transit_days' by finding the integer difference in days between 'grdt' (booking date)
     # and 'Valid Upto' (E-Way Bill expiry date) formatted as DD/MM/YYYY.
-    # If either date is missing, unparseable, or invalid, return an empty string ("") instead of any default fallback number.
-    calc_days = _calculate_transit_days(grdt, valid_upto)
-    if calc_days != "":
-        transit_days = calc_days
-    else:
-        explicit_transit = clean_num(get_val("Transit Days", "transit days", "transit_days"))
+    # Respect manual user edits when _transit_days_manual is flagged; otherwise preserve EWB calculation.
+    explicit_transit = clean_num(get_val("TransitDays", "Transit Days", "transit days", "transit_days"))
+    if str(data.get("_transit_days_manual") or "").lower() == "true":
         transit_days = explicit_transit if explicit_transit is not None and str(explicit_transit).strip() != "" else ""
+    else:
+        calc_days = _calculate_transit_days(grdt, valid_upto)
+        if calc_days != "":
+            transit_days = calc_days
+        else:
+            transit_days = explicit_transit if explicit_transit is not None and str(explicit_transit).strip() != "" else ""
+
+    # 6 newly added columns (Cols 53-58: BA-BF)
+    base_del_date = loading_date or _sanitize_valid_date_ddmmyyyy(grdt)
+    raw_exp_del = get_val("ExpectedDeliveryDate", "Expected Delivery Date", "expected_delivery_date", "expecteddeliverydate")
+    if str(data.get("_expected_delivery_manual") or "").lower() == "true":
+        expected_delivery_date = _sanitize_valid_date_ddmmyyyy(raw_exp_del) if raw_exp_del else ""
+    elif raw_exp_del and _sanitize_valid_date_ddmmyyyy(raw_exp_del):
+        expected_delivery_date = _sanitize_valid_date_ddmmyyyy(raw_exp_del)
+    else:
+        expected_delivery_date = _calculate_expected_delivery_date(base_del_date, transit_days)
+
+    reference_val = get_val("Reference", "reference", "Reference No", "reference_no", "ref_no")
+    shipment_no_val = get_val("ShipmentNo", "Shipment No *", "Shipment No", "shipment_no", "shipmentno")
+    order_no_val = get_val("OrderNo", "Order No *", "Order No", "order_no", "orderno")
+    order_date_val = _sanitize_valid_date_ddmmyyyy(
+        get_val("OrderDate", "Order Date *", "Order Date", "order_date", "orderdate", "orderdt")
+    )
+    loading_time_val = _format_time_hhmm(
+        get_val("LoadingTime", "Loading Time *", "Loading Time", "loading_time", "loadingtime")
+    )
 
     grtype = get_val("grtype", "grtype(Don’t know)", "grtype(don't know)", "payment type", "pay type", "paid type")
     branch = get_val("branchrefcode", "branch", "branch code", "counter", "booking counter")
@@ -1577,7 +1676,13 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
         "EwayBillDate": eway_dt,
         "InvoiceNo": invno,
         "InvoieDate": invdt,
-        "ValueOfGoods": valgoods
+        "ValueOfGoods": valgoods,
+        "ExpectedDeliveryDate": expected_delivery_date,
+        "Reference": reference_val,
+        "ShipmentNo": shipment_no_val,
+        "OrderNo": order_no_val,
+        "OrderDate": order_date_val,
+        "LoadingTime": loading_time_val,
     }
 
     norm_val_map = {clean(k): v for k, v in val_map.items()}
@@ -1608,8 +1713,10 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
             v = None
         if h in ("Valid Upto", "ValidUpto"):
             v = _sanitize_ewb_valid_upto(v) or None
-        elif h in ("grdt", "grdt *", "stockdt", "stockdt ", "Loading Start date *", "invoiedt", "ewaybilldt", "Valid Up to *", "GrDate", "DrivingValidUpto", "LoadingStartDate", "EwayBillDate", "InvoieDate"):
+        elif h in ("grdt", "grdt *", "stockdt", "stockdt ", "Loading Start date *", "invoiedt", "ewaybilldt", "Valid Up to *", "GrDate", "DrivingValidUpto", "LoadingStartDate", "EwayBillDate", "InvoieDate", "ExpectedDeliveryDate", "OrderDate"):
             v = _format_date_ddmmyyyy(v) or None
+        elif h in ("LoadingTime", "Loading Time", "Loading Time *"):
+            v = _format_time_hhmm(v) or None
         if v is not None and isinstance(v, str):
             if h in ("Depatment Name", "Counter name", "Counter"):
                 v_str = v
@@ -2025,8 +2132,8 @@ def download_apk():
 @app.get("/download-template")
 @app.get("/api/template/download")
 def download_excel_template():
-    tpl_file = _resolve_project_file("docs", "Customer_Master_GTInfiniti-Consignment_Entry.xlsx")
-    tpl_name = "Customer_Master_GTInfiniti-Consignment_Entry.xlsx"
+    tpl_file = _resolve_project_file("docs", "Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx")
+    tpl_name = "Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx"
     if not (tpl_file and os.path.exists(tpl_file)):
         tpl_file = _resolve_project_file("docs", "LR_Format.xlsx")
         tpl_name = "LR_Format.xlsx"
@@ -2037,7 +2144,7 @@ def download_excel_template():
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": f'attachment; filename="{tpl_name}"'}
         )
-    raise HTTPException(status_code=404, detail="Template file Customer_Master_GTInfiniti-Consignment_Entry.xlsx not found.")
+    raise HTTPException(status_code=404, detail="Template file Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx not found.")
 
 
 def _derive_ws_url(http_url: str) -> str:
@@ -2332,13 +2439,19 @@ def canonicalize_extracted_data(data_dict: dict, web_mode: bool = False) -> dict
         "dispatch date"
     )
     formatted_date = _format_date_ddmmyyyy(raw_date)
+    valid_formatted_date = _sanitize_valid_date_ddmmyyyy(formatted_date)
     if formatted_date:
         data_dict["grdt"] = formatted_date
         data_dict["grdt *"] = formatted_date
         data_dict["stockdt"] = formatted_date
         data_dict["stockdt "] = formatted_date
-        if not data_dict.get("Loading Start date *"):
-            data_dict["Loading Start date *"] = formatted_date
+        if not data_dict.get("Loading Start date *") and valid_formatted_date:
+            data_dict["Loading Start date *"] = valid_formatted_date
+            data_dict["LoadingStartDate"] = valid_formatted_date
+    if data_dict.get("Loading Start date *") or data_dict.get("LoadingStartDate"):
+        valid_loading_dt = _sanitize_valid_date_ddmmyyyy(data_dict.get("Loading Start date *") or data_dict.get("LoadingStartDate"))
+        data_dict["Loading Start date *"] = valid_loading_dt
+        data_dict["LoadingStartDate"] = valid_loading_dt
     raw_ewb_dt = get_val("EwayBillDate", "ewaybilldate", "ewaybilldt", "eway_bill_date", "E-Way Bill Date", "e-way bill date", "ewb date", default=formatted_date)
     formatted_ewb_dt = _format_date_ddmmyyyy(raw_ewb_dt) if raw_ewb_dt else formatted_date
     if formatted_ewb_dt:
@@ -2543,14 +2656,44 @@ def canonicalize_extracted_data(data_dict: dict, web_mode: bool = False) -> dict
     if "validupto" in data_dict:
         data_dict["validupto"] = sanitized_ewb_upto
 
-    # 17. Transit Days
-    calc_td = _calculate_transit_days(data_dict.get("grdt", ""), data_dict.get("Valid Upto", ""))
-    if calc_td:
-        data_dict["Transit Days"] = str(calc_td)
-    else:
-        raw_td = get_val("Transit Days", "transit days", "transit_days")
-        if raw_td:
-            data_dict["Transit Days"] = str(raw_td)
+    # 17. Transit Days & Expected Delivery Date
+    if str(data_dict.get("_transit_days_manual") or "").lower() != "true":
+        calc_td = _calculate_transit_days(data_dict.get("grdt", ""), data_dict.get("Valid Upto", ""))
+        if calc_td != "":
+            data_dict["Transit Days"] = str(calc_td)
+            data_dict["TransitDays"] = str(calc_td)
+        else:
+            raw_td = get_val("Transit Days", "TransitDays", "transit days", "transit_days")
+            if raw_td:
+                data_dict["Transit Days"] = str(raw_td)
+                data_dict["TransitDays"] = str(raw_td)
+
+    if str(data_dict.get("_expected_delivery_manual") or "").lower() != "true":
+        base_del_dt = _sanitize_valid_date_ddmmyyyy(
+            data_dict.get("Loading Start date *") or data_dict.get("LoadingStartDate") or data_dict.get("grdt", "")
+        )
+        td_for_exp = data_dict.get("Transit Days") or data_dict.get("TransitDays") or ""
+        calc_exp = _calculate_expected_delivery_date(base_del_dt, td_for_exp)
+        if calc_exp:
+            data_dict["ExpectedDeliveryDate"] = calc_exp
+    elif data_dict.get("ExpectedDeliveryDate"):
+        data_dict["ExpectedDeliveryDate"] = _sanitize_valid_date_ddmmyyyy(data_dict.get("ExpectedDeliveryDate"))
+
+    raw_ref = get_val("Reference", "reference", "Reference No", "reference_no", "ref_no")
+    if raw_ref:
+        data_dict["Reference"] = raw_ref
+    raw_ship = get_val("ShipmentNo", "Shipment No *", "Shipment No", "shipment_no", "shipmentno")
+    if raw_ship:
+        data_dict["ShipmentNo"] = raw_ship
+    raw_ord_no = get_val("OrderNo", "Order No *", "Order No", "order_no", "orderno")
+    if raw_ord_no:
+        data_dict["OrderNo"] = raw_ord_no
+    raw_ord_dt = get_val("OrderDate", "Order Date *", "Order Date", "order_date", "orderdate", "orderdt")
+    if raw_ord_dt:
+        data_dict["OrderDate"] = _sanitize_valid_date_ddmmyyyy(raw_ord_dt)
+    raw_load_tm = get_val("LoadingTime", "Loading Time *", "Loading Time", "loading_time", "loadingtime")
+    if raw_load_tm:
+        data_dict["LoadingTime"] = _format_time_hhmm(raw_load_tm)
 
     # 18. Payment Terms (grtype)
     raw_grtype = get_val("grtype", "grtype(Don’t know)", "grtype(don't know)", "freight terms", "payment terms", "payment type", "pay type", "freight term")
@@ -3926,6 +4069,13 @@ def _build_workbook_for_docs(
                     else:
                         c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                         c.number_format = 'dd-mm-yyyy'
+                elif clean_h in TIME_COLUMN_KEYS:
+                    t_val = _parse_to_time_obj(val)
+                    if t_val is not None:
+                        c.value = t_val
+                        c.number_format = 'hh:mm'
+                    else:
+                        c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                 else:
                     c.value = val
 
@@ -3935,10 +4085,10 @@ def _build_workbook_for_docs(
             ws1.column_dimensions[col_letter].width = max(13, min(max_len + 3, 38))
 
     # =========================================================================
-    # OPTION 2: Exact 52-Column BNF Import Format (Customer_Master_GTInfiniti-Consignment_Entry.xlsx)
-    # Includes all 52 Columns with pure clean uncolored styling (no yellow/red)
+    # OPTION 2: Exact 58-Column BNF Import Format (Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx)
+    # Includes all 58 Columns with pure clean uncolored styling (no yellow/red)
     # =========================================================================
-    elif fmt in ("gr_bnf_52", "gr_bnf_50", "gr_bnf_49", "gr_bnf", "bnf"):
+    elif fmt in ("gr_bnf_58", "gr_bnf_52", "gr_bnf_50", "gr_bnf_49", "gr_bnf", "bnf"):
         ws1 = wb.active
         ws1.title = "Sheet1"
         ws1.views.sheetView[0].showGridLines = True
@@ -3996,6 +4146,13 @@ def _build_workbook_for_docs(
                     else:
                         c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                         c.number_format = 'dd-mm-yyyy'
+                elif clean_h in TIME_COLUMN_KEYS:
+                    t_val = _parse_to_time_obj(val)
+                    if t_val is not None:
+                        c.value = t_val
+                        c.number_format = 'hh:mm'
+                    else:
+                        c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                 else:
                     c.value = val
             ws1.row_dimensions[curr_row].height = 20
@@ -4082,6 +4239,13 @@ def _build_workbook_for_docs(
                     else:
                         cell.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                         cell.number_format = 'dd-mm-yyyy'
+                elif clean_h in TIME_COLUMN_KEYS:
+                    t_val = _parse_to_time_obj(val)
+                    if t_val is not None:
+                        cell.value = t_val
+                        cell.number_format = 'hh:mm'
+                    else:
+                        cell.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                 else:
                     cell.value = val
 
@@ -4201,6 +4365,13 @@ def _build_workbook_for_docs(
                     else:
                         c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                         c.number_format = 'dd-mm-yyyy'
+                elif clean_h in TIME_COLUMN_KEYS:
+                    t_val = _parse_to_time_obj(val)
+                    if t_val is not None:
+                        c.value = t_val
+                        c.number_format = 'hh:mm'
+                    else:
+                        c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                 else:
                     c.value = val
             ws_history.row_dimensions[r_idx].height = 20
@@ -4222,7 +4393,7 @@ def _build_workbook_for_docs(
 
     if fmt in ("gr_stock_38", "gr_stock", "importgrstock"):
         prefix = "ImportGRStock"
-    elif fmt in ("gr_bnf_52", "gr_bnf_50", "gr_bnf_49", "gr_bnf", "bnf"):
+    elif fmt in ("gr_bnf_58", "gr_bnf_52", "gr_bnf_50", "gr_bnf_49", "gr_bnf", "bnf"):
         prefix = "GR_Import_BNF"
     else:
         prefix = "Consolidated_OCR"
@@ -5026,7 +5197,7 @@ def _build_dual_workbooks_sync(
     _validate_export_docs(docs)
     fmt = _resolve_export_format(format_type, docs)
     precomputed_rows = None
-    if fmt in ("gr_bnf_52", "gr_bnf_50", "gr_bnf_49", "gr_bnf", "bnf"):
+    if fmt in ("gr_bnf_58", "gr_bnf_52", "gr_bnf_50", "gr_bnf_49", "gr_bnf", "bnf"):
         precomputed_rows = [
             map_to_gr_row(_get_doc_data(doc), GR_BNF_49_HEADERS, web_mode=web_mode)
             for doc in docs

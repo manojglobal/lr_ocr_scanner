@@ -63,12 +63,77 @@ class ExcelService {
   static const Set<String> dateColumnKeys = {
     'grdate', 'drivingvalidupto', 'loadingstartdate', 'validupto', 'invoiedate',
     'ewaybilldate', 'ewaybilldt', 'stockdt', 'grdt', 'invoiedt', 'exportdate', 'date',
-    'biltydate', 'lrdate', 'bookingdate', 'deliverydate', 'dispatchdate', 'entrydate'
+    'biltydate', 'lrdate', 'bookingdate', 'deliverydate', 'dispatchdate', 'entrydate',
+    'expecteddeliverydate', 'orderdate', 'orderdt'
   };
 
   static bool isDateHeader(String header) {
     final cleanH = header.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
     return dateColumnKeys.contains(cleanH);
+  }
+
+  static bool isTimeHeader(String header) {
+    final cleanH = header.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    return cleanH == 'loadingtime';
+  }
+
+  static void _writeStyledCell(
+    Sheet sheet,
+    int col,
+    int targetRow,
+    String header,
+    String val,
+    CellStyle? rowStyle,
+  ) {
+    final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: targetRow));
+    if (isDateHeader(header)) {
+      final dt = parseToDateTime(val);
+      if (dt != null) {
+        cell.value = DateTimeCellValue(
+          year: dt.year,
+          month: dt.month,
+          day: dt.day,
+          hour: 0,
+          minute: 0,
+        );
+        cell.cellStyle = (rowStyle ?? CellStyle()).copyWith(
+          numberFormat: CustomDateTimeNumFormat(formatCode: 'dd-mm-yyyy'),
+        );
+      } else {
+        cell.value = TextCellValue(
+          val.trim().isEmpty || ['none', 'null', 'nan'].contains(val.trim().toLowerCase()) ? '' : val,
+        );
+        cell.cellStyle = (rowStyle ?? CellStyle()).copyWith(
+          numberFormat: CustomDateTimeNumFormat(formatCode: 'dd-mm-yyyy'),
+        );
+      }
+      return;
+    }
+
+    if (isTimeHeader(header)) {
+      final tm = BatchItem.parseTimeHm(val);
+      if (tm != null) {
+        cell.value = TimeCellValue(
+          hour: tm.hour,
+          minute: tm.minute,
+          second: 0,
+        );
+        cell.cellStyle = (rowStyle ?? CellStyle()).copyWith(
+          numberFormat: CustomTimeNumFormat(formatCode: 'hh:mm'),
+        );
+      } else {
+        cell.value = TextCellValue('');
+        if (rowStyle != null) {
+          cell.cellStyle = rowStyle;
+        }
+      }
+      return;
+    }
+
+    cell.value = TextCellValue(val);
+    if (rowStyle != null) {
+      cell.cellStyle = rowStyle;
+    }
   }
 
   /// Parses any date string (DD-MM-YYYY, DD/MM/YYYY, YYYY-MM-DD, DD-Mon-YYYY) into a DateTime object.
@@ -133,7 +198,7 @@ class ExcelService {
     return DateTime.tryParse(cleanS);
   }
 
-  /// Canonical 52-column LR format matching Customer_Master_GTInfiniti-Consignment_Entry.xlsx & Web (0 asterisks)
+  /// Canonical 58-column LR format matching Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx & Web (0 asterisks)
   static const List<String> lrFormat52Headers = [
     'Branch',
     'GrNo',
@@ -187,9 +252,16 @@ class ExcelService {
     'InvoieDate',
     'ValueOfGoods',
     'viaborder',
+    'ExpectedDeliveryDate',
+    'Reference',
+    'ShipmentNo',
+    'OrderNo',
+    'OrderDate',
+    'LoadingTime',
   ];
 
-  /// Legacy getter kept for backward compatibility (now aliases the 52-column GTInfiniti schema).
+  /// 58-column GTInfiniti schema getter + legacy 49/52 aliases kept for backward compatibility.
+  static const List<String> lrFormat58Headers = lrFormat52Headers;
   static const List<String> lrFormat49Headers = lrFormat52Headers;
   /// Generates the raw bytes for the .xlsx spreadsheet from the batch items.
   List<int> generateExcelBytes({
@@ -410,31 +482,7 @@ class ExcelService {
               case 'Countername':
                 return normRecord['countername'] ?? normRecord['counter'] ?? normRecord['bookingcounter'] ?? normRecord['branchrefcode'] ?? normRecord['branch'] ?? '';
               case 'TransitDays':
-                final startStr = normRecord['grdate'] ?? normRecord['grdt'] ?? normRecord['stockdt'] ?? '';
-                final endStr = ewbValidUptoResolved;
-                if (startStr.isNotEmpty && endStr.isNotEmpty) {
-                  DateTime? parseD(String s) {
-                    final cleanS = s.trim().split(RegExp(r'[\sT]'))[0];
-                    final parts = cleanS.split(RegExp(r'[\/\-\.]'));
-                    if (parts.length == 3) {
-                      final d = int.tryParse(parts[0]);
-                      final m = int.tryParse(parts[1]);
-                      var y = int.tryParse(parts[2]);
-                      if (d != null && m != null && y != null) {
-                        if (y < 100) y += 2000;
-                        return DateTime(y, m, d);
-                      }
-                    }
-                    return DateTime.tryParse(cleanS);
-                  }
-                  final d1 = parseD(startStr);
-                  final d2 = parseD(endStr);
-                  if (d1 != null && d2 != null) {
-                    final diff = d2.difference(d1).inDays;
-                    if (diff >= 0) return diff.toString();
-                  }
-                }
-                return normRecord['transitdays'] ?? '';
+                return BatchItem.resolveTransitDays(workingRec);
               case 'Origen':
                 return normRecord['orgrefcode'] ?? normRecord['from'] ?? normRecord['origin'] ?? normRecord['origen'] ?? '';
               case 'Destination':
@@ -490,8 +538,7 @@ class ExcelService {
               case 'DrivingValidUpto':
                 return dlValidUptoResolved;
               case 'LoadingStartDate':
-                final ld = normRecord['loadingstartdate'] ?? normRecord['grdate'] ?? normRecord['grdt'] ?? normRecord['date'] ?? '';
-                return ld.isNotEmpty ? formatToDdMmYyyy(ld) : '';
+                return BatchItem.resolveLoadingStartDate(workingRec);
               case 'Freight':
                 final fr = normRecord['freight'] ?? normRecord['freightamount'] ?? normRecord['basicfreight'] ?? normRecord['totalfreight'] ?? normRecord['freightcharge'] ?? '';
                 return fr.isNotEmpty ? fr : '0';
@@ -577,6 +624,20 @@ class ExcelService {
                 return normRecord['valgoods'] ?? normRecord['valueofgoods'] ?? normRecord['declaredvalue'] ?? '';
               case 'viaborder':
                 return normRecord['viaborder'] ?? '';
+              case 'ExpectedDeliveryDate':
+                return BatchItem.resolveExpectedDeliveryDate(workingRec);
+              case 'Reference':
+                return normRecord['reference'] ?? normRecord['ref'] ?? normRecord['refno'] ?? '';
+              case 'ShipmentNo':
+                return normRecord['shipmentno'] ?? '';
+              case 'OrderNo':
+                return normRecord['orderno'] ?? '';
+              case 'OrderDate':
+                final od = normRecord['orderdate'] ?? normRecord['orderdt'] ?? '';
+                return od.isNotEmpty ? BatchItem.sanitizeDate(od) : '';
+              case 'LoadingTime':
+                final lt = normRecord['loadingtime'] ?? '';
+                return BatchItem.formatTimeHhMm(lt);
               default:
                 return normRecord[cleanKey(h)] ?? '';
             }
@@ -791,35 +852,8 @@ class ExcelService {
 
         for (int col = 0; col < rowValues.length; col++) {
           final val = rowValues[col];
-          final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: targetRow));
           final header = col < headers.length ? headers[col] : '';
-          final isDate = isDateHeader(header);
-
-          if (isDate) {
-            final dt = parseToDateTime(val);
-            if (dt != null) {
-              cell.value = DateTimeCellValue(
-                year: dt.year,
-                month: dt.month,
-                day: dt.day,
-                hour: 0,
-                minute: 0,
-              );
-              cell.cellStyle = (rowStyle ?? CellStyle()).copyWith(
-                numberFormat: CustomDateTimeNumFormat(formatCode: 'dd-mm-yyyy'),
-              );
-            } else {
-              cell.value = TextCellValue(val.trim().isEmpty || ['none', 'null', 'nan'].contains(val.trim().toLowerCase()) ? '' : val);
-              cell.cellStyle = (rowStyle ?? CellStyle()).copyWith(
-                numberFormat: CustomDateTimeNumFormat(formatCode: 'dd-mm-yyyy'),
-              );
-            }
-          } else {
-            cell.value = TextCellValue(val);
-            if (rowStyle != null) {
-              cell.cellStyle = rowStyle;
-            }
-          }
+          _writeStyledCell(sheet, col, targetRow, header, val, rowStyle);
 
           if (val.length > (maxColLengths[col] ?? 0)) {
             maxColLengths[col] = val.length;
@@ -1426,7 +1460,7 @@ class ExcelService {
     // Schema fields (all 49/50 columns for BNF format)
     final bnfFields = schema.fields.isNotEmpty ? schema.fields : DocumentSchema.grBnf.fields;
 
-    // Header structure: ONLY User Name, Export Date, Export Time, Exported At + 50 BNF Columns
+    // Header structure: ONLY User Name, Export Date, Export Time, Exported At + 58 BNF Columns
     final auditMetaHeaders = [
       'User Name',
       'Export Date',
@@ -1513,41 +1547,22 @@ class ExcelService {
         return '';
       }
       if (f.key == 'BNF LR No') return data['BNF LR No'] ?? data['bnflrno'] ?? data['bnflr'] ?? data['bnfno'] ?? '';
-      if (f.key == 'Loading Start date *') return data['grdt'] ?? data['date'] ?? '';
-      if (f.key == 'Valid Upto') {
-        final ewbRaw = data['Valid Upto'] ?? data['ValidUpto'] ?? data['validupto'] ?? data['ewb valid upto'] ?? data['ewb_valid_upto'] ?? '';
-        return sanitizeEwbValidUpto(ewbRaw);
+      if (f.key == 'Loading Start date *' || f.key == 'LoadingStartDate') {
+        return BatchItem.resolveLoadingStartDate(data);
       }
-      if (f.key == 'Valid Up to *') {
-        final dlRaw = data['DrivingValidUpto'] ?? data['Valid Up to *'] ?? data['Valid Up to'] ?? data['valid_up_to'] ?? data['dl_valid_till'] ?? data['license_valid'] ?? data['valid_upto'] ?? '';
-        return dlRaw.trim().isNotEmpty ? formatToDdMmYyyy(dlRaw) : '';
+      if (f.key == 'ExpectedDeliveryDate') {
+        return BatchItem.resolveExpectedDeliveryDate(data);
       }
-      if (f.key == 'Transit Days') {
-        final startStr = data['grdt *'] ?? data['grdt'] ?? data['stockdt'] ?? '';
-        final endStr = sanitizeEwbValidUpto(data['Valid Upto'] ?? data['ValidUpto'] ?? data['validupto'] ?? data['ewb valid upto'] ?? data['ewb_valid_upto'] ?? '');
-        if (startStr.isNotEmpty && endStr.isNotEmpty) {
-          DateTime? parseD(String s) {
-            final cleanS = s.trim().split(RegExp(r'[\sT]'))[0];
-            final parts = cleanS.split(RegExp(r'[\/\-\.]'));
-            if (parts.length == 3) {
-              final d = int.tryParse(parts[0]);
-              final m = int.tryParse(parts[1]);
-              var y = int.tryParse(parts[2]);
-              if (d != null && m != null && y != null) {
-                if (y < 100) y += 2000;
-                return DateTime(y, m, d);
-              }
-            }
-            return DateTime.tryParse(cleanS);
-          }
-          final d1 = parseD(startStr);
-          final d2 = parseD(endStr);
-          if (d1 != null && d2 != null) {
-            final diff = d2.difference(d1).inDays;
-            if (diff >= 0) return diff.toString();
-          }
-        }
-        return data['Transit Days'] ?? data['transit_days'] ?? '';
+      if (f.key == 'OrderDate') {
+        final rawOd = data['OrderDate'] ?? data['Order Date'] ?? data['order_date'] ?? data['orderdate'] ?? data['orderdt'] ?? '';
+        return rawOd.trim().isNotEmpty ? BatchItem.sanitizeDate(rawOd) : '';
+      }
+      if (f.key == 'LoadingTime') {
+        final rawLt = data['LoadingTime'] ?? data['Loading Time'] ?? data['loading_time'] ?? data['loadingtime'] ?? '';
+        return BatchItem.formatTimeHhMm(rawLt);
+      }
+      if (f.key == 'Transit Days' || f.key == 'TransitDays') {
+        return BatchItem.resolveTransitDays(data);
       }
       if (f.key == 'stockdt' || f.key == 'stockdt ') return data['stockdt'] ?? data['grdt'] ?? '';
 
@@ -1687,32 +1702,8 @@ class ExcelService {
 
       for (int col = 0; col < rowVals.length; col++) {
         final val = rowVals[col];
-        final cell = auditSheet.cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: targetRow));
         final header = col < allHeaders.length ? allHeaders[col] : '';
-        final isDate = isDateHeader(header);
-
-        if (isDate) {
-          final dt = parseToDateTime(val);
-          if (dt != null) {
-            cell.value = DateTimeCellValue(
-              year: dt.year,
-              month: dt.month,
-              day: dt.day,
-              hour: 0,
-              minute: 0,
-            );
-            cell.cellStyle = CellStyle(
-              numberFormat: CustomDateTimeNumFormat(formatCode: 'dd-mm-yyyy'),
-            );
-          } else {
-            cell.value = TextCellValue(val.trim().isEmpty || ['none', 'null', 'nan'].contains(val.trim().toLowerCase()) ? '' : val);
-            cell.cellStyle = CellStyle(
-              numberFormat: CustomDateTimeNumFormat(formatCode: 'dd-mm-yyyy'),
-            );
-          }
-        } else {
-          cell.value = TextCellValue(val);
-        }
+        _writeStyledCell(auditSheet, col, targetRow, header, val, null);
 
         if (val.length > (auditLengths[col] ?? 0)) {
           auditLengths[col] = val.length;
