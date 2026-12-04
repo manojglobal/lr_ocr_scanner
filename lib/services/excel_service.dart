@@ -119,7 +119,7 @@ class ExcelService {
           second: 0,
         );
         cell.cellStyle = (rowStyle ?? CellStyle()).copyWith(
-          numberFormat: CustomTimeNumFormat(formatCode: 'hh:mm AM/PM'),
+          numberFormat: CustomTimeNumFormat(formatCode: 'hh:mm'),
         );
       } else {
         cell.value = TextCellValue('');

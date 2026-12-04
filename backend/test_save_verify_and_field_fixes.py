@@ -315,14 +315,18 @@ class TestSaveVerifyAndFieldFixesBackendAndWeb(unittest.TestCase):
         self.assertIn('id="edit_loading_date_picker"', self.html)
         self.assertNotIn('id="edit_loading_time_picker"', self.html)
         self.assertIn('id="edit_loading_time_picker_btn"', self.html)
-        self.assertIn('id="edit_loading_time" placeholder="HH:MM AM/PM"', self.html)
+        self.assertIn('id="edit_loading_time" placeholder="HH:MM"', self.html)
         self.assertIn('id="loading_time_picker_popup"', self.html)
         self.assertIn('id="ltp_hour"', self.html)
         self.assertIn('id="ltp_minute"', self.html)
-        self.assertIn('id="ltp_period"', self.html)
+        self.assertIn('id="ltp_preview"', self.html)
+        self.assertNotIn('id="ltp_period"', self.html)
         self.assertIn('id="ltp_cancel_btn"', self.html)
-        self.assertIn('id="ltp_done_btn"', self.html)
-        self.assertIn("z: 'hh:mm AM/PM'", self.html)
+        self.assertIn('id="ltp_save_btn"', self.html)
+        self.assertNotIn('id="ltp_done_btn"', self.html)
+        self.assertNotIn("hh:mm AM/PM", self.html)
+        self.assertNotIn("HH:MM AM/PM", self.html)
+        self.assertIn("z: 'hh:mm'", self.html)
         self.assertIn('id="edit_order_date_picker"', self.html)
         self.assertIn("if (!cfg || !cfg.required) return false;", self.html)
         self.assertIn("recomputeAutoFieldsOnEditFormWeb", self.html)
@@ -444,7 +448,7 @@ const sandbox = {
   activeItem: { data: {} },
   syncEditFormToActiveItem: () => {
     const el = mockEls['edit_loading_time'];
-    if (el) sandbox.activeItem.data['LoadingTime'] = sandbox.formatTime12hAmPmWeb(el.value) || el.value;
+    if (el) sandbox.activeItem.data['LoadingTime'] = sandbox.formatTime24hWeb(el.value) || el.value;
   },
   getBranchNameForCounterWeb: () => 'DELHI',
   document: {
@@ -462,26 +466,30 @@ vm.runInContext(sliceBetween('var loadingTimePickerBoundWeb = false;', 'function
 vm.runInContext(sliceBetween('const STEP2_INPUT_CONFIG =', 'function handleInvalidVerifyAndSave('), sandbox);
 vm.runInContext(sliceBetween('function getLrMandatoryStatus(item)', 'function updateExportButtonsVerificationState()'), sandbox);
 
-// 0. Strict 12h HH:MM AM/PM validation + normalization
+// 0. Strict 24h HH:MM validation + normalization (rejects AM/PM and out-of-range values)
 for (const [rawIn, expNorm] of [
-  ['03:30 PM', '03:30 PM'],
-  ['11:45 AM', '11:45 AM'],
-  ['12:00 AM', '12:00 AM'],
-  ['12:00 PM', '12:00 PM'],
-  ['3:30pm', '03:30 PM'],
-  ['9:05 am', '09:05 AM'],
+  ['00:00', '00:00'],
+  ['08:30', '08:30'],
+  ['12:00', '12:00'],
+  ['14:30', '14:30'],
+  ['17:45', '17:45'],
+  ['23:59', '23:59'],
+  ['8:30', '08:30'],
 ]) {
-  if (!sandbox.parseStrictTime12hWeb(rawIn) || sandbox.formatTime12hAmPmWeb(rawIn) !== expNorm) {
-    throw new Error('Expected valid normalization for ' + rawIn + ', got ' + sandbox.formatTime12hAmPmWeb(rawIn));
+  if (!sandbox.parseStrictTime24hWeb(rawIn) || sandbox.formatTime24hWeb(rawIn) !== expNorm) {
+    throw new Error('Expected valid normalization for ' + rawIn + ', got ' + sandbox.formatTime24hWeb(rawIn));
   }
 }
-for (const badIn of ['25:70 PM', '00:30 AM', '13:30 PM', '03:30', '14:30', '3:5 PM', '03:', '']) {
-  if (sandbox.parseStrictTime12hWeb(badIn)) {
-    throw new Error('Expected invalid strict 12h rejection for ' + badIn);
+for (const badIn of ['24:00', '25:70', '12:60', '03:30 PM', '11:45 AM', '08:30 am', '8:5', '03:', ':30', '']) {
+  if (sandbox.parseStrictTime24hWeb(badIn)) {
+    throw new Error('Expected invalid strict 24h rejection for ' + badIn);
   }
 }
-if (sandbox.getBnfFieldValue({ LoadingTime: '15:30' }, 'LoadingTime') !== '03:30 PM') {
-  throw new Error('Excel Preview getBnfFieldValue must format 15:30 as 03:30 PM');
+if (sandbox.getBnfFieldValue({ LoadingTime: '14:30' }, 'LoadingTime') !== '14:30') {
+  throw new Error('Excel Preview getBnfFieldValue must preserve 14:30');
+}
+if (sandbox.getBnfFieldValue({ LoadingTime: '03:30 PM' }, 'LoadingTime') !== '') {
+  throw new Error('Excel Preview getBnfFieldValue must reject AM/PM values');
 }
 
 // 1. Explicit invalid LoadingStartDate must return '' rather than silently falling back to GrDate
@@ -506,7 +514,7 @@ const completeData = {
   'Liscense No *': 'KA23 20180001234',
   'Valid Up to *': '31-12-2030',
   'LoadingStartDate': '12-10-2026',
-  'LoadingTime': '10:30 AM',
+  'LoadingTime': '14:30',
   'OrderNo': '',
   'OrderDate': '',
   'freight  *': '1850',
@@ -522,16 +530,16 @@ if (stInvalidLoadingDt.isVerified || !stInvalidLoadingDt.missingFields.includes(
   throw new Error('Expected unverified when LoadingStartDate invalid');
 }
 const stInvalidLoadingTm = sandbox.getLrMandatoryStatus({
-  data: Object.assign({}, completeData, { LoadingTime: '25:70 PM' })
+  data: Object.assign({}, completeData, { LoadingTime: '25:70' })
 });
 if (stInvalidLoadingTm.isVerified || !stInvalidLoadingTm.missingFields.includes('LoadingTime')) {
   throw new Error('Expected unverified when LoadingTime invalid');
 }
-const stManualIncompleteTm = sandbox.getLrMandatoryStatus({
-  data: Object.assign({}, completeData, { LoadingTime: '03:30', _loading_time_manual: 'true' })
+const stAmPmRejectedTm = sandbox.getLrMandatoryStatus({
+  data: Object.assign({}, completeData, { LoadingTime: '03:30 PM', _loading_time_manual: 'true' })
 });
-if (stManualIncompleteTm.isVerified || !stManualIncompleteTm.missingFields.includes('LoadingTime')) {
-  throw new Error('Expected unverified when manual LoadingTime lacks AM/PM');
+if (stAmPmRejectedTm.isVerified || !stAmPmRejectedTm.missingFields.includes('LoadingTime')) {
+  throw new Error('Expected unverified when manual LoadingTime contains AM/PM');
 }
 
 // 3. Simulated Step 2 + Customization inputs & Compact Time Picker DOM runtime
@@ -542,12 +550,12 @@ const baseVals = {
   edit_vehno: 'KA23B5235', edit_vehtype: 'Market',
   edit_cngr: 'HIMALAYA', edit_cngrgst: '27ABCDE1234F1Z5', edit_cnge: 'APEX',
   edit_cngegst: '', edit_reference: 'REF-1', edit_shipment_no: '',
-  edit_goods: 'Ayurvedic Medicine', edit_loading_date: '31-02-2026', edit_loading_time: '00:30 AM',
+  edit_goods: 'Ayurvedic Medicine', edit_loading_date: '31-02-2026', edit_loading_time: '24:30',
   edit_loading_time_error: '',
   edit_loading_time_wrap: '',
   edit_loading_time_picker_btn: '',
   loading_time_picker_popup: '',
-  ltp_hour: '', ltp_minute: '', ltp_period: '', ltp_cancel_btn: '', ltp_done_btn: '',
+  ltp_hour: '', ltp_minute: '', ltp_preview: '--:--', ltp_cancel_btn: '', ltp_save_btn: '',
   edit_order_no: '', edit_order_date: '',
   custom_customer: 'HIMALAYA WELLNESS COMPANY', custom_dept: '', custom_counter: 'DELHI',
   custom_veh_category: 'Market', custom_freight: '1850', custom_product_type: 'Surface-FTL',
@@ -575,80 +583,94 @@ if (!mockEls['edit_loading_date'].classList.contains('border-red-500')) {
   throw new Error('Loading Date must have red highlight when invalid');
 }
 if (!mockEls['edit_loading_time'].classList.contains('border-red-500') || mockEls['edit_loading_time_error'].classList.contains('hidden')) {
-  throw new Error('Loading Time must have red highlight and error text when invalid (00:30 AM)');
+  throw new Error('Loading Time must have red highlight and error text when invalid (24:30)');
 }
 if (mockEls['edit_order_no'].classList.contains('border-red-500') || mockEls['edit_order_date'].classList.contains('border-red-500')) {
   throw new Error('Empty Order No / Order Date must NOT show red validation borders');
 }
 
-// Incomplete '03:30' (missing AM/PM) and '13:30 PM' must also fail UI validation
-for (const badUi of ['03:30', '13:30 PM', '25:70 PM']) {
+// Incomplete / AM-PM / out-of-range entries must fail UI validation
+for (const badUi of ['03:30 PM', '24:00', '12:60', '08:', '25:70']) {
   mockEls['edit_loading_time'].value = badUi;
   sandbox.highlightEmptyFieldsStep2();
   if (!sandbox.getEmptyMandatoryFields().map(m => m.id).includes('edit_loading_time')) {
-    throw new Error('UI must reject invalid/incomplete Loading Time: ' + badUi);
+    throw new Error('UI must reject invalid/incomplete/AM-PM Loading Time: ' + badUi);
   }
 }
 
-// Compact Time Picker workflow:
-// Open when invalid/unselected -> dropdowns start unselected, Done disabled, original invalid value preserved on Cancel
+// Compact Time Picker workflow (Hour 00..23, Minute 00..59, Preview HH:MM, Cancel/Save):
 sandbox.openLoadingTimePickerPopupWeb();
 if (mockEls['loading_time_picker_popup'].classList.contains('hidden')) {
   throw new Error('Expected popup to open on clock click');
 }
-if (mockEls['ltp_hour'].children.length !== 12 || mockEls['ltp_minute'].children.length !== 60) {
-  throw new Error('Expected 12 hour options (01..12) and 60 minute options (00..59)');
+if (mockEls['ltp_hour'].children.length !== 24 || mockEls['ltp_minute'].children.length !== 60) {
+  throw new Error('Expected 24 hour options (00..23) and 60 minute options (00..59)');
 }
-if (mockEls['ltp_hour'].value !== '' || mockEls['ltp_minute'].value !== '' || mockEls['ltp_period'].value !== '' || !mockEls['ltp_done_btn'].disabled) {
-  throw new Error('Expected selectors unselected and Done disabled initially for invalid/empty input');
+if (mockEls['ltp_hour'].children[0].value !== '00' || mockEls['ltp_hour'].children[23].value !== '23') {
+  throw new Error('Hour options must span 00..23');
 }
-mockEls['ltp_hour'].value = '04';
+if (mockEls['ltp_hour'].value !== '' || mockEls['ltp_minute'].value !== '' || mockEls['ltp_preview'].textContent !== '--:--' || !mockEls['ltp_save_btn'].disabled) {
+  throw new Error('Expected selectors unselected, preview --:--, and Save disabled initially for invalid input');
+}
+mockEls['ltp_hour'].value = '14';
 mockEls['ltp_hour'].dispatchEvent({ type: 'change' });
-if (!mockEls['ltp_done_btn'].disabled) {
-  throw new Error('Done must stay disabled when only Hour is selected');
-}
-mockEls['ltp_minute'].value = '15';
-mockEls['ltp_minute'].dispatchEvent({ type: 'change' });
-if (!mockEls['ltp_done_btn'].disabled) {
-  throw new Error('Done must stay disabled until Period is also selected');
+if (!mockEls['ltp_save_btn'].disabled || mockEls['ltp_preview'].textContent !== '14:--') {
+  throw new Error('Save must stay disabled and preview show 14:-- when only Hour is selected');
 }
 // Cancel preserves previous text unchanged!
-mockEls['edit_loading_time'].value = '25:70 PM';
+mockEls['edit_loading_time'].value = '25:70';
 sandbox.closeLoadingTimePickerPopupWeb();
-if (mockEls['edit_loading_time'].value !== '25:70 PM' || !mockEls['loading_time_picker_popup'].classList.contains('hidden')) {
+if (mockEls['edit_loading_time'].value !== '25:70' || !mockEls['loading_time_picker_popup'].classList.contains('hidden')) {
   throw new Error('Cancel must close popup without changing previous input value');
 }
 
-// Open again, select 03:30 PM, Done enables & populates input + clears error
+// Open again, select 14:30, preview updates to 14:30, Save enables & populates input + clears error
 sandbox.openLoadingTimePickerPopupWeb();
-mockEls['ltp_hour'].value = '03';
+mockEls['ltp_hour'].value = '14';
 mockEls['ltp_hour'].dispatchEvent({ type: 'change' });
 mockEls['ltp_minute'].value = '30';
 mockEls['ltp_minute'].dispatchEvent({ type: 'change' });
-mockEls['ltp_period'].value = 'PM';
-mockEls['ltp_period'].dispatchEvent({ type: 'change' });
-if (mockEls['ltp_done_btn'].disabled) {
-  throw new Error('Done must enable once Hour, Minute, and AM/PM are all selected');
+if (mockEls['ltp_save_btn'].disabled || mockEls['ltp_preview'].textContent !== '14:30') {
+  throw new Error('Save must enable and preview show 14:30 once Hour and Minute are selected');
 }
 sandbox.confirmLoadingTimePickerPopupWeb();
-if (mockEls['edit_loading_time'].value !== '03:30 PM' || !mockEls['loading_time_picker_popup'].classList.contains('hidden')) {
-  throw new Error('Done must populate 03:30 PM and close popup; got ' + mockEls['edit_loading_time'].value);
+if (mockEls['edit_loading_time'].value !== '14:30' || !mockEls['loading_time_picker_popup'].classList.contains('hidden')) {
+  throw new Error('Save must populate 14:30 and close popup; got ' + mockEls['edit_loading_time'].value);
 }
 if (mockEls['edit_loading_time'].classList.contains('border-red-500') || !mockEls['edit_loading_time_error'].classList.contains('hidden')) {
-  throw new Error('Valid picked time 03:30 PM must clear red highlight and error text');
+  throw new Error('Valid picked time 14:30 must clear red highlight and error text');
 }
 
-// Re-open with 03:30 PM already present -> dropdowns initialize to 03, 30, PM & Done enabled;
-// changing selection then Cancel preserves 03:30 PM
+// Re-open with 14:30 already present -> dropdowns initialize to 14, 30, preview 14:30, Save enabled;
+// changing selection then Cancel preserves 14:30
 sandbox.openLoadingTimePickerPopupWeb();
-if (mockEls['ltp_hour'].value !== '03' || mockEls['ltp_minute'].value !== '30' || mockEls['ltp_period'].value !== 'PM' || mockEls['ltp_done_btn'].disabled) {
-  throw new Error('Reopening popup must initialize dropdowns from existing 03:30 PM');
+if (mockEls['ltp_hour'].value !== '14' || mockEls['ltp_minute'].value !== '30' || mockEls['ltp_preview'].textContent !== '14:30' || mockEls['ltp_save_btn'].disabled) {
+  throw new Error('Reopening popup must initialize dropdowns and preview from existing 14:30');
 }
-mockEls['ltp_hour'].value = '11';
-mockEls['ltp_period'].value = 'AM';
+mockEls['ltp_hour'].value = '08';
+mockEls['ltp_minute'].value = '05';
+mockEls['ltp_hour'].dispatchEvent({ type: 'change' });
+mockEls['ltp_minute'].dispatchEvent({ type: 'change' });
+if (mockEls['ltp_preview'].textContent !== '08:05') {
+  throw new Error('Preview must update dynamically while picking');
+}
 sandbox.closeLoadingTimePickerPopupWeb();
-if (mockEls['edit_loading_time'].value !== '03:30 PM') {
-  throw new Error('Cancel after changing dropdowns must preserve 03:30 PM');
+if (mockEls['edit_loading_time'].value !== '14:30') {
+  throw new Error('Cancel after changing dropdowns must preserve 14:30');
+}
+
+// Midnight 00:00 selection works cleanly
+sandbox.openLoadingTimePickerPopupWeb();
+mockEls['ltp_hour'].value = '00';
+mockEls['ltp_hour'].dispatchEvent({ type: 'change' });
+mockEls['ltp_minute'].value = '00';
+mockEls['ltp_minute'].dispatchEvent({ type: 'change' });
+if (mockEls['ltp_save_btn'].disabled || mockEls['ltp_preview'].textContent !== '00:00') {
+  throw new Error('00:00 must be selectable and enable Save');
+}
+sandbox.confirmLoadingTimePickerPopupWeb();
+if (mockEls['edit_loading_time'].value !== '00:00') {
+  throw new Error('Expected 00:00 after Save, got ' + mockEls['edit_loading_time'].value);
 }
 
 // Anchored positioning checks: flip upward when insufficient space below + clamp on narrow screen

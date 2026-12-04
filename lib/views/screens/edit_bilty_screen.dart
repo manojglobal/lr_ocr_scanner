@@ -167,8 +167,8 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
           if (!(_fieldFocusNodes[key]?.hasFocus ?? true)) {
             final c = _fieldControllers[key]!;
             final txt = c.text.trim();
-            if (txt.isNotEmpty && BatchItem.parseStrictTime12h(txt) != null) {
-              final norm = BatchItem.formatTime12hAmPm(txt);
+            if (txt.isNotEmpty && BatchItem.parseStrictTime24h(txt) != null) {
+              final norm = BatchItem.formatTime24h(txt);
               if (norm.isNotEmpty && c.text != norm) {
                 c.value = TextEditingValue(
                   text: norm,
@@ -529,8 +529,8 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         updated['LoadingStartDate'] = finalLd;
         updated['loading_start_date'] = finalLd;
       } else if (entry.key == 'LoadingTime') {
-        final parsedStrict = BatchItem.parseStrictTime12h(textVal);
-        final finalLt = parsedStrict != null ? BatchItem.formatTime12hAmPm(textVal) : textVal;
+        final parsedStrict = BatchItem.parseStrictTime24h(textVal);
+        final finalLt = parsedStrict != null ? BatchItem.formatTime24h(textVal) : textVal;
         updated['LoadingTime'] = finalLt;
         updated['Loading Time'] = finalLt;
         updated['loading_time'] = finalLt;
@@ -1219,7 +1219,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       return BatchItem.parseValidDate(trimmed) == null;
     }
     if (key == 'LoadingTime') {
-      return BatchItem.parseStrictTime12h(trimmed) == null;
+      return BatchItem.parseStrictTime24h(trimmed) == null;
     }
     return false;
   }
@@ -1250,8 +1250,8 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
           hintText: _getFieldPlaceholder(key),
           errorText: isTime && isRed
               ? (value.text.trim().isEmpty
-                  ? 'Required (HH:MM AM/PM)'
-                  : 'Enter valid HH:MM AM/PM')
+                  ? 'Required (HH:MM)'
+                  : 'Enter valid HH:MM (00-23:00-59)')
               : null,
           errorMaxLines: 2,
           hintStyle: const TextStyle(
@@ -1530,7 +1530,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       case 'Loading Start date *':
         return 'DD-MM-YYYY';
       case 'LoadingTime':
-        return 'HH:MM AM/PM';
+        return 'HH:MM';
       case 'ShipmentNo':
         return 'Enter Shipment No';
       case 'Reference':

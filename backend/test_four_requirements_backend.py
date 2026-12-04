@@ -162,7 +162,7 @@ class TestFourRequirementsBackend(unittest.TestCase):
             "ShipmentNo": "SHP-55112",
             "OrderNo": "ORD-7788",
             "OrderDate": "17/11/2026",
-            "LoadingTime": "9:30 AM",
+            "LoadingTime": "9:30",
         }
         canon_def = main.canonicalize_extracted_data(dict(doc_defaults))
         self.assertEqual(canon_def["PickupPoint"], "Kolkata")
@@ -170,7 +170,7 @@ class TestFourRequirementsBackend(unittest.TestCase):
         self.assertEqual(canon_def["EwayBillDate"], "18-11-2026")
         self.assertEqual(canon_def["LoadingStartDate"], "18-11-2026")
         self.assertEqual(canon_def["OrderDate"], "17-11-2026")
-        self.assertEqual(canon_def["LoadingTime"], "09:30 AM")
+        self.assertEqual(canon_def["LoadingTime"], "09:30")
         row_def = map_to_gr_row(canon_def, main.LR_FORMAT_58_HEADERS, web_mode=True)
         dict_def = dict(zip(main.LR_FORMAT_58_HEADERS, row_def))
         self.assertEqual(dict_def["PickupPoint"], "Kolkata")
@@ -180,7 +180,8 @@ class TestFourRequirementsBackend(unittest.TestCase):
         self.assertEqual(dict_def["ShipmentNo"], "SHP-55112")
         self.assertEqual(dict_def["OrderNo"], "ORD-7788")
         self.assertEqual(dict_def["OrderDate"], "17-11-2026")
-        self.assertEqual(dict_def["LoadingTime"], "09:30 AM")
+        self.assertEqual(dict_def["LoadingTime"], "09:30")
+        self.assertEqual(main._format_time_hhmm("09:30 AM"), "")
 
         # 2b. LoadingDate + TransitDays -> ExpectedDeliveryDate auto-calculation & manual overrides
         doc_calc = {
@@ -272,7 +273,7 @@ class TestFourRequirementsBackend(unittest.TestCase):
         self.assertEqual(exp_cell.value.strftime("%d-%m-%Y"), "25-11-2026")
         lt_cell = ws_out.cell(2, out_headers.index("LoadingTime") + 1)
         self.assertEqual(lt_cell.value, dt_time(9, 30))
-        self.assertEqual(lt_cell.number_format, "hh:mm AM/PM")
+        self.assertEqual(lt_cell.number_format, "hh:mm")
         wb_out.close()
 
         # 4. Audit snapshot helper resolves new columns cleanly
@@ -283,7 +284,8 @@ class TestFourRequirementsBackend(unittest.TestCase):
         self.assertEqual(audit_snapshot._get_val_from_dict(doc_custom, "ShipmentNo"), "SHP-55112")
         self.assertEqual(audit_snapshot._get_val_from_dict(doc_custom, "OrderNo"), "ORD-7788")
         self.assertEqual(audit_snapshot._get_val_from_dict(doc_custom, "OrderDate"), "17-11-2026")
-        self.assertEqual(audit_snapshot._get_val_from_dict(doc_custom, "LoadingTime"), "09:30 AM")
+        self.assertEqual(audit_snapshot._get_val_from_dict(doc_custom, "LoadingTime"), "09:30")
+        self.assertEqual(audit_snapshot._format_snapshot_time("09:30 AM"), "")
         self.assertEqual(audit_snapshot._get_val_from_dict(doc_custom, "ExpectedDeliveryDate"), "25-11-2026")
 
 if __name__ == "__main__":

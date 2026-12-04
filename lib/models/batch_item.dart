@@ -179,6 +179,7 @@ class BatchItem {
     return DateTime(y, m, d);
   }
 
+  /// Strictly parses 24-hour time strings (`HH:MM` or `HH:MM:SS`); rejects AM/PM.
   static ({int hour, int minute})? parseTimeHm(String? val) {
     if (val == null) return null;
     final s = val.trim();
@@ -187,29 +188,21 @@ class BatchItem {
     if (const {'none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'}.contains(low)) {
       return null;
     }
-    final m12 = RegExp(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp][Mm])$').firstMatch(s);
-    if (m12 != null) {
-      var h = int.tryParse(m12.group(1)!);
-      final min = int.tryParse(m12.group(2)!);
-      final ap = m12.group(4)!.toLowerCase();
-      if (h == null || min == null || h < 1 || h > 12 || min < 0 || min > 59) return null;
-      if (ap == 'pm' && h != 12) h += 12;
-      if (ap == 'am' && h == 12) h = 0;
-      return (hour: h, minute: min);
-    }
+    if (RegExp(r'[a-zA-Z]').hasMatch(s)) return null;
     final m24 = RegExp(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?$').firstMatch(s);
-    if (m24 != null) {
-      final h = int.tryParse(m24.group(1)!);
-      final min = int.tryParse(m24.group(2)!);
-      if (h == null || min == null || h < 0 || h > 23 || min < 0 || min > 59) return null;
-      return (hour: h, minute: min);
+    if (m24 == null) return null;
+    final h = int.tryParse(m24.group(1)!);
+    final min = int.tryParse(m24.group(2)!);
+    final sec = m24.group(3) != null ? int.tryParse(m24.group(3)!) : 0;
+    if (h == null || min == null || sec == null || h < 0 || h > 23 || min < 0 || min > 59 || sec < 0 || sec > 59) {
+      return null;
     }
-    return null;
+    return (hour: h, minute: min);
   }
 
-  /// Strictly parses 12-hour manual time entries formatted as HH:MM AM/PM.
-  /// Rejects invalid hours (00, 13..25), invalid minutes (>=60), or missing AM/PM.
-  static ({int hour, int minute, int hour12, String period})? parseStrictTime12h(String? val) {
+  /// Strictly parses manual 24-hour time entries formatted as `HH:MM`.
+  /// Validates hours 00-23 and minutes 00-59; rejects incomplete values or AM/PM.
+  static ({int hour, int minute})? parseStrictTime24h(String? val) {
     if (val == null) return null;
     final s = val.trim();
     if (s.isEmpty) return null;
@@ -217,31 +210,25 @@ class BatchItem {
     if (const {'none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'}.contains(low)) {
       return null;
     }
-    final m12 = RegExp(r'^(\d{1,2}):(\d{2})\s*([AaPp][Mm])$').firstMatch(s);
-    if (m12 == null) return null;
-    final h12 = int.tryParse(m12.group(1)!);
-    final min = int.tryParse(m12.group(2)!);
-    final period = m12.group(3)!.toUpperCase();
-    if (h12 == null || min == null || h12 < 1 || h12 > 12 || min < 0 || min > 59) {
+    if (RegExp(r'[a-zA-Z]').hasMatch(s)) return null;
+    final m24 = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(s);
+    if (m24 == null) return null;
+    final h = int.tryParse(m24.group(1)!);
+    final min = int.tryParse(m24.group(2)!);
+    if (h == null || min == null || h < 0 || h > 23 || min < 0 || min > 59) {
       return null;
     }
-    var h24 = h12;
-    if (period == 'PM' && h12 != 12) h24 += 12;
-    if (period == 'AM' && h12 == 12) h24 = 0;
-    return (hour: h24, minute: min, hour12: h12, period: period);
+    return (hour: h, minute: min);
   }
 
-  /// Formats any valid time (12h AM/PM or 24h) into canonical `HH:MM AM/PM`.
-  static String formatTime12hAmPm(String? val) {
+  /// Formats any valid 24-hour time into canonical `HH:MM`.
+  static String formatTime24h(String? val) {
     final parsed = parseTimeHm(val);
     if (parsed == null) return '';
-    final period = parsed.hour >= 12 ? 'PM' : 'AM';
-    var h12 = parsed.hour % 12;
-    if (h12 == 0) h12 = 12;
-    return '${h12.toString().padLeft(2, '0')}:${parsed.minute.toString().padLeft(2, '0')} $period';
+    return '${parsed.hour.toString().padLeft(2, '0')}:${parsed.minute.toString().padLeft(2, '0')}';
   }
 
-  static String formatTimeHhMm(String? val) => formatTime12hAmPm(val);
+  static String formatTimeHhMm(String? val) => formatTime24h(val);
 
   static String resolveLoadingStartDate(Map<String, String> rec) {
     if (rec['_loading_date_manual'] == 'true') {
@@ -532,9 +519,9 @@ class BatchItem {
         final raw = record[a];
         if (raw != null && raw.trim().isNotEmpty) {
           if (isManual) {
-            return parseStrictTime12h(raw) != null ? formatTime12hAmPm(raw) : raw.trim();
+            return parseStrictTime24h(raw) != null ? formatTime24h(raw) : raw.trim();
           }
-          return formatTime12hAmPm(raw);
+          return formatTime24h(raw);
         }
       }
       return '';
@@ -630,7 +617,7 @@ class BatchItem {
     } else if (key == 'LoadingTime' || key == 'Loading Time') {
       final isManual = record['_loading_time_manual'] == 'true';
       if (isManual) {
-        if (parseStrictTime12h(val) == null) return true;
+        if (parseStrictTime24h(val) == null) return true;
       } else if (parseTimeHm(val) == null) {
         return true;
       }
@@ -639,7 +626,7 @@ class BatchItem {
         if (raw.isNotEmpty &&
             !const {'none', 'null', 'nan', 'n/a', 'na', 'nil', '-', '--'}.contains(raw.toLowerCase())) {
           if (isManual) {
-            if (parseStrictTime12h(raw) == null) return true;
+            if (parseStrictTime24h(raw) == null) return true;
           } else if (parseTimeHm(raw) == null) {
             return true;
           }

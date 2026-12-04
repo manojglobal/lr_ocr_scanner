@@ -62,9 +62,9 @@ Future<void> pickDateForController(
   onDatePicked?.call();
 }
 
-/// Opens a compact anchored 3-dropdown custom time picker (Hour 01..12,
-/// Minute 00..59, AM/PM) near [anchorContext] without covering the entire screen.
-/// Writes the confirmed selection as `HH:MM AM/PM` only when Done is tapped.
+/// Opens a compact anchored 24-hour custom time picker (Hour 00..23,
+/// Minute 00..59, Selected Time preview) near [anchorContext] without covering
+/// the entire screen. Writes `HH:MM` only when Save is tapped.
 Future<void> pickTimeForController(
   BuildContext context,
   TextEditingController controller, {
@@ -81,10 +81,9 @@ Future<void> pickTimeForController(
     }
   }
 
-  final parsed = BatchItem.parseStrictTime12h(controller.text);
-  final String? initialHour = parsed?.hour12.toString().padLeft(2, '0');
+  final parsed = BatchItem.parseStrictTime24h(controller.text);
+  final String? initialHour = parsed?.hour.toString().padLeft(2, '0');
   final String? initialMinute = parsed?.minute.toString().padLeft(2, '0');
-  final String? initialPeriod = parsed?.period;
 
   final picked = await showGeneralDialog<String>(
     context: context,
@@ -97,7 +96,6 @@ Future<void> pickTimeForController(
         anchorRect: resolvedAnchor,
         initialHour: initialHour,
         initialMinute: initialMinute,
-        initialPeriod: initialPeriod,
       );
     },
   );
@@ -115,13 +113,11 @@ class _CompactLoadingTimePickerDialog extends StatefulWidget {
   final Rect? anchorRect;
   final String? initialHour;
   final String? initialMinute;
-  final String? initialPeriod;
 
   const _CompactLoadingTimePickerDialog({
     required this.anchorRect,
     required this.initialHour,
     required this.initialMinute,
-    required this.initialPeriod,
   });
 
   @override
@@ -132,25 +128,23 @@ class _CompactLoadingTimePickerDialog extends StatefulWidget {
 class _CompactLoadingTimePickerDialogState
     extends State<_CompactLoadingTimePickerDialog> {
   static final List<String> _hours =
-      List.generate(12, (i) => (i + 1).toString().padLeft(2, '0'));
+      List.generate(24, (i) => i.toString().padLeft(2, '0'));
   static final List<String> _minutes =
       List.generate(60, (i) => i.toString().padLeft(2, '0'));
-  static const List<String> _periods = ['AM', 'PM'];
 
   String? _selectedHour;
   String? _selectedMinute;
-  String? _selectedPeriod;
 
   @override
   void initState() {
     super.initState();
     _selectedHour = widget.initialHour;
     _selectedMinute = widget.initialMinute;
-    _selectedPeriod = widget.initialPeriod;
   }
 
-  bool get _canConfirm =>
-      _selectedHour != null && _selectedMinute != null && _selectedPeriod != null;
+  bool get _canConfirm => _selectedHour != null && _selectedMinute != null;
+
+  String get _previewText => '${_selectedHour ?? '--'}:${_selectedMinute ?? '--'}';
 
   Widget _buildSelector({
     required Key dropdownKey,
@@ -174,8 +168,8 @@ class _CompactLoadingTimePickerDialogState
         ),
         const SizedBox(height: 3),
         Container(
-          height: 38,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
             color: const Color(0xFFF8FAFC),
             borderRadius: BorderRadius.circular(8),
@@ -222,14 +216,14 @@ class _CompactLoadingTimePickerDialogState
     final screenH = mq.size.height;
     const margin = 8.0;
     const gap = 6.0;
-    const estPopupH = 160.0;
+    const estPopupH = 216.0;
 
     final safeTop = mq.padding.top + margin;
     final viewBottom = screenH - mq.viewInsets.bottom - mq.padding.bottom - margin;
     final double safeBottom = viewBottom > safeTop + 60.0 ? viewBottom : screenH - margin;
     final availW = (screenW - margin * 2).clamp(200.0, screenW);
-    final popupW = availW < 300.0 ? availW : 300.0;
-    final maxAllowedH = (safeBottom - safeTop).clamp(96.0, 260.0);
+    final popupW = availW < 280.0 ? availW : 280.0;
+    final maxAllowedH = (safeBottom - safeTop).clamp(96.0, 280.0);
 
     final anchor = widget.anchorRect;
     double left;
@@ -259,6 +253,7 @@ class _CompactLoadingTimePickerDialogState
     final effectiveH = maxAllowedH < estPopupH ? maxAllowedH : estPopupH;
     final maxTop = (safeBottom - effectiveH).clamp(safeTop, screenH);
     top = top.clamp(safeTop, maxTop);
+    final boxMaxH = (safeBottom - top).clamp(96.0, maxAllowedH);
 
     return Stack(
       children: [
@@ -280,14 +275,14 @@ class _CompactLoadingTimePickerDialogState
             clipBehavior: Clip.antiAlias,
             child: Container(
               key: const Key('loading_time_picker_popup'),
-              constraints: BoxConstraints(maxHeight: maxAllowedH),
+              constraints: BoxConstraints(maxHeight: boxMaxH),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: const Color(0xFFCBD5E1)),
               ),
               child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -308,60 +303,86 @@ class _CompactLoadingTimePickerDialogState
                           ),
                         ),
                         Text(
-                          'HH:MM AM/PM',
-                          style: TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+                          'HH:MM',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF64748B),
+                          ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Row(
                       children: [
                         Expanded(
-                          flex: 3,
                           child: _buildSelector(
                             dropdownKey: const Key('loading_time_hour_dropdown'),
-                            label: 'Hour',
+                            label: 'Hour (00–23)',
                             hint: 'Hr',
                             value: _selectedHour,
                             items: _hours,
                             onChanged: (v) => setState(() => _selectedHour = v),
                           ),
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 8),
                         Expanded(
-                          flex: 3,
                           child: _buildSelector(
                             dropdownKey: const Key('loading_time_minute_dropdown'),
-                            label: 'Minute',
+                            label: 'Minute (00–59)',
                             hint: 'Min',
                             value: _selectedMinute,
                             items: _minutes,
                             onChanged: (v) => setState(() => _selectedMinute = v),
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          flex: 4,
-                          child: _buildSelector(
-                            dropdownKey: const Key('loading_time_period_dropdown'),
-                            label: 'AM/PM',
-                            hint: 'AM/PM',
-                            value: _selectedPeriod,
-                            items: _periods,
-                            onChanged: (v) => setState(() => _selectedPeriod = v),
-                          ),
-                        ),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 6),
+                    Container(
+                      key: const Key('loading_time_preview_box'),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF0F9FF),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFBAE6FD)),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Selected Time',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF475569),
+                            ),
+                          ),
+                          Text(
+                            _previewText,
+                            key: const Key('loading_time_preview'),
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                              color: Color(0xFF0369A1),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                    const SizedBox(height: 4),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         TextButton(
                           key: const Key('loading_time_cancel_btn'),
                           style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                            minimumSize: const Size(0, 34),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                            minimumSize: const Size(0, 30),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
                           onPressed: () => Navigator.of(context).pop(),
                           child: const Text(
@@ -371,19 +392,20 @@ class _CompactLoadingTimePickerDialogState
                         ),
                         const SizedBox(width: 6),
                         FilledButton(
-                          key: const Key('loading_time_done_btn'),
+                          key: const Key('loading_time_save_btn'),
                           style: FilledButton.styleFrom(
                             backgroundColor: const Color(0xFF0284C7),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                            minimumSize: const Size(0, 34),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                            minimumSize: const Size(0, 30),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
                           onPressed: _canConfirm
                               ? () => Navigator.of(context).pop(
-                                    '$_selectedHour:$_selectedMinute $_selectedPeriod',
+                                    '$_selectedHour:$_selectedMinute',
                                   )
                               : null,
                           child: const Text(
-                            'Done',
+                            'Save',
                             style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                           ),
                         ),

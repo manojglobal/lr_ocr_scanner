@@ -1040,7 +1040,7 @@ def _sanitize_valid_date_ddmmyyyy(raw) -> str:
 
 
 def _parse_to_time_obj(raw) -> time | None:
-    """Parses HH:MM, HH:MM:SS, or 12-hour AM/PM time strings / objects into datetime.time."""
+    """Parses strict 24-hour HH:MM or HH:MM:SS strings / objects into datetime.time (rejects AM/PM)."""
     if raw is None:
         return None
     if isinstance(raw, datetime):
@@ -1052,28 +1052,27 @@ def _parse_to_time_obj(raw) -> time | None:
     if not s or s.lower() in ("none", "null", "nan", "n/a", "na", "nil", "-", "--"):
         return None
 
-    s_norm = re.sub(r'^(\d{1,2})\.(\d{2})(?:\.(\d{2}))?(\s*[AaPp][Mm])?$', r'\1:\2\3\4', s)
-    if re.match(r'^\d{1,2}:\d{4}(\s*[AaPp][Mm])?$', s_norm):
-        s_norm = re.sub(r'^(\d{1,2}):(\d{2})(\d{2})', r'\1:\2:\3', s_norm)
+    # Strictly reject AM/PM or any alphabetic suffix/prefix
+    if re.search(r'[A-Za-z]', s):
+        return None
 
-    for fmt in ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M%p", "%I:%M:%S %p", "%I:%M:%S%p"):
-        try:
-            return datetime.strptime(s_norm.upper(), fmt).time().replace(microsecond=0)
-        except ValueError:
-            pass
-    return None
+    m24 = re.match(r'^(\d{1,2}):(\d{2})(?::(\d{2}))?$', s)
+    if not m24:
+        return None
+    h = int(m24.group(1))
+    m = int(m24.group(2))
+    sec = int(m24.group(3)) if m24.group(3) is not None else 0
+    if not (0 <= h <= 23 and 0 <= m <= 59 and 0 <= sec <= 59):
+        return None
+    return time(h, m, sec)
 
 
 def _format_time_hhmm(raw) -> str:
-    """Formats a valid time string/object into locale-independent 12-hour HH:MM AM/PM; returns '' if invalid or empty."""
+    """Formats a valid 24-hour time string/object into HH:MM; returns '' if invalid, empty, or AM/PM."""
     t = _parse_to_time_obj(raw)
     if t is None:
         return ""
-    ap = "PM" if t.hour >= 12 else "AM"
-    h12 = t.hour % 12
-    if h12 == 0:
-        h12 = 12
-    return f"{h12:02d}:{t.minute:02d} {ap}"
+    return f"{t.hour:02d}:{t.minute:02d}"
 
 
 def _calculate_expected_delivery_date(base_date_val, transit_days_val) -> str:
@@ -4077,7 +4076,7 @@ def _build_workbook_for_docs(
                     t_val = _parse_to_time_obj(val)
                     if t_val is not None:
                         c.value = t_val
-                        c.number_format = 'hh:mm AM/PM'
+                        c.number_format = 'hh:mm'
                     else:
                         c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                 else:
@@ -4154,7 +4153,7 @@ def _build_workbook_for_docs(
                     t_val = _parse_to_time_obj(val)
                     if t_val is not None:
                         c.value = t_val
-                        c.number_format = 'hh:mm AM/PM'
+                        c.number_format = 'hh:mm'
                     else:
                         c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                 else:
@@ -4247,7 +4246,7 @@ def _build_workbook_for_docs(
                     t_val = _parse_to_time_obj(val)
                     if t_val is not None:
                         cell.value = t_val
-                        cell.number_format = 'hh:mm AM/PM'
+                        cell.number_format = 'hh:mm'
                     else:
                         cell.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                 else:
@@ -4373,7 +4372,7 @@ def _build_workbook_for_docs(
                     t_val = _parse_to_time_obj(val)
                     if t_val is not None:
                         c.value = t_val
-                        c.number_format = 'hh:mm AM/PM'
+                        c.number_format = 'hh:mm'
                     else:
                         c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
                 else:
