@@ -1,31 +1,31 @@
 # OCR to Excel: Project Context & Complete System Guide
-> **Latest System Update: November 24, 2026** — Reflects the live **52-column `Customer_Master_GTInfiniti-Consignment_Entry.xlsx`** schema on Backend & Web (adding `PickupPoint`, `DeliveryPoint`, `EwayBillDate`; legacy 49-col `LR_Format.xlsx` fallback + Flutter Android 49-col parity), Web-only rules (`Customer="Global Marketing"` default for Unicharm LRs via `client_source="web"`, `Branch` lookup from `BookingCounterMast.xlsx`, blank `CustomerRefcode`/`staxpaidby`/`DeliveryType`), disabled `driver_master.json` auto-fill, single-call PDF OCR (`120 DPI` + `page_lr_entries`), master `.xlsx` runtime loaders, file lifecycle registry, centralized remote config, LR authenticity validation, and strict user data isolation.
+> **Latest System Update: December 4, 2026** — Reflects the unified **58-column [`Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx`](Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx)** schema across Backend, Web, and Flutter Android (adding columns `BA–BF`: `ExpectedDeliveryDate`, `Reference`, `ShipmentNo`, `OrderNo`, `OrderDate`, `LoadingTime`; native Excel `dd-mm-yyyy` date cells and `hh:mm` time cells), **24-hour (`HH:MM`) Combined Text Input + Compact Clock Picker** for `LoadingTime` (zero `AM/PM`), 17 mandatory BNF verification fields (`ShipmentNo`, `LoadingStartDate`, `LoadingTime`, `Goods` mandatory; `ConsigneeGST`, `OrderNo`, `OrderDate` optional), Save & Verify input preservation, Web-only rules (`Customer="Global Marketing"` default for Unicharm LRs via `client_source="web"`, `Branch` lookup from `BookingCounterMast.xlsx`, blank `CustomerRefcode`/`staxpaidby`/`DeliveryType`), disabled `driver_master.json` auto-fill, Android default test server URL `http://122.179.131.232:9015` (Auto LAN mode off by default), unified root [`run_tests.py`](../run_tests.py) runner, and strict user data isolation.
 
 ---
 
 ## 1. Project Overview & Philosophy
 
-**OCR to Excel** is a dual-component logistics document extraction and audit platform engineered for **Box N Freight (BNF)**. It automates the ingestion of physical, scanned, photographed, and multi-page PDF consignment notes (bilty documents), extracts logistics data into the standardized **52-column Microsoft Excel format ([`docs/Customer_Master_GTInfiniti-Consignment_Entry.xlsx`](Customer_Master_GTInfiniti-Consignment_Entry.xlsx))** on Backend & Web (with legacy **49-column [`docs/LR_Format.xlsx`](LR_Format.xlsx)** preserved for Flutter client exports and template fallback), maintains an audit lifecycle trail, and supports soft deletion with a recycle bin.
+**OCR to Excel** is a dual-component logistics document extraction and audit platform engineered for **Box N Freight (BNF)**. It automates the ingestion of physical, scanned, photographed, and multi-page PDF consignment notes (bilty documents), extracts logistics data into the standardized **58-column Microsoft Excel format ([`docs/Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx`](Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx))** across Backend, Web, and Android, maintains an audit lifecycle trail, and supports soft deletion with a recycle bin.
 
 ### Dedicated Component Documentation
-* **Web Component Guide**: [`web_context.md`](web_context.md) — Browser-based single-page studio (`backend/static/index.html`), 52-column preview/export rules, Web-only Unicharm `"Global Marketing"` customer rule, SheetJS/Tesseract.js fallbacks, and web endpoints.
-* **Android Mobile App Guide**: [`android_context.md`](android_context.md) — Flutter mobile application (`lib/`), dual-engine ML Kit fallback, and release APK builds.
+* **Web Component Guide**: [`web_context.md`](web_context.md) — Browser-based single-page studio (`backend/static/index.html`), 58-column preview/export rules, compact 24-hour (`HH:MM`) Loading Time picker, Web-only Unicharm `"Global Marketing"` customer rule, SheetJS/Tesseract.js fallbacks, and web endpoints.
+* **Android Mobile App Guide**: [`android_context.md`](android_context.md) — Flutter mobile application (`lib/`), dual-engine ML Kit fallback, compact 24-hour (`HH:MM`) Loading Time dialog, default test server URL (`http://122.179.131.232:9015`), and release APK builds.
 * **Customer Format Matrix & Prompts**: [`Customer_LR_formats.md`](Customer_LR_formats.md), [`customer_scan_prompt.md`](customer_scan_prompt.md), [`himalaya_context.md`](himalaya_context.md), [`patanjali_context.md`](patanjali_context.md).
 * **Original Flutter v1 Roadmap**: [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) — Initial offline ML Kit 4-layer architecture notes.
 
 ### Core Architectural Pillars
-1. **Dual-Component Architecture**: A single-page **Web Studio** ([`backend/static/index.html`](../backend/static/index.html)) and a **Flutter Android app** ([`lib/`](../lib/)) share the FastAPI backend ([`backend/main.py`](../backend/main.py)) while preserving client-specific extraction & export isolation (`client_source="web"` / `web_mode=True` vs. Android `web_mode=False`).
-2. **Centralized Remote Server Configuration**: The Flutter client decouples the backend URL via [`AppConfigService`](../lib/services/app_config_service.dart) and [`server_config.json`](../server_config.json) / `GET /api/config`, without requiring manual Server IP UI on Android login.
+1. **Dual-Component Architecture**: A single-page **Web Studio** ([`backend/static/index.html`](../backend/static/index.html)) and a **Flutter Android app** ([`lib/`](../lib/)) share the FastAPI backend ([`backend/main.py`](../backend/main.py)) and unified **58-column** BNF schema while preserving client-specific extraction & export isolation (`client_source="web"` / `web_mode=True` vs. Android `web_mode=False`).
+2. **Centralized Server URL & Discovery ([`AppConfigService`](../lib/services/app_config_service.dart))**: The Flutter client defaults to `http://122.179.131.232:9015` (with Auto LAN mode off by default so fresh launches connect directly without LAN hijacking), while supporting manual Server URL saves (`SharedPreferences`), explicit `Auto-Detect Wi-Fi` discovery (`UDP 8001` / `/24` HTTP port `8000`), and `GET /api/config` / `ENV_MODE` overrides (`server_config.json`).
 3. **Genuine LR Validation & Single-Call Multi-LR Check**: Backend validation runs a single Gemini API call with `page_lr_entries` per-page auditing alongside text-layer checks, enforcing consignment markers, LR numbers, page limits (max 15 pages), and multi-LR rejection (`INVALID_LR`, `MULTIPLE_LRS`, `PAGE_LIMIT_EXCEEDED`), discarding invalid documents from history.
 4. **Hybrid Server + On-Device OCR Fallback**: Primary extraction uses Google Gemini (`MODEL_NAME` env `GEMINI_MODEL`, defaulting to `gemini-3.5-flash-lite`) on `POST /extract-handwriting`, with PDF pages rendered at `120 DPI` (`_select_gemini_pages_for_pdf` filtering blanks/capping high-signal pages) and automatic client-side fallback (Google ML Kit on Android, Tesseract.js on Web) when the server is unreachable.
 5. **Master Data Single Source of Truth (`docs/*.xlsx`)**:
-   * [`docs/Customer_Master_GTInfiniti-Consignment_Entry.xlsx`](Customer_Master_GTInfiniti-Consignment_Entry.xlsx) — Canonical **52-column** export header schema & primary downloadable template (`/download-template`).
-   * [`docs/LR_Format.xlsx`](LR_Format.xlsx) — Legacy **49-column** template fallback & Flutter client export schema (`lrFormat49Headers`).
+   * [`docs/Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx`](Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx) — Canonical **58-column** export header schema & primary downloadable template (`/download-template`).
+   * [`docs/LR_Format.xlsx`](LR_Format.xlsx) — Legacy template fallback in `docs/`.
    * [`docs/ManiFest.xlsx`](ManiFest.xlsx) — 45 customer/department rows (16 customer accounts, 3 `INACTIVE`) and GSTIN mappings.
    * [`docs/BookingCounterMast.xlsx`](BookingCounterMast.xlsx) — 30 booking counters (`Counter Name` → `Branch Name`).
    * [`docs/GoodsMaster.xlsx`](GoodsMaster.xlsx) — 2,789 commodity entries (2,776 active `Active == 'Y'`).
    * [`docs/VehicleTypeMaster.xlsx`](VehicleTypeMaster.xlsx) — 154 vehicle type definitions.
-6. **Driver Auto-Fill Disabled During OCR/Edit**: Auto-populating driver credentials from `driver_master.json` during extraction or form load is explicitly **disabled** in both [`backend/main.py`](../backend/main.py) and [`backend/static/index.html`](../backend/static/index.html) (`autoFetchAndFillMasterDriverWeb()`). Missing driver fields remain empty (`""`) unless present in the document dossier or entered manually (while `/api/master/driver` and `/api/master/register-driver` endpoints remain available).
+6. **Driver Auto-Fill Disabled During OCR/Edit**: Auto-populating driver credentials from `driver_master.json` during extraction or form load is explicitly **disabled** in [`backend/main.py`](../backend/main.py), [`backend/static/index.html`](../backend/static/index.html) (`autoFetchAndFillMasterDriverWeb()`), and Android (`MasterDataService.lookupDriver` unused on OCR/Edit). Missing driver fields remain empty (`""`) unless present in the document dossier or entered manually (while `/api/master/driver` and `/api/master/register-driver` endpoints remain available).
 7. **Multi-Page & Compliance Document Scraping**: Ingests multi-page PDFs/combined uploads (Bilty + Tax Invoice + E-Way Bill + RC Form 23A + DL + PAN + Seal photo) with labeled page/file boundaries.
 8. **Audit Trail & Export Lifecycle**: Tracks versions, user details, ISO timestamps, field-level diffs, and 30-day auto-purge via `file_lifecycle_service.py` and `audit_snapshot.py`. Audit Excel workbooks include `Sheet1` and `History`.
 9. **Strict User Data Isolation & Payload Optimization**: Endpoints (`/api/previous-uploads`, `/api/user-cloud-storage`, `/api/export-audit/history`) isolate records by normalized 10-digit mobile number / user ID and strip heavy base64 images from JSON persistence.
@@ -38,8 +38,7 @@
 flowchart TD
     subgraph Intake & Configuration
         A["Intake: Web Drag-Drop/Camera/PDF (client_source='web') OR Android Camera/Gallery"]
-        RC["Remote Config: server_config.json / api/config"] --> ACS["AppConfigService (Android Dynamic URL)"]
-        ACS ==> SVR["FastAPI Backend (backend/main.py)"]
+        RC["AppConfigService (Default: http://122.179.131.232:9015 / Manual / Auto-Detect Wi-Fi)"] ==> SVR["FastAPI Backend (backend/main.py)"]
         A --> SVR
     end
 
@@ -59,10 +58,10 @@ flowchart TD
     end
 
     subgraph Processing & Export
-        MD --> M["52-Col Backend/Web (Customer_Master_GTInfiniti) / 49-Col Flutter Schema"]
+        MD --> M["Unified 58-Col BNF Schema (Customer_Master_GTInfiniti__5_)\nNative Dates (dd-mm-yyyy) + 24h LoadingTime (hh:mm)"]
         M --> W{"client_source == 'web'?"}
         W -- "Yes (Web)" --> W1["Unicharm Customer = 'Global Marketing'\nBranch = BookingCounterMast Branch Name\nCountername intact\nCustomerRefcode / staxpaidby / DeliveryType = Blank"]
-        W -- "No (Android / Default)" --> W2["Preserve Android 49-Col & Existing Defaults\n(Unicharm = 'UNICHARM INDIA PVT. LTD.')"]
+        W -- "No (Android / Default)" --> W2["Android 58-Col Parity & Defaults\n(Unicharm = 'UNICHARM INDIA PVT. LTD.')"]
         W1 --> X["Dual Exports + Audit Registry + 30-Day Retention"]
         W2 --> X
     end
@@ -70,64 +69,70 @@ flowchart TD
 
 ---
 
-## 3. Standard 52-Column BNF Schema (`Customer_Master_GTInfiniti-Consignment_Entry.xlsx`)
+## 3. Standard 58-Column BNF Schema (`Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx`)
 
-The Backend (`LR_FORMAT_52_HEADERS`, with compatibility aliases `LR_FORMAT_49_HEADERS`, `GR_BNF_52_HEADERS`, `GR_BNF_49_HEADERS`, `GR_BNF_50_HEADERS` in `backend/main.py` and `backend/audit_snapshot.py`) and Web Studio (`BNF_49_COLUMNS` / `BNF_52_COLUMNS` in `backend/static/index.html`) export the **52 columns** defined in [`docs/Customer_Master_GTInfiniti-Consignment_Entry.xlsx`](Customer_Master_GTInfiniti-Consignment_Entry.xlsx) (zero asterisks in exported Excel headers; `BNF LR No` has been permanently removed). The Flutter mobile client (`lib/services/excel_service.dart` `lrFormat49Headers`) still exports the 49-column `LR_Format.xlsx` subset (omitting indices 10 `PickupPoint`, 11 `DeliveryPoint`, and 46 `EwayBillDate`):
+The Backend (`LR_FORMAT_58_HEADERS`, with compatibility aliases `LR_FORMAT_52_HEADERS`, `LR_FORMAT_49_HEADERS`, `GR_BNF_58_HEADERS`, `GR_BNF_52_HEADERS`, `GR_BNF_49_HEADERS`, `GR_BNF_50_HEADERS` in `backend/main.py` and `backend/audit_snapshot.py`), Web Studio (`BNF_49_COLUMNS` / `BNF_52_COLUMNS` / `BNF_58_COLUMNS` in `backend/static/index.html`), and Flutter mobile client (`ExcelService.lrFormat58Headers` / `lrFormat52Headers` / `lrFormat49Headers` in `lib/services/excel_service.dart` + `DocumentSchema.grBnf` in `lib/config/document_schema.dart`) all export the **58 columns (`A–BF`)** defined in [`docs/Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx`](Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx) (zero asterisks in exported Excel headers; `BNF LR No` permanently removed).
 
-| Index | Export Header | Data Source / Mapping Notes |
+| Index (Col) | Export Header | Data Source / Mapping Notes |
 |:---:|:---|:---|
-| 0 | `Branch` | **Web (`client_source="web"`)**: Resolved `Branch Name` from `docs/BookingCounterMast.xlsx` matching `Countername` (blank if no Counter). **Android/Default**: `branchrefcode` / `branch` / `counter_name`. |
-| 1 | `GrNo` | Primary Consignment / LR Number (`grno (*)` / `LR No *`). |
-| 2 | `GrDate` | Consignment / Bilty booking date (`DD-MM-YYYY` in `.xlsx`). |
-| 3 | `GrType` | Payment term (`TBB`, `PAID`, `TO PAY`). |
-| 4 | `Customer` | Billed corporate customer name (`Customer Name *`). **Web (`client_source="web"`)**: Unicharm LRs (`Unicharm`/`Vuicharm`/`Uvicharm`/`Micharm`) default to `"Global Marketing"` (while preserving explicit non-Unicharm manual edits and keeping `Consignor` intact). **Android/Default**: `"UNICHARM INDIA PVT. LTD."`. |
-| 5 | `CustomerDepartment` | Exact department string from `docs/ManiFest.xlsx` (`Depatment Name`). |
-| 6 | `Countername` | Exact `Counter Name` from Column 1 of `docs/BookingCounterMast.xlsx` (never overwritten by `Branch`). |
-| 7 | `TransitDays` | Integer day difference between `GrDate` and E-Way `ValidUpto`, or blank. |
-| 8 | `Origen` | Origin station / city (`orgrefcode`). |
-| 9 | `Destination` | Destination station / city (`destrefcode`). |
-| 10 | `PickupPoint` | Pickup location (`PickupPoint`, defaults to `Origen` / `orgrefcode`). *(52-col GTInfiniti schema)* |
-| 11 | `DeliveryPoint` | Delivery location (`DeliveryPoint`, defaults to `Destination` / `destrefcode`). *(52-col GTInfiniti schema)* |
-| 12 | `Consignor` | Consignor name & address (`cngr *`). |
-| 13 | `ConsignorGST` | Space-free 15-character Consignor GSTIN (`cngrgstno *`). |
-| 14 | `Consignee` | Consignee name & address (`cnge *`). |
-| 15 | `ConsigneeGST` | Space-free 15-character Consignee GSTIN (`cngegstno *`). |
-| 16 | `ProductName` | Product Type (`Surface-FTL`, `Surface-PTL`, `Global-TT`, `Global-MT`, `AIR`; kept separate from `productcode`). |
-| 17 | `Packing` | Packaging unit (`Box`, `Cartons`, `Bag`, etc.). |
-| 18 | `PMark` | Private mark / seal code (currently cleared blank in Web/Backend `map_to_gr_row`). |
-| 19 | `Goods` | Commodity description (matched against active `GoodsMaster.xlsx` entries in `canonicalize_extracted_data`; blank if unmatched). |
-| 20 | `VehicleNo` | Vehicle registration number (`Vehicle No *`). |
-| 21 | `VehicleTypeName` | Vehicle body/type (`Vehicle Type *`). |
-| 22 | `DriverName` | Driver name (only if present in document or entered manually; `driver_master.json` auto-fill disabled). |
-| 23 | `DriverMobileNo` | Driver 10-digit phone (blank if absent). |
-| 24 | `DrivingLicenseNo` | Commercial driving licence number (blank if absent). |
-| 25 | `DrivingValidUpto` | Driving licence transport validity date (`DD-MM-YYYY`, decoupled from E-Way `ValidUpto`). |
-| 26 | `LoadingStartDate` | Dispatch / loading date (`DD-MM-YYYY`, defaults to `GrDate`). |
-| 27 | `Freight` | Mandatory manual freight charge (validated non-empty before export). |
-| 28 | `OtherAmount` | Other charges (`oamount`; defaults to `0.0` / `0.00`, never copied from `valgoods`). |
-| 29 | `CGST` | Central GST (`0` / `0.00` for FTL). |
-| 30 | `SGST` | State GST (`0` / `0.00` for FTL). |
-| 31 | `IGST` | Always output as `0.00`. |
-| 32 | `Received` | Received amount (`0` if absent). |
-| 33 | `Advance` | Driver advance (`0` if absent). |
-| 34 | `CollectionBranch` | Collection station (`collectionstncode`, defaults from origin/destination). |
-| 35 | `FTL` | Load type (`FTL`, `LTL`, `Y`, `N`). |
-| 36 | `PCS` | Package count (`pckgs`). |
-| 37 | `OrderWeight` | Order weight if specified. |
-| 38 | `ActualWeight` | Actual weight in KG (`aweight`). |
-| 39 | `ChargableWeight` | Charged weight in KG (`cweight`). |
-| 40 | `ContractWeight` | Contract weight if specified. |
-| 41 | `ExtraMt` | Extra metric tons if specified. |
-| 42 | `CustomerRefcode` | **Web (`client_source="web"`)**: Always empty (`None`/blank). **Android/Default**: `custrefcode` (defaults to `CM001`). |
-| 43 | `staxpaidby` | **Web (`client_source="web"`)**: Always empty (`None`/blank). **Android/Default**: `C` / `E` / `T`. |
-| 44 | `DeliveryType` | **Web (`client_source="web"`)**: Always empty (`None`/blank). **Android/Default**: `D` / `G`. |
-| 45 | `EwayBillNo` | 12-digit GST E-Way Bill number. |
-| 46 | `EwayBillDate` | E-Way Bill issue date (`DD-MM-YYYY`, defaults to `GrDate`). *(52-col GTInfiniti schema)* |
-| 47 | `ValidUpto` | E-Way Bill validity expiry date (`DD-MM-YYYY`). |
-| 48 | `InvoiceNo` | Commercial invoice number. |
-| 49 | `InvoieDate` | Commercial invoice date (`DD-MM-YYYY`). |
-| 50 | `ValueOfGoods` | Declared goods value (`valgoods`). |
-| 51 | `viaborder` | Transit border checkpoint if applicable. |
+| 0 (`A`) | `Branch` | **Web (`client_source="web"`)**: Resolved `Branch Name` from `docs/BookingCounterMast.xlsx` matching `Countername` (blank if no Counter). **Android/Default**: Resolved `Branch Name` for Counter or `branchrefcode` / `branch`. |
+| 1 (`B`) | `GrNo` | Mandatory primary Consignment / LR Number (`grno (*)` / `LR No *`). |
+| 2 (`C`) | `GrDate` | Mandatory Consignment / Bilty booking date (native Excel date, `dd-mm-yyyy`). |
+| 3 (`D`) | `GrType` | Payment term (`TBB`, `PAID`, `TO PAY`). |
+| 4 (`E`) | `Customer` | Mandatory billed corporate customer name (`Customer Name *`). **Web (`client_source="web"`)**: Unicharm LRs (`Unicharm`/`Vuicharm`/`Uvicharm`/`Micharm`) default to `"Global Marketing"` (while preserving explicit non-Unicharm manual edits and keeping `Consignor` intact). **Android/Default**: `"UNICHARM INDIA PVT. LTD."`. |
+| 5 (`F`) | `CustomerDepartment` | Exact department string from `docs/ManiFest.xlsx` (`Depatment Name`; optional unless entered). |
+| 6 (`G`) | `Countername` | Exact `Counter Name` from Column 1 of `docs/BookingCounterMast.xlsx` (mandatory on Save & Verify; never overwritten by `Branch`). |
+| 7 (`H`) | `TransitDays` | Integer day difference between `GrDate` and sanitized E-Way `ValidUpto`, or manual user entry (blank if unavailable). |
+| 8 (`I`) | `Origen` | Origin station / city (`orgrefcode`). |
+| 9 (`J`) | `Destination` | Destination station / city (`destrefcode`). |
+| 10 (`K`) | `PickupPoint` | Pickup location (`PickupPoint`, defaults from `Origen` / `orgrefcode`). |
+| 11 (`L`) | `DeliveryPoint` | Delivery location (`DeliveryPoint`, defaults from `Destination` / `destrefcode`). |
+| 12 (`M`) | `Consignor` | Mandatory Consignor name & address (`cngr *`). |
+| 13 (`N`) | `ConsignorGST` | Mandatory space-free 15-character Consignor GSTIN (`cngrgstno *`). |
+| 14 (`O`) | `Consignee` | Mandatory Consignee name & address (`cnge *`). |
+| 15 (`P`) | `ConsigneeGST` | **Optional** Consignee GSTIN (`cngegstno *`; 15-character format-validated only when non-empty). |
+| 16 (`Q`) | `ProductName` | Mandatory Product Type (`Surface-FTL`, `Surface-PTL`, `Global-TT`, `Global-MT`, `AIR`; kept separate from `productcode`). |
+| 17 (`R`) | `Packing` | Packaging unit (`Box`, `Cartons`, `Bag`, etc.). |
+| 18 (`S`) | `PMark` | Private mark / seal code (cleared blank by default in export mapping). |
+| 19 (`T`) | `Goods` | **Mandatory** commodity description (validated/filtered against active `GoodsMaster.xlsx` entries, with `_goods_manual` flag preserving manual entries). |
+| 20 (`U`) | `VehicleNo` | Mandatory vehicle registration number (`Vehicle No *`). |
+| 21 (`V`) | `VehicleTypeName` | Mandatory vehicle body/type (`Vehicle Type *`, `VehicleTypeMaster.xlsx`). |
+| 22 (`W`) | `DriverName` | Mandatory driver name (only if present in document or entered manually; `driver_master.json` auto-fill disabled). |
+| 23 (`X`) | `DriverMobileNo` | Mandatory driver 10-digit phone. |
+| 24 (`Y`) | `DrivingLicenseNo` | Mandatory commercial driving licence number. |
+| 25 (`Z`) | `DrivingValidUpto` | Mandatory driving licence transport validity date (native Excel date `dd-mm-yyyy`, strictly decoupled from E-Way `ValidUpto`). |
+| 26 (`AA`) | `LoadingStartDate` | **Mandatory** dispatch / loading date (native Excel date `dd-mm-yyyy`; defaults from `GrDate` unless manually overridden; shown alongside `LoadingTime` in Cargo Details). |
+| 27 (`AB`) | `Freight` | Mandatory manual freight charge (validated non-empty before export). |
+| 28 (`AC`) | `OtherAmount` | Other charges (`oamount`; defaults to `0.0` / `0.00`, never copied from `valgoods`). |
+| 29 (`AD`) | `CGST` | Central GST (`0` / `0.00` for FTL). |
+| 30 (`AE`) | `SGST` | State GST (`0` / `0.00` for FTL). |
+| 31 (`AF`) | `IGST` | Always output as `0.00`. |
+| 32 (`AG`) | `Received` | Received amount (`0` if absent). |
+| 33 (`AH`) | `Advance` | Driver advance (`0` if absent). |
+| 34 (`AI`) | `CollectionBranch` | Collection station (`collectionstncode`, defaults from origin/destination). |
+| 35 (`AJ`) | `FTL` | Load type (`FTL`, `LTL`, `Y`, `N`). |
+| 36 (`AK`) | `PCS` | Package count (`pckgs`). |
+| 37 (`AL`) | `OrderWeight` | Order weight if specified. |
+| 38 (`AM`) | `ActualWeight` | Actual weight in KG (`aweight`). |
+| 39 (`AN`) | `ChargableWeight` | Charged weight in KG (`cweight`). |
+| 40 (`AO`) | `ContractWeight` | Contract weight if specified. |
+| 41 (`AP`) | `ExtraMt` | Extra metric tons if specified. |
+| 42 (`AQ`) | `CustomerRefcode` | **Web (`client_source="web"`)**: Always empty (`None`/blank). **Android/Default**: `custrefcode` (defaults to `CM001`). |
+| 43 (`AR`) | `staxpaidby` | **Web (`client_source="web"`)**: Always empty (`None`/blank). **Android/Default**: `C` / `E` / `T`. |
+| 44 (`AS`) | `DeliveryType` | **Web (`client_source="web"`)**: Always empty (`None`/blank). **Android/Default**: `D` / `G`. |
+| 45 (`AT`) | `EwayBillNo` | 12-digit GST E-Way Bill number. |
+| 46 (`AU`) | `EwayBillDate` | E-Way Bill issue date (native Excel date `dd-mm-yyyy`, defaults from `GrDate`). |
+| 47 (`AV`) | `ValidUpto` | E-Way Bill validity expiry date (native Excel date `dd-mm-yyyy`; strictly calendar-validated, decoupled from `DrivingValidUpto`). |
+| 48 (`AW`) | `InvoiceNo` | Commercial invoice number. |
+| 49 (`AX`) | `InvoieDate` | Commercial invoice date (native Excel date `dd-mm-yyyy`). |
+| 50 (`AY`) | `ValueOfGoods` | Declared goods value (`valgoods`). |
+| 51 (`AZ`) | `viaborder` | Transit border checkpoint if applicable. |
+| 52 (`BA`) | `ExpectedDeliveryDate` | Optional expected delivery date (auto-calculated from `LoadingStartDate`/`GrDate` + `TransitDays` unless manually edited; native Excel date `dd-mm-yyyy`). |
+| 53 (`BB`) | `Reference` | Optional reference identifier (in Consignor / Consignee tab). |
+| 54 (`BC`) | `ShipmentNo` | **Mandatory** shipment number (`ShipmentNo`; in Consignor / Consignee tab). |
+| 55 (`BD`) | `OrderNo` | **Optional** order number (in Cargo Details tab). |
+| 56 (`BE`) | `OrderDate` | **Optional** order date (native Excel date `dd-mm-yyyy`; in Cargo Details tab). |
+| 57 (`BF`) | `LoadingTime` | **Mandatory** 24-hour dispatch time (`HH:MM`, hours `00–23`, minutes `00–59`, no `AM/PM`); exported as native Excel time value with `hh:mm` display format. |
 
 ---
 
@@ -138,7 +143,7 @@ The Backend (`LR_FORMAT_52_HEADERS`, with compatibility aliases `LR_FORMAT_49_HE
    * Used for strict department validation (`validate_department_exact`), Origin-City department auto-detection (`auto_detect_department`), and party GSTIN lookup (`_match_party_gst`). Note: `"Global Marketing"` (the Web default for Unicharm LRs) maps case-insensitively to `GLOBAL MARKETING` departments (`GLOBAL-BANGLORE`, `GLOBAL-PUNJAB`, `GLOBAL-CHENNAI`, `GLOBAL-MH`, `GLOBAL-DEL`).
 2. **Booking Counters Master ([`docs/BookingCounterMast.xlsx`](BookingCounterMast.xlsx))**:
    * Contains **30** counter records (`Counter Name` → `Branch Name`, IDs `1..30`, including numeric counter `1` → `NAGPUR_1`).
-   * Used for strict counter validation (`validate_counter_exact`), Origin-City counter detection (`auto_detect_counter`), `/api/master/counters`, and Web `Branch` resolution (`get_branch_name_for_counter` / `getBranchNameForCounterWeb`).
+   * Used for strict counter validation (`validate_counter_exact`), Origin-City counter detection (`auto_detect_counter`), `/api/master/counters`, and `Branch` resolution (`get_branch_name_for_counter` / `getBranchNameForCounterWeb` / `MasterDataService.getBranchNameForCounter`).
 3. **Goods Master ([`docs/GoodsMaster.xlsx`](GoodsMaster.xlsx))**:
    * Contains **2,789** rows (**2,776** active `Active == 'Y'`) served by `/api/master/goods-master` & `/api/master/goods` and used to validate/filter `Goods` in backend post-processing (`canonicalize_extracted_data`).
 4. **Vehicle Type Master ([`docs/VehicleTypeMaster.xlsx`](VehicleTypeMaster.xlsx))**:
@@ -150,33 +155,33 @@ The Backend (`LR_FORMAT_52_HEADERS`, with compatibility aliases `LR_FORMAT_49_HE
 
 ## 5. FastAPI Backend Endpoints Reference ([`backend/main.py`](../backend/main.py))
 
-| Endpoint | Method | Purpose |
-|---|:---:|---|
-| `/` & `/web` | `GET` | Serves [`backend/static/index.html`](../backend/static/index.html). |
-| `/api/health` | `GET` | Healthcheck reporting status, model, and endpoints. |
-| `/api/config` | `GET` | Serves centralized remote config (`server_config.json`). |
-| `/download-apk` | `GET` | Streams Android release APK (`releases/ocr_to_excel.apk`). |
-| `/download-template` & `/api/template/download` | `GET` | Streams `docs/Customer_Master_GTInfiniti-Consignment_Entry.xlsx` (fallback: `docs/LR_Format.xlsx`). |
-| `/extract-handwriting` | `POST` | Color classification, Gemini Vision OCR (`120 DPI`), LR validation, `client_source="web"` Unicharm→`"Global Marketing"` normalization, and field mapping. |
-| `/api/assemble-pdf` | `POST` | Combines multi-file uploads into a single PDF dossier. |
-| `/generate-excel` | `POST` | Streams 52-col `.xlsx` workbook (accepts `client_source="web"` for Web export rules). |
-| `/api/auth/login`, `/send-otp`, `/verify-otp`, `/me`, `/logout` | `POST`/`GET` | User authentication and token sessions. |
-| `/api/master/manifest` & `/parties` | `GET` | Customer/department mappings and GSTINs from `ManiFest.xlsx`. |
-| `/api/master/counters` | `GET` | Counter list and `(counter_name, branch_name)` records from `BookingCounterMast.xlsx`. |
-| `/api/master/vehicle-types` | `GET` | Vehicle types from `VehicleTypeMaster.xlsx`. |
-| `/api/master/goods-master` & `/goods` | `GET` | Active commodity records from `GoodsMaster.xlsx`. |
-| `/api/master/driver` & `/register-driver` | `GET`/`POST` | Driver registry lookup and registration endpoints. |
-| `/api/export-excel-meta` | `POST` | Generates user `.xlsx` + backend audit `.xlsx` (honors `client_source="web"`). |
-| `/api/download-export/{filename}` | `GET` | Downloads user `.xlsx` export. |
-| `/api/download-audit-export/{filename}` | `GET` | Downloads backend audit `.xlsx` copy. |
-| `/api/export-audit/snapshot/{export_id}` | `GET` | Retrieves export audit snapshot metadata. |
-| `/api/export-audit/history` | `GET` | User-isolated export history (30-day retention). |
-| `/api/export-audit/{target}` & `/delete` | `DELETE`/`POST` | Deletes an export audit entry and its files. |
-| `/api/export-audit/download-all` | `GET` | Consolidated `.xlsx` of user's past exports (supports `client_source=web`). |
-| `/api/export-audit/cleanup-expired` | `POST` | Purges expired files and audit records older than 30 days. |
-| `/api/previous-uploads`, `/delete`, `/clear-all` | `GET`/`POST` | User-isolated upload history management. |
-| `/api/user-cloud-storage/*` | `GET`/`POST` | User-isolated active batch and upload history persistence (`save-batch`, `clear-all`, `delete-lr`, `delete-upload-history`, `undismiss-upload`). |
-| `/api/files/*` | `GET`/`POST` | Lifecycle metadata, soft-deleted Recycle Bin, version restore, and preview snapshots. |
+| Endpoint | Method | Payload / Params | Description |
+|---|:---:|---|---|
+| `/` & `/web` | `GET` | None | Serves [`backend/static/index.html`](../backend/static/index.html). |
+| `/api/health` | `GET` | None | Healthcheck reporting status, model, and endpoints. |
+| `/api/config` | `GET` | None | Serves centralized remote config (`server_config.json` / environment). |
+| `/download-apk` | `GET` | None | Streams Android release APK (`releases/ocr_to_excel.apk`). |
+| `/download-template` & `/api/template/download` | `GET` | None | Streams `docs/Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx` (58-column template, fallback: `docs/LR_Format.xlsx`). |
+| `/extract-handwriting` | `POST` | `multipart/form-data`: `file`/`files`, `client_source`, user fields | Color classification, Gemini Vision OCR (`120 DPI`), LR validation, `client_source="web"` Unicharm→`"Global Marketing"` normalization, and field mapping. |
+| `/api/assemble-pdf` | `POST` | `multipart/form-data` images/PDFs | Combines multi-file uploads into a single PDF dossier. |
+| `/generate-excel` | `POST` | `ExcelExportRequest` (`client_source`) | Streams **58-col** `.xlsx` workbook (accepts `client_source="web"` for Web export rules) with native `dd-mm-yyyy` dates & `hh:mm` time cells. |
+| `/api/auth/login`, `/send-otp`, `/verify-otp`, `/me`, `/logout` | `POST`/`GET` | JSON / Bearer token | User authentication and token sessions. |
+| `/api/master/manifest` & `/parties` | `GET` | None | Customer/department mappings and GSTINs from `ManiFest.xlsx`. |
+| `/api/master/counters` | `GET` | None | Counter list and `(counter_name, branch_name)` records from `BookingCounterMast.xlsx`. |
+| `/api/master/vehicle-types` | `GET` | None | Vehicle types from `VehicleTypeMaster.xlsx`. |
+| `/api/master/goods-master` & `/goods` | `GET` | None | Active commodity records from `GoodsMaster.xlsx`. |
+| `/api/master/driver` & `/register-driver` | `GET`/`POST` | `vehicle_no` / JSON | Driver registry lookup and registration endpoints. |
+| `/api/export-excel-meta` | `POST` | JSON docs (`client_source`) | Generates 58-col user `.xlsx` + backend audit `.xlsx` (`web_mode=True` when `client_source="web"`). |
+| `/api/download-export/{filename}` | `GET` | Path: `filename` | Downloads user `.xlsx` export. |
+| `/api/download-audit-export/{filename}` | `GET` | Path: `filename` | Downloads backend audit `.xlsx` copy. |
+| `/api/export-audit/snapshot/{export_id}` | `GET` | Path: `export_id` | Retrieves export audit snapshot metadata (58-col snapshot with 24h `HH:MM` `_format_snapshot_time`). |
+| `/api/export-audit/history` | `GET` | Query: `mobile`, `session_token` | User-isolated export history (30-day retention). |
+| `/api/export-audit/{target}` & `/delete` | `DELETE`/`POST` | Path / JSON | Deletes an export audit entry and its files. |
+| `/api/export-audit/download-all` | `GET` | Query: `mobile`, `client_source` | Consolidated 58-col `.xlsx` of user's past exports. |
+| `/api/export-audit/cleanup-expired` | `POST` | None | Purges expired files and audit records older than 30 days. |
+| `/api/previous-uploads`, `/delete`, `/clear-all` | `GET`/`POST` | User mobile / token | User-isolated upload history management. |
+| `/api/user-cloud-storage/*` | `GET`/`POST` | User mobile / token | User-isolated active batch and upload history persistence (`save-batch`, `clear-all`, `delete-lr`, `delete-upload-history`, `undismiss-upload`). |
+| `/api/files/*` | `GET`/`POST` | `file_id`, `version` | Lifecycle metadata, soft-deleted Recycle Bin, version restore, and preview snapshots. |
 
 ---
 
@@ -184,27 +189,29 @@ The Backend (`LR_FORMAT_52_HEADERS`, with compatibility aliases `LR_FORMAT_49_HE
 
 ```text
 ocr_to_excel/
-├── lib/                                  # Flutter app (37 Dart test files in test/)
-│   ├── config/document_schema.dart       # Schema definitions (grStock, grBnf 49-col, invoice, receipt, etc.)
-│   ├── models/                           # batch_item.dart, extraction_result.dart, ocr_word.dart
-│   ├── services/                         # app_config_service, gemini_backend_service, excel_service (lrFormat49Headers), master_data_service, file_lifecycle_service, ocr_service, etc.
+├── lib/                                  # Flutter app (44 Dart test files in test/)
+│   ├── config/document_schema.dart       # Schema definitions (grStock, grBnf 58-col, invoice, receipt, etc.)
+│   ├── models/                           # batch_item.dart (17 mandatoryKeys, 24h LoadingTime), extraction_result.dart, ocr_word.dart
+│   ├── services/                         # app_config_service (default http://122.179.131.232:9015), gemini_backend_service, excel_service (58-col + native dates/hh:mm times), master_data_service, file_lifecycle_service, ocr_service, user_cloud_service
 │   ├── state/batch_controller.dart
-│   └── views/                            # Screens & widgets
+│   └── views/                            # Screens (edit_bilty_screen, customization_driver_screen, etc.) & widgets (date_picker_field_helper compact 24h time picker, inline_searchable_dropdown_field, step_indicator_bar)
 ├── backend/
-│   ├── main.py                           # FastAPI app, OCR pipeline, master loaders & 52-col Excel generator
+│   ├── main.py                           # FastAPI app, OCR pipeline, master loaders & 58-col Excel generator
 │   ├── auth_service.py                   # OTP & token session store
 │   ├── user_cloud_service.py             # Per-user cloud DB (backend/data/cloud_db/)
 │   ├── file_lifecycle_service.py         # Version vault & SHA-256 registry
-│   ├── audit_snapshot.py                 # Audit log, 52-col snapshots & 30-day purge
+│   ├── audit_snapshot.py                 # Audit log, 58-col snapshots & 30-day purge
 │   ├── network_server.py                 # LAN pairing helper
-│   ├── static/index.html                 # Web Studio SPA (52-col schema)
+│   ├── static/index.html                 # Web Studio SPA (58-col schema, 24h HH:MM LoadingTime picker)
 │   ├── data/                             # driver_master.json, users.json, sessions.json, cloud_db/
 │   ├── export/                           # upload_LR/, snapshots_excel/, metadata/
-│   └── test_*.py                         # 9 backend Python test scripts
-├── docs/                                 # Context guides, prompt specs, 6 master/template .xlsx files, sample dossiers
-├── releases/ocr_to_excel.apk             # Android release APK
+│   └── test_*.py                         # 11 backend Python test scripts
+├── docs/                                 # Context guides, prompt specs, 6 master/template .xlsx files (Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx), sample dossiers
+├── run_tests.py                          # Unified root test runner executing all 11 Python + 44 Flutter test files
+├── app-release.apk                       # Latest universal release APK (built Dec 4, 2026; mirrors build/app/outputs/flutter-apk/app-release.apk)
+├── releases/ocr_to_excel.apk             # Previous APK served by /download-apk (Dec 2, 2026 until manually synced)
 ├── scripts/                              # search_files.py, manage_users.py, sync_exports.ps1
-├── main.py, run_server.bat, server_config.json
+└── main.py, run_server.bat, server_config.json
 ```
 
 ---
@@ -212,8 +219,9 @@ ocr_to_excel/
 ## 7. Operational Guidelines & Safety Constraints
 
 1. **Server Process Safety**: Do not run `backend/main.py` directly inside blocking tool calls (starts an indefinite Uvicorn HTTP server). Use `run_server.bat` or `python main.py` in a dedicated terminal.
-2. **Preserve `docs/*.xlsx` Runtime Sources**: `Customer_Master_GTInfiniti-Consignment_Entry.xlsx`, `LR_Format.xlsx`, `ManiFest.xlsx`, `BookingCounterMast.xlsx`, `GoodsMaster.xlsx`, and `VehicleTypeMaster.xlsx` are read at runtime by `backend/main.py`; keep their paths and column contracts aligned with `MasterDataService` and backend tests.
+2. **Preserve `docs/*.xlsx` Runtime Sources**: `Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx`, `LR_Format.xlsx`, `ManiFest.xlsx`, `BookingCounterMast.xlsx`, `GoodsMaster.xlsx`, and `VehicleTypeMaster.xlsx` are read at runtime by `backend/main.py`; keep their paths and column contracts aligned with `MasterDataService` and backend tests.
 3. **Web vs. Android Export & Extraction Isolation**: Web-only rules (Unicharm default `Customer = "Global Marketing"`; `Branch` mapped from `BookingCounterMast.xlsx` via Counter; `CustomerRefcode`, `staxpaidby`, and `DeliveryType` always empty) must stay scoped via `client_source="web"` (`is_web=True` / `web_mode=True`) so Android (`lib/` and non-web backend callers) remains unbroken.
 4. **Preserve `Countername` & `Consignor` Integrity**: Always keep `Countername` (`Counter`) as the exact `Counter Name` from Column 1 of `BookingCounterMast.xlsx` (never overwrite with `Branch Name`), and keep `Consignor` (`cngr *`) intact from the document even when `Customer` defaults to `"Global Marketing"` on Web Unicharm LRs.
-5. **Strict User Data Isolation**: All history, previous upload, and cloud DB queries must filter strictly by authenticated user mobile / ID.
-6. **No Unauthorized Code Changes**: Never modify code or master files outside explicitly approved scope.
+5. **Strict 24-Hour `LoadingTime` Standard (`HH:MM`)**: `LoadingTime` (Column `BF`, index `57`) accepts only 24-hour `HH:MM` (`00–23`, `00–59`), rejects `AM`/`PM` and incomplete/out-of-range strings, stays mandatory before `Save & Verify` / export without clearing user inputs on error, and writes native Excel time cells formatted as `hh:mm`.
+6. **Strict User Data Isolation**: All history, previous upload, and cloud DB queries must filter strictly by authenticated user mobile / ID.
+7. **No Unauthorized Code Changes**: Never modify code or master files outside explicitly approved scope.
