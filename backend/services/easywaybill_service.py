@@ -1264,13 +1264,13 @@ async def enrich_ocr_result(
     ewb_no, ewb_err = normalize_ewaybill_no(raw_ewb)
 
     if not cfg.enabled:
-        return working, build_enrichment_meta("disabled", ewb_no=ewb_no)
+        return working, build_enrichment_meta("disabled", ewaybill_no=ewb_no)
     if ewb_err == "missing_number":
         return working, build_enrichment_meta("missing_number")
     if ewb_err == "invalid_number":
         return working, build_enrichment_meta("invalid_number")
     if not has_configured_credentials(cfg):
-        return working, build_enrichment_meta("auth_error", ewb_no=ewb_no)
+        return working, build_enrichment_meta("auth_error", ewaybill_no=ewb_no)
 
     context = {
         "cngrgstno *": working.get("cngrgstno *") or working.get("cngrgstno") or "",

@@ -595,6 +595,30 @@ class TestEasyWayBillService(unittest.TestCase):
         self.assertEqual(meta_multi["status"], "invalid_number")
         self.assertFalse(called)
 
+    def test_disabled_and_missing_credentials_return_safe_meta(self):
+        async def _run_cases():
+            disabled_cfg = _make_config(enabled=False)
+            missing_pwd_cfg = _make_config(password="<ACTUAL_PASSWORD_FROM_SECURE_ENVIRONMENT>")
+            res_dis = await easywaybill_service.enrich_ocr_result(
+                {"grno": "LR-1", "ewaybillno": "181234567890"},
+                config=disabled_cfg,
+                session_manager=self._new_mgr(),
+            )
+            res_cred = await easywaybill_service.enrich_ocr_result(
+                {"grno": "LR-1", "ewaybillno": "181234567890"},
+                config=missing_pwd_cfg,
+                session_manager=self._new_mgr(),
+            )
+            return res_dis, res_cred
+
+        (data_dis, meta_dis), (data_cred, meta_cred) = asyncio.run(_run_cases())
+        self.assertEqual(data_dis["grno"], "LR-1")
+        self.assertEqual(meta_dis["status"], "disabled")
+        self.assertEqual(meta_dis["ewaybill_no"], "181234567890")
+        self.assertEqual(data_cred["grno"], "LR-1")
+        self.assertEqual(meta_cred["status"], "auth_error")
+        self.assertEqual(meta_cred["ewaybill_no"], "181234567890")
+
     # ------------------------------------------------------------------
     # 3. FastAPI Endpoints, Excel Schema & Web Frontend Contract
     # ------------------------------------------------------------------
