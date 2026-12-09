@@ -619,6 +619,45 @@ class TestEasyWayBillService(unittest.TestCase):
         self.assertEqual(meta_cred["status"], "auth_error")
         self.assertEqual(meta_cred["ewaybill_no"], "181234567890")
 
+    def test_logs_never_expose_passwords_or_tokens(self):
+        import contextlib
+        import io
+
+        final_jwt = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=4))
+        secret_pwd = "SUPER_SECRET_EWB_PWD_987"
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            p = request.url.path
+            if p.endswith("/auth/initlogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": "INIT_SECRET_TOK", "orgs": [{"orgId": "9"}]}})
+            if p.endswith("/auth/completelogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": final_jwt}})
+            if p.endswith("/org/getbusiness"):
+                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
+            return httpx.Response(200, json={"status": 1, "response": _sample_ewb_response("181234567890")})
+
+        async def _run():
+            cfg = _make_config(password=secret_pwd)
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await easywaybill_service.enrich_ocr_result(
+                    {"grno": "LR-LOG", "ewaybillno": "181234567890"},
+                    config=cfg,
+                    session_manager=mgr,
+                    client=client,
+                )
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            asyncio.run(_run())
+        out = buf.getvalue()
+        self.assertIn("[EasyWayBill] Starting lookup for E-Way Bill No: 181234567890", out)
+        self.assertIn("Calling API 1: POST", out)
+        self.assertIn("Calling API 4: GET", out)
+        self.assertNotIn(secret_pwd, out)
+        self.assertNotIn("INIT_SECRET_TOK", out)
+        self.assertNotIn(final_jwt, out)
+
     # ------------------------------------------------------------------
     # 3. FastAPI Endpoints, Excel Schema & Web Frontend Contract
     # ------------------------------------------------------------------

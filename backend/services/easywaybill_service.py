@@ -593,6 +593,7 @@ async def init_login(
 ) -> dict[str, Any]:
     """API 1: POST /auth/initlogin -> returns initial token and authorized organizations."""
     url = f"{config.base_url}/auth/initlogin"
+    print(f"[EasyWayBill] Calling API 1: POST {url}")
     try:
         resp = await client.post(
             url,
@@ -601,14 +602,17 @@ async def init_login(
             timeout=config.timeout_seconds,
         )
     except httpx.TimeoutException:
+        print("[EasyWayBill] API 1 timeout on /auth/initlogin")
         return {"ok": False, "status": "timeout"}
-    except httpx.RequestError:
+    except httpx.RequestError as exc:
+        print(f"[EasyWayBill] API 1 network error on /auth/initlogin: {type(exc).__name__}")
         return {"ok": False, "status": "network_error"}
 
     try:
         payload = resp.json()
     except Exception:
         status, _ = _classify_api_failure(resp.status_code, None, resp.text, is_login=True)
+        print(f"[EasyWayBill] API 1 invalid JSON (http={resp.status_code}) -> {status}")
         return {"ok": False, "status": status}
 
     if not isinstance(payload, dict):
@@ -616,6 +620,8 @@ async def init_login(
 
     if resp.status_code >= 400 or payload.get("status") != 1:
         status, _ = _classify_api_failure(resp.status_code, payload, resp.text, is_login=True)
+        codes, msg = _extract_error_codes_and_message(payload)
+        print(f"[EasyWayBill] API 1 failed (http={resp.status_code}, api_status={payload.get('status')}, codes={codes}, msg={msg!r}) -> {status}")
         return {"ok": False, "status": status}
 
     inner = payload.get("response")
@@ -623,17 +629,22 @@ async def init_login(
         return {"ok": False, "status": "auth_error"}
 
     if inner.get("passwordexpired") is True:
+        print("[EasyWayBill] API 1 reported password expired")
         return {"ok": False, "status": "auth_error"}
     if inner.get("mfaRequired") or inner.get("otpRequired"):
+        print("[EasyWayBill] API 1 requires MFA/OTP")
         return {"ok": False, "status": "auth_error"}
 
     token = str(inner.get("token") or "").strip()
     orgs = inner.get("orgs")
     if not token:
+        print("[EasyWayBill] API 1 returned empty initial token")
         return {"ok": False, "status": "auth_error"}
     if not isinstance(orgs, list) or len(orgs) == 0:
+        print("[EasyWayBill] API 1 returned empty organizations list")
         return {"ok": False, "status": "organization_required"}
 
+    print(f"[EasyWayBill] API 1 OK (http={resp.status_code}, orgs_count={len(orgs)})")
     return {"ok": True, "token": token, "orgs": orgs}
 
 
@@ -645,6 +656,7 @@ async def complete_login(
 ) -> dict[str, Any]:
     """API 2: POST /auth/completelogin -> exchanges initial token + lowercase orgid for final JWT."""
     url = f"{config.base_url}/auth/completelogin"
+    print(f"[EasyWayBill] Calling API 2: POST {url} (orgid={org_id})")
     try:
         resp = await client.post(
             url,
@@ -653,14 +665,17 @@ async def complete_login(
             timeout=config.timeout_seconds,
         )
     except httpx.TimeoutException:
+        print("[EasyWayBill] API 2 timeout on /auth/completelogin")
         return {"ok": False, "status": "timeout"}
-    except httpx.RequestError:
+    except httpx.RequestError as exc:
+        print(f"[EasyWayBill] API 2 network error on /auth/completelogin: {type(exc).__name__}")
         return {"ok": False, "status": "network_error"}
 
     try:
         payload = resp.json()
     except Exception:
         status, _ = _classify_api_failure(resp.status_code, None, resp.text, is_login=True)
+        print(f"[EasyWayBill] API 2 invalid JSON (http={resp.status_code}) -> {status}")
         return {"ok": False, "status": status}
 
     if not isinstance(payload, dict):
@@ -668,19 +683,25 @@ async def complete_login(
 
     if resp.status_code >= 400 or payload.get("status") != 1:
         status, _ = _classify_api_failure(resp.status_code, payload, resp.text, is_login=True)
+        codes, msg = _extract_error_codes_and_message(payload)
+        print(f"[EasyWayBill] API 2 failed (http={resp.status_code}, api_status={payload.get('status')}, codes={codes}, msg={msg!r}) -> {status}")
         return {"ok": False, "status": status}
 
     inner = payload.get("response")
     if not isinstance(inner, dict):
         return {"ok": False, "status": "auth_error"}
     if inner.get("passwordexpired") is True:
+        print("[EasyWayBill] API 2 reported password expired")
         return {"ok": False, "status": "auth_error"}
 
     final_token = str(inner.get("token") or "").strip()
     if not final_token:
+        print("[EasyWayBill] API 2 returned empty final token")
         return {"ok": False, "status": "auth_error"}
 
     expires_at = decode_jwt_exp_utc(final_token)
+    exp_str = expires_at.isoformat(timespec="seconds") if expires_at else "unknown"
+    print(f"[EasyWayBill] API 2 OK (http={resp.status_code}, exp_utc={exp_str})")
     return {"ok": True, "token": final_token, "expires_at": expires_at}
 
 
@@ -691,6 +712,7 @@ async def get_registered_businesses(
 ) -> dict[str, Any]:
     """API 3: GET /org/getbusiness -> fetches registered GSTIN/Transporter records."""
     url = f"{config.base_url}/org/getbusiness"
+    print(f"[EasyWayBill] Calling API 3: GET {url}")
     try:
         resp = await client.get(
             url,
@@ -701,14 +723,17 @@ async def get_registered_businesses(
             timeout=config.timeout_seconds,
         )
     except httpx.TimeoutException:
+        print("[EasyWayBill] API 3 timeout on /org/getbusiness")
         return {"ok": False, "status": "timeout"}
-    except httpx.RequestError:
+    except httpx.RequestError as exc:
+        print(f"[EasyWayBill] API 3 network error on /org/getbusiness: {type(exc).__name__}")
         return {"ok": False, "status": "network_error"}
 
     try:
         payload = resp.json()
     except Exception:
         status, _ = _classify_api_failure(resp.status_code, None, resp.text, is_login=False)
+        print(f"[EasyWayBill] API 3 invalid JSON (http={resp.status_code}) -> {status}")
         return {"ok": False, "status": status}
 
     if not isinstance(payload, dict):
@@ -716,11 +741,14 @@ async def get_registered_businesses(
 
     if resp.status_code >= 400 or payload.get("status") != 1:
         status, _ = _classify_api_failure(resp.status_code, payload, resp.text, is_login=False)
+        codes, msg = _extract_error_codes_and_message(payload)
+        print(f"[EasyWayBill] API 3 failed (http={resp.status_code}, api_status={payload.get('status')}, codes={codes}, msg={msg!r}) -> {status}")
         return {"ok": False, "status": status}
 
     businesses = payload.get("response")
     if not isinstance(businesses, list):
         return {"ok": False, "status": "gstin_required"}
+    print(f"[EasyWayBill] API 3 OK (http={resp.status_code}, businesses_count={len(businesses)})")
     return {"ok": True, "businesses": businesses}
 
 
@@ -917,11 +945,13 @@ class EasyWayBillSessionManager:
         if not force_refresh:
             with self._sync_lock:
                 if self._session_cache_key == cache_key and self._is_session_usable(self._session, config, now_utc):
+                    print(f"[EasyWayBill] Reusing in-memory session (org_id={self._session.get('org_id')}, gstin={self._session.get('gstin')})")
                     return {"ok": True, "session": dict(self._session)}
                 shared = self._load_shared_cache(cache_key)
                 if self._is_session_usable(shared, config, now_utc):
                     self._session = shared
                     self._session_cache_key = cache_key
+                    print(f"[EasyWayBill] Reusing shared cached session (org_id={shared.get('org_id')}, gstin={shared.get('gstin')})")
                     return {"ok": True, "session": dict(shared)}
 
         async_lock = self._get_async_lock()
@@ -943,6 +973,8 @@ class EasyWayBillSessionManager:
 
                 if self._auth_cooldown_until is not None:
                     if now_utc < self._auth_cooldown_until:
+                        rem = int((self._auth_cooldown_until - now_utc).total_seconds())
+                        print(f"[EasyWayBill] Auth cooldown active ({rem}s remaining) -> skipping login")
                         return {"ok": False, "status": self._last_cooldown_status}
                     self._auth_cooldown_until = None
                     self._consecutive_auth_failures = 0
@@ -1056,6 +1088,7 @@ async def _call_ewb_data_once(
     token: str,
 ) -> dict[str, Any]:
     url = f"{config.base_url}/ewb/data"
+    print(f"[EasyWayBill] Calling API 4: GET {url}?ewbNo={ewb_no}&gstin={gstin}")
     try:
         resp = await client.get(
             url,
@@ -1064,14 +1097,17 @@ async def _call_ewb_data_once(
             timeout=config.timeout_seconds,
         )
     except httpx.TimeoutException:
+        print(f"[EasyWayBill] API 4 timeout for ewbNo={ewb_no}")
         return {"ok": False, "status": "timeout", "token_expired": False}
-    except httpx.RequestError:
+    except httpx.RequestError as exc:
+        print(f"[EasyWayBill] API 4 network error for ewbNo={ewb_no}: {type(exc).__name__}")
         return {"ok": False, "status": "network_error", "token_expired": False}
 
     try:
         payload = resp.json()
     except Exception:
         status, tok_exp = _classify_api_failure(resp.status_code, None, resp.text, is_login=False)
+        print(f"[EasyWayBill] API 4 invalid JSON (http={resp.status_code}) -> {status}")
         return {"ok": False, "status": status, "token_expired": tok_exp}
 
     if not isinstance(payload, dict):
@@ -1079,6 +1115,8 @@ async def _call_ewb_data_once(
 
     if resp.status_code >= 400 or payload.get("status") != 1:
         status, tok_exp = _classify_api_failure(resp.status_code, payload, resp.text, is_login=False)
+        codes, msg = _extract_error_codes_and_message(payload)
+        print(f"[EasyWayBill] API 4 failed (http={resp.status_code}, api_status={payload.get('status')}, codes={codes}, msg={msg!r}) -> {status}")
         return {"ok": False, "status": status, "token_expired": tok_exp}
 
     inner = payload.get("response")
@@ -1088,8 +1126,10 @@ async def _call_ewb_data_once(
     sanitized = _sanitize_ewb_response_payload(inner)
     returned_ewb = re.sub(r"\D", "", sanitized.get("ewbNo") or "")
     if returned_ewb != ewb_no:
+        print(f"[EasyWayBill] API 4 ewbNo mismatch: requested={ewb_no}, returned={returned_ewb}")
         return {"ok": False, "status": "server_error", "token_expired": False}
 
+    print(f"[EasyWayBill] API 4 OK (http={resp.status_code}, ewbNo={ewb_no})")
     return {"ok": True, "ewb_data": sanitized}
 
 
@@ -1264,13 +1304,19 @@ async def enrich_ocr_result(
     ewb_no, ewb_err = normalize_ewaybill_no(raw_ewb)
 
     if not cfg.enabled:
+        print(f"[EasyWayBill] Skipped lookup (EWAYBILL_ENABLED=false, ewb={ewb_no or 'none'})")
         return working, build_enrichment_meta("disabled", ewaybill_no=ewb_no)
     if ewb_err == "missing_number":
+        print("[EasyWayBill] Skipped lookup (no E-Way Bill number extracted from LR)")
         return working, build_enrichment_meta("missing_number")
     if ewb_err == "invalid_number":
+        print(f"[EasyWayBill] Skipped lookup (invalid/multiple E-Way Bill number: {str(raw_ewb)!r})")
         return working, build_enrichment_meta("invalid_number")
     if not has_configured_credentials(cfg):
+        print(f"[EasyWayBill] Skipped API call (EWAYBILL_USERID or EWAYBILL_PASSWORD missing/placeholder in .env, ewb={ewb_no})")
         return working, build_enrichment_meta("auth_error", ewaybill_no=ewb_no)
+
+    print(f"[EasyWayBill] Starting lookup for E-Way Bill No: {ewb_no}")
 
     context = {
         "cngrgstno *": working.get("cngrgstno *") or working.get("cngrgstno") or "",
@@ -1376,6 +1422,7 @@ async def enrich_ocr_result(
     else:
         final_status = "success"
 
+    print(f"[EasyWayBill] Enrichment complete: ewbNo={ewb_no}, status={final_status}, updated_fields={updated_fields}")
     return working, build_enrichment_meta(
         final_status,
         ewaybill_no=ewb_no,
