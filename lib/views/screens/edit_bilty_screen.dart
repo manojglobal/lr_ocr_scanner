@@ -58,8 +58,6 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
   late Map<String, dynamic> _ewbEnrichment;
   late List<String> _ewbManualFields;
   final Map<String, String> _lastControllerTexts = {};
-  bool _isRefreshingEwaybill = false;
-  int _ewbLookupRequestSeq = 0;
 
   // 4 Tabs matching Web Version
   final List<String> _basicKeys = [
@@ -172,142 +170,8 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     }
   }
 
-  Future<void> _refreshEwaybillDetails() async {
-    if (_isRefreshingEwaybill) return;
-    final currentEngine = _currentItem.ocrEngine;
-    if (currentEngine == 'ml_fallback') {
-      if (mounted) {
-        setState(() {
-          _ewbEnrichment = BatchItem.normalizeEwbEnrichment(
-            const {'status': 'offline'},
-            record: _currentItem.record,
-            ocrEngine: currentEngine,
-          );
-        });
-      }
-      return;
-    }
-
-    final snapshotItem = _collectUpdatedItem();
-    final rawEwb = (_fieldControllers['ewaybillno']?.text ?? '').trim();
-    if (rawEwb.isEmpty) {
-      if (mounted) {
-        setState(() {
-          _ewbEnrichment = BatchItem.normalizeEwbEnrichment(
-            const {'status': 'missing_number', 'updated_fields': <String>[]},
-            record: snapshotItem.record,
-          );
-          _ewbManualFields = <String>[];
-          _collectUpdatedItem();
-        });
-      }
-      return;
-    }
-    if (!RegExp(r'^\d{12}$').hasMatch(rawEwb)) {
-      if (mounted) {
-        setState(() {
-          _ewbEnrichment = BatchItem.normalizeEwbEnrichment(
-            {'status': 'invalid_number', 'ewaybill_no': rawEwb, 'updated_fields': <String>[]},
-            record: snapshotItem.record,
-          );
-          _ewbManualFields = <String>[];
-          _collectUpdatedItem();
-        });
-      }
-      return;
-    }
-
-    final reqSeq = ++_ewbLookupRequestSeq;
-    final itemId = _currentItem.id;
-    setState(() {
-      _isRefreshingEwaybill = true;
-      _ewbEnrichment = {
-        'status': 'loading',
-        'message': BatchItem.ewbStatusMeta['loading']!['message']!,
-        'ewaybill_no': rawEwb,
-        'updated_fields': _activeEwbUpdatedFields,
-        'api_field_values': _ewbEnrichment['api_field_values'] ?? <String, String>{},
-      };
-    });
-
-    try {
-      final resp = await widget.controller.geminiService.lookupEwaybillDetails(
-        ewaybillNo: rawEwb,
-        currentData: Map<String, String>.from(snapshotItem.record),
-        manualFields: List<String>.from(_ewbManualFields),
-        sessionToken: widget.controller.activeSessionToken,
-      );
-      if (!mounted || reqSeq != _ewbLookupRequestSeq || _currentItem.id != itemId) return;
-      final liveEwb = (_fieldControllers['ewaybillno']?.text ?? '').trim();
-      if (liveEwb != rawEwb) return;
-
-      final nextMeta = BatchItem.normalizeEwbEnrichment(
-        resp['ewaybill_enrichment'],
-        record: snapshotItem.record,
-      );
-      final rawData = resp['data'];
-      final mergedRecord = Map<String, String>.from(snapshotItem.record);
-      if (rawData is Map) {
-        rawData.forEach((k, v) {
-          if (k != null && v != null) {
-            mergedRecord[k.toString()] = v.toString();
-          }
-        });
-      }
-
-      _suppressAutoCalcListeners = true;
-      try {
-        setState(() {
-          _ewbEnrichment = nextMeta;
-          if (resp['success'] == true) {
-            _ewbManualFields = <String>[];
-          }
-          _currentItem = _currentItem.copyWith(
-            record: mergedRecord,
-            ewaybillEnrichment: nextMeta,
-            ewaybillManualFields: List<String>.from(_ewbManualFields),
-          );
-          for (final entry in _fieldControllers.entries) {
-            final newVal = _currentItem.resolveField(entry.key);
-            if (entry.value.text != newVal) {
-              entry.value.text = newVal;
-            }
-            _lastControllerTexts[entry.key] = entry.value.text;
-          }
-          _prevMirrorGrdt = (_fieldControllers['grdt *']?.text ?? '').trim();
-          _prevPartyNames['cngr *'] = (_fieldControllers['cngr *']?.text ?? '').trim();
-          _prevPartyNames['cnge *'] = (_fieldControllers['cnge *']?.text ?? '').trim();
-        });
-      } finally {
-        _suppressAutoCalcListeners = false;
-      }
-      widget.controller.updateItem(_collectUpdatedItem());
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isRefreshingEwaybill = false;
-        });
-      } else {
-        _isRefreshingEwaybill = false;
-      }
-    }
-  }
-
-  ({Color bg, Color border, Color fg, IconData icon, bool showRefresh}) _statusVisualsForEwb(String status) {
+  ({Color bg, Color border, Color fg, IconData icon}) _statusVisualsForEwb(String status) {
     final tone = BatchItem.ewbStatusMeta[status]?['tone'] ?? 'grey';
-    final canRefresh = const {
-      'not_found',
-      'invalid_number',
-      'server_error',
-      'network_error',
-      'timeout',
-      'auth_error',
-      'access_denied',
-      'rate_limited',
-      'organization_required',
-      'gstin_required',
-      'refresh_required',
-    }.contains(status);
 
     switch (tone) {
       case 'blue':
@@ -316,7 +180,6 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
           border: const Color(0xFFBAE6FD),
           fg: const Color(0xFF0369A1),
           icon: Icons.sync,
-          showRefresh: false,
         );
       case 'green':
         return (
@@ -324,7 +187,6 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
           border: const Color(0xFFA7F3D0),
           fg: const Color(0xFF047857),
           icon: Icons.check_circle_outline,
-          showRefresh: false,
         );
       case 'red':
         return (
@@ -332,7 +194,6 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
           border: const Color(0xFFFECACA),
           fg: const Color(0xFFB91C1C),
           icon: Icons.error_outline,
-          showRefresh: canRefresh,
         );
       case 'amber':
         return (
@@ -340,7 +201,6 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
           border: const Color(0xFFFDE68A),
           fg: const Color(0xFF92400E),
           icon: Icons.warning_amber_rounded,
-          showRefresh: canRefresh,
         );
       default:
         return (
@@ -348,7 +208,6 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
           border: const Color(0xFFE2E8F0),
           fg: const Color(0xFF475569),
           icon: Icons.info_outline,
-          showRefresh: canRefresh,
         );
     }
   }
@@ -357,7 +216,6 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     final status = (_ewbEnrichment['status'] ?? 'missing_number').toString();
     final msg = (_ewbEnrichment['message'] ?? BatchItem.ewbStatusMeta[status]?['message'] ?? '').toString();
     final visuals = _statusVisualsForEwb(status);
-    final isOffline = _currentItem.ocrEngine == 'ml_fallback' || status == 'offline' || status == 'disabled';
 
     return Container(
       key: const Key('ewaybill_status_box'),
@@ -387,22 +245,6 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
                   softWrap: true,
                 ),
               ),
-              if (visuals.showRefresh && !isOffline) ...[
-                const SizedBox(width: 4),
-                TextButton(
-                  key: const Key('btn_refresh_ewaybill'),
-                  onPressed: _isRefreshingEwaybill ? null : _refreshEwaybillDetails,
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    minimumSize: const Size(0, 26),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: Text(
-                    _isRefreshingEwaybill ? '...' : 'Refresh',
-                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ],
             ],
           ),
         ],
@@ -1730,38 +1572,6 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
                   ],
                 );
               },
-            ),
-          ),
-        );
-      } else if (key == 'ewaybillno') {
-        final curEwbNo = (_fieldControllers['ewaybillno']?.text ?? '').trim();
-        final isOffline = _currentItem.ocrEngine == 'ml_fallback';
-        rows.add(
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: _buildSingleField('ewaybillno')),
-                if (curEwbNo.isNotEmpty && !isOffline) ...[
-                  const SizedBox(width: 8),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: OutlinedButton(
-                      key: const Key('btn_fetch_ewaybill_other'),
-                      onPressed: _isRefreshingEwaybill ? null : _refreshEwaybillDetails,
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                        side: const BorderSide(color: Color(0xFF0284C7)),
-                      ),
-                      child: Text(
-                        _isRefreshingEwaybill ? '...' : 'Fetch',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
             ),
           ),
         );

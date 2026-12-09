@@ -1353,29 +1353,17 @@ async def enrich_ocr_result(
     if ewb_valid_fmt:
         candidate_fields["Valid Upto"] = ewb_valid_fmt
 
-    cngr_addr = format_party_address(
-        ewb_data.get("fromTrdName"),
-        ewb_data.get("fromAddr1"),
-        ewb_data.get("fromAddr2"),
-        ewb_data.get("fromPlace"),
-        ewb_data.get("fromPincode"),
-    )
-    if cngr_addr:
-        candidate_fields["cngr *"] = cngr_addr
+    cngr_name = _clean_text(ewb_data.get("fromTrdName"))
+    if cngr_name:
+        candidate_fields["cngr *"] = cngr_name
 
     cngr_gst = _clean_gstin(ewb_data.get("fromGstin"))
     if cngr_gst:
         candidate_fields["cngrgstno *"] = cngr_gst
 
-    cnge_addr = format_party_address(
-        ewb_data.get("toTrdName"),
-        ewb_data.get("toAddr1"),
-        ewb_data.get("toAddr2"),
-        ewb_data.get("toPlace"),
-        ewb_data.get("toPincode"),
-    )
-    if cnge_addr:
-        candidate_fields["cnge *"] = cnge_addr
+    cnge_name = _clean_text(ewb_data.get("toTrdName"))
+    if cnge_name:
+        candidate_fields["cnge *"] = cnge_name
 
     cnge_gst = _clean_gstin(ewb_data.get("toGstin"))
     if cnge_gst:

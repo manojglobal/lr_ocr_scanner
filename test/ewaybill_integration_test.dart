@@ -248,6 +248,7 @@ void main() {
       expect(find.byKey(const Key('col_ewaybill_date_status')), findsOneWidget);
       expect(find.text('E-Way Bill lookup unavailable offline'), findsOneWidget);
       expect(find.byKey(const Key('btn_refresh_ewaybill')), findsNothing);
+      expect(find.byKey(const Key('btn_fetch_ewaybill_other')), findsNothing);
     });
   });
 }

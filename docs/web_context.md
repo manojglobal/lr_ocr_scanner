@@ -195,5 +195,5 @@ Or run the unified root runner across all 11 Python + 44 Flutter tests:
 
 ### Dynamic E-Way Bill Highlights & Status in Web UI
 * `STEP2_INPUT_CONFIG` carries `fieldKey` alongside existing form metadata so `applyEwbHighlightsWeb()` and `handleEwbManualFieldChangeWeb()` apply `.ewb-field-highlight:not(.border-red-500)` dynamically from `ewaybill_enrichment.updated_fields` without a separate frontend allowlist.
-* `#ewaybillStatusBox` displays the status indicator next to `edit_ewaybilldt` in Basic Details (`renderEwaybillStatusWeb()`), `#ewaybillHighlightHint` shows `"Green border indicates information updated from E-Way Bill."`, editing `edit_eway` sets `refresh_required` without keystroke network requests, and `#btnRefreshEwaybillWeb` / `#btnRefreshEwaybillOtherWeb` invoke `refreshEwaybillDetailsWeb()` safely with per-item/number race guards.
+* `#ewaybillStatusBox` displays the status indicator next to `edit_ewaybilldt` in Basic Details (`renderEwaybillStatusWeb()`), `#ewaybillHighlightHint` shows `"Green border indicates information updated from E-Way Bill."`, and editing `edit_eway` clears stale highlights and sets `refresh_required` without keystroke network requests or UI refresh buttons.
 * Offline Tesseract fallback (`ml_fallback`) sets `status: 'offline'` (`E-Way Bill lookup unavailable offline`).

@@ -551,7 +551,12 @@ class TestEasyWayBillService(unittest.TestCase):
         self.assertEqual(enriched["Customer Name *"], "Global Marketing")
         self.assertEqual(enriched["orgrefcode"], "BHIWANDI")
         self.assertEqual(enriched["destrefcode"], "BENGALURU HUB")
-        # Direct overwrite applied even when OCR already had same value (`ewaybilldt`)
+        # Direct overwrite uses ONLY fromTrdName / toTrdName (no street/khasra addresses)
+        # Even when OCR already had same value (`ewaybilldt`), updated_fields includes it
+        self.assertEqual(enriched["cngr *"], "ACME LOGISTICS PVT LTD")
+        self.assertEqual(enriched["cnge *"], "APEX PHARMA DISTRIBUTORS")
+        self.assertNotIn("MIDC", enriched["cngr *"])
+        self.assertNotIn("PEENYA", enriched["cnge *"])
         self.assertIn("ewaybilldt", meta["updated_fields"])
         self.assertIn("cngr *", meta["updated_fields"])
         self.assertIn("cnge *", meta["updated_fields"])
@@ -816,8 +821,6 @@ class TestEasyWayBillService(unittest.TestCase):
         for marker in (
             'id="ewaybillStatusBox"',
             'id="ewaybillStatusText"',
-            'id="btnRefreshEwaybillWeb"',
-            'id="btnRefreshEwaybillOtherWeb"',
             'id="ewaybillHighlightHint"',
             "Green border indicates information updated from E-Way Bill.",
             "ewb-field-highlight:not(.border-red-500)",
@@ -826,6 +829,10 @@ class TestEasyWayBillService(unittest.TestCase):
             "/api/ewaybill/lookup",
         ):
             self.assertIn(marker, html)
+
+        # Refresh buttons are removed per UI requirement
+        self.assertNotIn('id="btnRefreshEwaybillWeb"', html)
+        self.assertNotIn('id="btnRefreshEwaybillOtherWeb"', html)
 
         # No separate frontend EWB allowlist and no removed mismatch/review_required statuses
         self.assertNotIn("EWB_FIELD_TO_WEB_ID", html)
