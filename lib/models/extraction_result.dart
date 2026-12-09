@@ -86,6 +86,8 @@ class ExtractionResult {
 
   final String structureType;
 
+  final Map<String, dynamic>? ewaybillEnrichment;
+
 
 
   const ExtractionResult({
@@ -107,6 +109,8 @@ class ExtractionResult {
     this.tableRows = const [],
 
     this.structureType = 'form',
+
+    this.ewaybillEnrichment,
 
   });
 
@@ -174,6 +178,8 @@ class ExtractionResult {
 
     String? message,
 
+    Map<String, dynamic>? ewaybillEnrichment,
+
   }) {
 
     final status = missingFields.isEmpty
@@ -200,6 +206,8 @@ class ExtractionResult {
 
       structureType: structureType,
 
+      ewaybillEnrichment: ewaybillEnrichment,
+
     );
 
   }
@@ -224,6 +232,8 @@ class ExtractionResult {
 
     String? structureType,
 
+    Map<String, dynamic>? ewaybillEnrichment,
+
   }) {
 
     return ExtractionResult(
@@ -243,6 +253,8 @@ class ExtractionResult {
       tableRows: tableRows ?? this.tableRows,
 
       structureType: structureType ?? this.structureType,
+
+      ewaybillEnrichment: ewaybillEnrichment ?? this.ewaybillEnrichment,
 
     );
 

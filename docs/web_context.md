@@ -133,7 +133,8 @@ The Web Studio previews and exports **58 columns** matching [`docs/Customer_Mast
 | `/` & `/web` | `GET` | None | Serves `backend/static/index.html`. |
 | `/download-template` & `/api/template/download` | `GET` | None | Streams `docs/Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx` (58-column BNF template). |
 | `/api/auth/login`, `/send-otp`, `/verify-otp`, `/me`, `/logout` | `POST`/`GET` | Mobile/Name/OTP / Token | User authentication and token session lifecycle. |
-| `/extract-handwriting` | `POST` | `multipart/form-data`: `file`/`files`, `client_source='web'`, user fields | Gemini Vision OCR (`120 DPI`), LR authenticity check, Unicharm→`"Global Marketing"`, and field mapping. |
+| `/extract-handwriting` | `POST` | `multipart/form-data`: `file`/`files`, `client_source='web'`, user fields | Gemini Vision OCR (`120 DPI`), LR authenticity check, Unicharm→`"Global Marketing"`, field mapping, and automatic Easy Way Bill enrichment (`ewaybill_enrichment`). |
+| `/api/ewaybill/lookup` | `POST` | Auth header/cookie + `{"ewaybill_no", "current_data", "manual_fields", "client_source": "web"}` | Controlled manual refresh lookup for Easy Way Bill details without extra Gemini calls. |
 | `/api/assemble-pdf` | `POST` | `multipart/form-data` images/PDFs | Combines multi-page uploads into a single PDF dossier. |
 | `/api/master/manifest`, `/parties`, `/counters`, `/vehicle-types`, `/goods-master`, `/goods` | `GET` | None | Loads runtime `.xlsx` master lists from `docs/`. |
 | `/api/export-excel-meta` | `POST` | `{"documents", "format_type": "gr_bnf_49", "client_source": "web", ...}` | Builds 58-col Sheet1 (`hh:mm` time + `dd-mm-yyyy` dates) + Audit copy (`web_mode=True`), returns `download_url`. |
@@ -190,3 +191,9 @@ Or run the unified root runner across all 11 Python + 44 Flutter tests:
 * [`backend/test_date_format_fix.py`](../backend/test_date_format_fix.py): Verifies styles XML (`applyNumberFormat='1'`), all 8 native `dd-mm-yyyy` date columns, and `hh:mm` 24-hour `LoadingTime` (`Col 58`).
 * [`backend/test_four_requirements_backend.py`](../backend/test_four_requirements_backend.py): Verifies 24-hour audit snapshot time formatting (`_format_snapshot_time`) and backend parity rules.
 * [`backend/test_web_fixes.py`](../backend/test_web_fixes.py): Verifies Web-only Unicharm `"Global Marketing"` rules, `Branch` counter lookup, inline searchable dropdowns, and `/extract-handwriting` + workbook generation.
+* [`backend/test_ewaybill_service.py`](../backend/test_ewaybill_service.py): Verifies mocked Easy Way Bill authentication/JWT/cooldown/retry rules, direct-overwrite enrichment, address formatting, Excel schema preservation, `/api/ewaybill/lookup` auth, and `backend/static/index.html` dynamic highlight & status contracts (`STEP2_INPUT_CONFIG` `fieldKey`, green borders, red mandatory priority, status box, refresh invalidation).
+
+### Dynamic E-Way Bill Highlights & Status in Web UI
+* `STEP2_INPUT_CONFIG` carries `fieldKey` alongside existing form metadata so `applyEwbHighlightsWeb()` and `handleEwbManualFieldChangeWeb()` apply `.ewb-field-highlight:not(.border-red-500)` dynamically from `ewaybill_enrichment.updated_fields` without a separate frontend allowlist.
+* `#ewaybillStatusBox` displays the status indicator next to `edit_ewaybilldt` in Basic Details (`renderEwaybillStatusWeb()`), `#ewaybillHighlightHint` shows `"Green border indicates information updated from E-Way Bill."`, editing `edit_eway` sets `refresh_required` without keystroke network requests, and `#btnRefreshEwaybillWeb` / `#btnRefreshEwaybillOtherWeb` invoke `refreshEwaybillDetailsWeb()` safely with per-item/number race guards.
+* Offline Tesseract fallback (`ml_fallback`) sets `status: 'offline'` (`E-Way Bill lookup unavailable offline`).

@@ -361,6 +361,10 @@ class GeminiBackendService {
 
         message: confidenceNotes.isNotEmpty ? confidenceNotes : null,
 
+        ewaybillEnrichment: jsonResponse['ewaybill_enrichment'] is Map
+            ? Map<String, dynamic>.from(jsonResponse['ewaybill_enrichment'] as Map)
+            : null,
+
       );
 
     } catch (e) {
@@ -508,6 +512,9 @@ class GeminiBackendService {
         structureType: tableInfo.rows.isNotEmpty ? 'mixed' : 'form',
         tableHeaders: tableInfo.headers,
         tableRows: tableInfo.rows,
+        ewaybillEnrichment: jsonResponse['ewaybill_enrichment'] is Map
+            ? Map<String, dynamic>.from(jsonResponse['ewaybill_enrichment'] as Map)
+            : null,
       );
     } catch (e) {
       if (allowRediscover && _isNetworkError(e)) {
@@ -1334,6 +1341,91 @@ class GeminiBackendService {
       },
       sessionToken,
     );
+  }
+
+  /// Fetches dynamic E-Way Bill enrichment via the authenticated FastAPI backend.
+  Future<Map<String, dynamic>> lookupEwaybillDetails({
+    required String ewaybillNo,
+    required Map<String, String> currentData,
+    List<String> manualFields = const [],
+    String? sessionToken,
+  }) async {
+    final uri = Uri.parse('$_currentServerUrl/api/ewaybill/lookup');
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+    };
+    if (sessionToken != null && sessionToken.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $sessionToken';
+    }
+    try {
+      final response = await http
+          .post(
+            uri,
+            headers: headers,
+            body: jsonEncode({
+              'ewaybill_no': ewaybillNo.trim(),
+              'current_data': currentData,
+              'manual_fields': manualFields,
+              'client_source': 'android',
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          return decoded;
+        }
+      }
+      final errStatus = response.statusCode == 401
+          ? 'auth_error'
+          : (response.statusCode == 403
+              ? 'access_denied'
+              : (response.statusCode == 429 ? 'rate_limited' : 'server_error'));
+      return {
+        'success': false,
+        'data': currentData,
+        'ewaybill_enrichment': {
+          'status': errStatus,
+          'ewaybill_no': ewaybillNo.trim(),
+          'updated_fields': const <String>[],
+          'api_field_values': const <String, String>{},
+        },
+      };
+    } on TimeoutException {
+      return {
+        'success': false,
+        'data': currentData,
+        'ewaybill_enrichment': {
+          'status': 'timeout',
+          'ewaybill_no': ewaybillNo.trim(),
+          'updated_fields': const <String>[],
+          'api_field_values': const <String, String>{},
+        },
+      };
+    } on SocketException {
+      return {
+        'success': false,
+        'data': currentData,
+        'ewaybill_enrichment': {
+          'status': 'network_error',
+          'ewaybill_no': ewaybillNo.trim(),
+          'updated_fields': const <String>[],
+          'api_field_values': const <String, String>{},
+        },
+      };
+    } catch (_) {
+      return {
+        'success': false,
+        'data': currentData,
+        'ewaybill_enrichment': {
+          'status': 'network_error',
+          'ewaybill_no': ewaybillNo.trim(),
+          'updated_fields': const <String>[],
+          'api_field_values': const <String, String>{},
+        },
+      };
+    }
   }
 }
 

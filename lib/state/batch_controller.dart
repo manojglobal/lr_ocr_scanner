@@ -1550,6 +1550,7 @@ bool _duplicateNoticePending = false;
     bool isOrangeYellow = false,
     String rawText = '',
     String fileName = '',
+    Set<String> apiPopulatedFields = const {},
   }) {
     if (isOrangeYellow) {
       data['BNF LR No'] = '';
@@ -1571,7 +1572,7 @@ bool _duplicateNoticePending = false;
       }
     }
     final curCngrGst = (data['cngrgstno *'] ?? data['cngrgstno'] ?? '').trim();
-    if (curCngrGst.isEmpty) {
+    if (!apiPopulatedFields.contains('cngrgstno *') && curCngrGst.isEmpty) {
       final matchedCngrGst = MasterDataService.instance.matchPartyGst(data['cngr *'] ?? data['cngr'] ?? '') ??
           MasterDataService.instance.matchPartyGst(data['Customer Name *'] ?? data['customer'] ?? '');
       if (matchedCngrGst != null && matchedCngrGst.isNotEmpty) {
@@ -1580,7 +1581,7 @@ bool _duplicateNoticePending = false;
       }
     }
     final curCngeGst = (data['cngegstno *'] ?? data['cngegstno'] ?? '').trim();
-    if (curCngeGst.isEmpty) {
+    if (!apiPopulatedFields.contains('cngegstno *') && curCngeGst.isEmpty) {
       final matchedCngeGst = MasterDataService.instance.matchPartyGst(data['cnge *'] ?? data['cnge'] ?? '');
       if (matchedCngeGst != null && matchedCngeGst.isNotEmpty) {
         data['cngegstno *'] = matchedCngeGst;
@@ -1687,7 +1688,9 @@ bool _duplicateNoticePending = false;
 
     // 9. Mirror defaults for PickupPoint, DeliveryPoint & EwayBillDate
     final grdtFmt = (data['grdt *'] ?? data['grdt'] ?? '').trim();
-    if ((data['ewaybilldt'] ?? data['EwayBillDate'] ?? '').trim().isEmpty && grdtFmt.isNotEmpty) {
+    if (!apiPopulatedFields.contains('ewaybilldt') &&
+        (data['ewaybilldt'] ?? data['EwayBillDate'] ?? '').trim().isEmpty &&
+        grdtFmt.isNotEmpty) {
       data['ewaybilldt'] = grdtFmt;
       data['EwayBillDate'] = grdtFmt;
     }
@@ -1741,6 +1744,7 @@ bool _duplicateNoticePending = false;
         'preview_url': item.record['preview_url'] ?? '',
         'preview_path': item.record['preview_path'] ?? '',
         'preview_image': '',
+        'ewaybill_enrichment': item.ewaybillEnrichment,
         'record': _cleanDocForStorage(item.record),
       });
       const genericFns = {'lr document', 'document', 'item', 'image', 'upload', 'null', 'undefined', ''};
@@ -1870,7 +1874,20 @@ bool _duplicateNoticePending = false;
 
       final rec = Map<String, String>.from(result.data);
       final primaryFn = permanentPaths.first.split(RegExp(r'[/\\]')).last;
-      _enrichExtractedRecord(rec, rawText: result.rawText, fileName: primaryFn);
+      final normalizedEwbMeta = BatchItem.normalizeEwbEnrichment(
+        result.ewaybillEnrichment,
+        record: rec,
+        ocrEngine: 'server',
+      );
+      final apiFieldsSet = ((normalizedEwbMeta['updated_fields'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toSet();
+      _enrichExtractedRecord(
+        rec,
+        rawText: result.rawText,
+        fileName: primaryFn,
+        apiPopulatedFields: apiFieldsSet,
+      );
 
       final docId = _uuid.v4();
       final displayName = '$primaryFn (+${permanentPaths.length - 1} files)';
@@ -1932,6 +1949,7 @@ bool _duplicateNoticePending = false;
         structureType: result.structureType,
         tableHeaders: result.tableHeaders,
         tableRows: result.tableRows,
+        ewaybillEnrichment: normalizedEwbMeta,
       );
 
       _items.add(item);
@@ -2318,11 +2336,20 @@ bool _duplicateNoticePending = false;
           _currentOcrStep = 5;
           notifyListeners();
 
+          final normalizedEwbMeta = BatchItem.normalizeEwbEnrichment(
+            parseResult.ewaybillEnrichment,
+            record: parseResult.data,
+            ocrEngine: activeOcrEngine,
+          );
+          final apiFieldsSet = ((normalizedEwbMeta['updated_fields'] as List?) ?? const [])
+              .map((e) => e.toString())
+              .toSet();
           _enrichExtractedRecord(
             parseResult.data,
             isOrangeYellow: isOrangeYellow,
             rawText: rawOcrText,
             fileName: item.fileName,
+            apiPopulatedFields: apiFieldsSet,
           );
 
           _removeMatchingUnverifiedItems(
@@ -2380,6 +2407,8 @@ bool _duplicateNoticePending = false;
               ocrEngine: activeOcrEngine,
               versions: initialVersions,
               editHistory: initialHistory,
+              ewaybillEnrichment: normalizedEwbMeta,
+              ewaybillManualFields: const [],
             );
             _items[currentIndex] = completedItem;
             _lastUploadedItem = completedItem;

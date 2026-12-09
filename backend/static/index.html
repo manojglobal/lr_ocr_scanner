@@ -192,6 +192,22 @@
 
     }
 
+    .ewb-field-highlight:not(.border-red-500) {
+
+      border-color: #10b981 !important;
+
+      box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.35) !important;
+
+    }
+
+    .ewb-field-highlight:not(.border-red-500):focus {
+
+      border-color: #059669 !important;
+
+      box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.3) !important;
+
+    }
+
   </style>
 
 </head>
@@ -836,6 +852,14 @@
 
           </div>
 
+          <p id="ewaybillHighlightHint" class="hidden text-[11px] font-medium text-emerald-700 flex items-center gap-1.5 px-0.5 shrink-0">
+
+            <span class="w-2 h-2 rounded-full bg-emerald-500 inline-block shrink-0"></span>
+
+            <span>Green border indicates information updated from E-Way Bill.</span>
+
+          </p>
+
 
 
           <!-- Segmented 4-Tab Bar -->
@@ -905,6 +929,26 @@
                     <input type="date" id="edit_ewaybilldt_picker" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer pointer-events-auto" />
 
                   </div>
+
+                </div>
+
+              </div>
+
+              <div class="flex flex-col justify-end min-w-0">
+
+                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">E-Way Bill Status</label>
+
+                <div id="ewaybillStatusBox" class="min-h-[30px] px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between gap-2 min-w-0 transition">
+
+                  <div class="flex items-center gap-1.5 min-w-0">
+
+                    <span id="ewaybillStatusDot" class="w-2 h-2 rounded-full bg-slate-400 shrink-0"></span>
+
+                    <span id="ewaybillStatusText" class="text-[11px] font-semibold text-slate-600 break-words leading-snug">E-Way Bill number not available</span>
+
+                  </div>
+
+                  <button type="button" id="btnRefreshEwaybillWeb" onclick="refreshEwaybillDetailsWeb()" class="hidden shrink-0 px-2 py-0.5 text-[10px] font-bold rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800 transition">Refresh</button>
 
                 </div>
 
@@ -1220,7 +1264,13 @@
 
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">E-Way Bill No.</label>
 
-                <input type="text" id="edit_eway" class="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-sky-500 focus:bg-white transition" />
+                <div class="flex items-center gap-1.5">
+
+                  <input type="text" id="edit_eway" class="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-sky-500 focus:bg-white transition" />
+
+                  <button type="button" id="btnRefreshEwaybillOtherWeb" onclick="refreshEwaybillDetailsWeb()" class="hidden shrink-0 px-2.5 py-1.5 text-[11px] font-bold rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-700 transition">Fetch</button>
+
+                </div>
 
               </div>
 
@@ -9855,6 +9905,20 @@
 
         ocr_engine: 'ml_fallback',
 
+        ewaybill_enrichment: {
+
+          status: 'offline',
+
+          message: 'E-Way Bill lookup unavailable offline',
+
+          ewaybill_no: String(parsedData['ewaybillno'] || '').trim(),
+
+          updated_fields: [],
+
+          api_field_values: {}
+
+        },
+
         created_at: new Date().toISOString()
 
       };
@@ -10062,6 +10126,10 @@
             s5Done.innerHTML = `<i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500"></i><span>Data Validated</span>`;
           }
           if (window.lucide && lucide.createIcons) lucide.createIcons();
+          if (result.ewaybill_enrichment && result.ewaybill_enrichment.message) {
+            const subElDone = document.getElementById('ocrProcessingSub');
+            if (subElDone) subElDone.innerText = result.ewaybill_enrichment.message;
+          }
 
           const nowIso = new Date().toISOString();
           const item = {
@@ -10078,6 +10146,8 @@
             isPdf: true,
             data: result.data || {},
             record: result.data || {},
+            ewaybill_enrichment: normalizeEwbEnrichmentMetaWeb(result.ewaybill_enrichment, result.data),
+            ewaybill_manual_fields: [],
             created_at: result.created_at || nowIso,
             editedAt: null,
             current_version: 1,
@@ -10235,6 +10305,10 @@
             s5Done.innerHTML = `<i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500"></i><span>Data Validated</span>`;
           }
           if (window.lucide && lucide.createIcons) lucide.createIcons();
+          if (result.ewaybill_enrichment && result.ewaybill_enrichment.message) {
+            const subElDone = document.getElementById('ocrProcessingSub');
+            if (subElDone) subElDone.innerText = result.ewaybill_enrichment.message;
+          }
 
           const nowIso = new Date().toISOString();
           const isFilePdf = (file.name && file.name.toLowerCase().endsWith('.pdf')) || imageSrc.startsWith('data:application/pdf');
@@ -10256,6 +10330,8 @@
             isPdf: isFilePdf,
             data: result.data || {},
             record: result.data || {},
+            ewaybill_enrichment: normalizeEwbEnrichmentMetaWeb(result.ewaybill_enrichment, result.data, result.ocr_engine),
+            ewaybill_manual_fields: [],
             created_at: result.created_at || nowIso,
             editedAt: null,
             current_version: 1,
@@ -10380,7 +10456,8 @@
         if ('validupto' in result.data) result.data['validupto'] = cleanEwbValid;
       }
       const grdtDefault = result.data['grdt'] || result.data['grdt *'] || result.data['stockdt'] || '';
-      if (!result.data['ewaybilldt'] && !result.data['EwayBillDate'] && grdtDefault) {
+      const ewbUpdatedSet = new Set((result.ewaybill_enrichment && Array.isArray(result.ewaybill_enrichment.updated_fields)) ? result.ewaybill_enrichment.updated_fields : []);
+      if (!ewbUpdatedSet.has('ewaybilldt') && !result.data['ewaybilldt'] && !result.data['EwayBillDate'] && grdtDefault) {
         result.data['ewaybilldt'] = grdtDefault;
         result.data['EwayBillDate'] = grdtDefault;
       }
@@ -10720,6 +10797,10 @@
       const gstEl = document.getElementById(gstInputId);
 
       if (!nameEl || !gstEl) return;
+
+      const gstCanonicalKey = partyType === 'cngr' ? 'cngrgstno *' : 'cngegstno *';
+
+      if (typeof isFieldEwbHighlightedWeb === 'function' && isFieldEwbHighlightedWeb(gstCanonicalKey)) return;
 
       const text = nameEl.value.trim();
 
@@ -11683,83 +11764,83 @@
 
       // Tab 1: Basic Details
 
-      { id: 'edit_grno', tab: 'basic', tabLabel: 'Basic Details', label: 'LR / Consignment No. *', required: true },
+      { id: 'edit_grno', tab: 'basic', tabLabel: 'Basic Details', fieldKey: 'grno', label: 'LR / Consignment No. *', required: true },
 
-      { id: 'edit_grdt', tab: 'basic', tabLabel: 'Basic Details', label: 'LR Date *', required: true },
+      { id: 'edit_grdt', tab: 'basic', tabLabel: 'Basic Details', fieldKey: 'grdt', label: 'LR Date *', required: true },
 
-      { id: 'edit_ewaybilldt', tab: 'basic', tabLabel: 'Basic Details', label: 'E-Way Bill Date', required: false },
+      { id: 'edit_ewaybilldt', tab: 'basic', tabLabel: 'Basic Details', fieldKey: 'ewaybilldt', label: 'E-Way Bill Date', required: false },
 
-      { id: 'edit_customer', tab: 'basic', tabLabel: 'Basic Details', label: 'Customer Name *', required: true },
+      { id: 'edit_customer', tab: 'basic', tabLabel: 'Basic Details', fieldKey: 'Customer Name *', label: 'Customer Name *', required: true },
 
-      { id: 'edit_org', tab: 'basic', tabLabel: 'Basic Details', label: 'Origin Station', required: false },
+      { id: 'edit_org', tab: 'basic', tabLabel: 'Basic Details', fieldKey: 'orgrefcode', label: 'Origin Station', required: false },
 
-      { id: 'edit_dest', tab: 'basic', tabLabel: 'Basic Details', label: 'Destination Station', required: false },
+      { id: 'edit_dest', tab: 'basic', tabLabel: 'Basic Details', fieldKey: 'destrefcode', label: 'Destination Station', required: false },
 
-      { id: 'edit_pickup_point', tab: 'basic', tabLabel: 'Basic Details', label: 'Pickup Point', required: false },
+      { id: 'edit_pickup_point', tab: 'basic', tabLabel: 'Basic Details', fieldKey: 'PickupPoint', label: 'Pickup Point', required: false },
 
-      { id: 'edit_delivery_point', tab: 'basic', tabLabel: 'Basic Details', label: 'Delivery Point', required: false },
+      { id: 'edit_delivery_point', tab: 'basic', tabLabel: 'Basic Details', fieldKey: 'DeliveryPoint', label: 'Delivery Point', required: false },
 
-      { id: 'edit_vehno', tab: 'basic', tabLabel: 'Basic Details', label: 'Vehicle No. *', required: true },
+      { id: 'edit_vehno', tab: 'basic', tabLabel: 'Basic Details', fieldKey: 'Vehicle No *', label: 'Vehicle No. *', required: true },
 
-      { id: 'edit_vehtype', tab: 'basic', tabLabel: 'Basic Details', label: 'Vehicle Type *', required: true },
+      { id: 'edit_vehtype', tab: 'basic', tabLabel: 'Basic Details', fieldKey: 'Vehicle Type *', label: 'Vehicle Type *', required: true },
 
       // Tab 2: Consignor / Consignee
 
-      { id: 'edit_cngr', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Consignor Name *', required: true },
+      { id: 'edit_cngr', tab: 'parties', tabLabel: 'Consignor / Consignee', fieldKey: 'cngr *', label: 'Consignor Name *', required: true },
 
-      { id: 'edit_cngrgst', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Consignor GSTIN *', required: true },
+      { id: 'edit_cngrgst', tab: 'parties', tabLabel: 'Consignor / Consignee', fieldKey: 'cngrgstno *', label: 'Consignor GSTIN *', required: true },
 
-      { id: 'edit_cnge', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Consignee Name *', required: true },
+      { id: 'edit_cnge', tab: 'parties', tabLabel: 'Consignor / Consignee', fieldKey: 'cnge *', label: 'Consignee Name *', required: true },
 
-      { id: 'edit_cngegst', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Consignee GSTIN', required: false },
+      { id: 'edit_cngegst', tab: 'parties', tabLabel: 'Consignor / Consignee', fieldKey: 'cngegstno *', label: 'Consignee GSTIN', required: false },
 
-      { id: 'edit_reference', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Reference', required: false },
+      { id: 'edit_reference', tab: 'parties', tabLabel: 'Consignor / Consignee', fieldKey: 'reference', label: 'Reference', required: false },
 
       { id: 'edit_shipment_no', tab: 'parties', tabLabel: 'Consignor / Consignee', label: 'Shipment No *', required: true },
 
       // Tab 3: Cargo Details
 
-      { id: 'edit_goods', tab: 'goods', tabLabel: 'Cargo Details', label: 'Description of Goods *', required: true },
+      { id: 'edit_goods', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'goods', label: 'Description of Goods *', required: true },
 
-      { id: 'edit_pkgs', tab: 'goods', tabLabel: 'Cargo Details', label: 'Packages', required: false },
+      { id: 'edit_pkgs', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'pckgs', label: 'Packages', required: false },
 
-      { id: 'edit_packing', tab: 'goods', tabLabel: 'Cargo Details', label: 'Packing', required: false },
+      { id: 'edit_packing', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'pckgtype', label: 'Packing', required: false },
 
-      { id: 'edit_aweight', tab: 'goods', tabLabel: 'Cargo Details', label: 'Actual Weight', required: false },
+      { id: 'edit_aweight', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'aweight', label: 'Actual Weight', required: false },
 
-      { id: 'edit_cweight', tab: 'goods', tabLabel: 'Cargo Details', label: 'Charged Weight', required: false },
+      { id: 'edit_cweight', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'cweight', label: 'Charged Weight', required: false },
 
-      { id: 'edit_pmark', tab: 'goods', tabLabel: 'Cargo Details', label: 'Private Mark', required: false },
+      { id: 'edit_pmark', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'pmark', label: 'Private Mark', required: false },
 
-      { id: 'edit_valgoods', tab: 'goods', tabLabel: 'Cargo Details', label: 'Declared Value', required: false },
+      { id: 'edit_valgoods', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'valgoods', label: 'Declared Value', required: false },
 
-      { id: 'edit_loading_date', tab: 'goods', tabLabel: 'Cargo Details', label: 'Loading Date *', required: true },
+      { id: 'edit_loading_date', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'Loading Start date *', label: 'Loading Date *', required: true },
 
-      { id: 'edit_loading_time', tab: 'goods', tabLabel: 'Cargo Details', label: 'Loading Time *', required: true },
+      { id: 'edit_loading_time', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'LoadingTime', label: 'Loading Time *', required: true },
 
-      { id: 'edit_order_no', tab: 'goods', tabLabel: 'Cargo Details', label: 'Order No', required: false },
+      { id: 'edit_order_no', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'OrderNo', label: 'Order No', required: false },
 
-      { id: 'edit_order_date', tab: 'goods', tabLabel: 'Cargo Details', label: 'Order Date', required: false },
+      { id: 'edit_order_date', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'OrderDate', label: 'Order Date', required: false },
 
       // Tab 4: Other Details
 
-      { id: 'edit_productcode', tab: 'other', tabLabel: 'Other Details', label: 'Product Code', required: false },
+      { id: 'edit_productcode', tab: 'other', tabLabel: 'Other Details', fieldKey: 'productcode', label: 'Product Code', required: false },
 
-      { id: 'edit_eway', tab: 'other', tabLabel: 'Other Details', label: 'E-Way Bill No', required: false },
+      { id: 'edit_eway', tab: 'other', tabLabel: 'Other Details', fieldKey: 'ewaybillno', label: 'E-Way Bill No', required: false },
 
-      { id: 'edit_validupto', tab: 'other', tabLabel: 'Other Details', label: 'E-Way Bill Valid Upto', required: false },
+      { id: 'edit_validupto', tab: 'other', tabLabel: 'Other Details', fieldKey: 'Valid Upto', label: 'E-Way Bill Valid Upto', required: false },
 
-      { id: 'edit_invno', tab: 'other', tabLabel: 'Other Details', label: 'Invoice No', required: false },
+      { id: 'edit_invno', tab: 'other', tabLabel: 'Other Details', fieldKey: 'invoiceno', label: 'Invoice No', required: false },
 
-      { id: 'edit_invdt', tab: 'other', tabLabel: 'Other Details', label: 'Invoice Date', required: false },
+      { id: 'edit_invdt', tab: 'other', tabLabel: 'Other Details', fieldKey: 'invoiedt', label: 'Invoice Date', required: false },
 
-      { id: 'edit_grtype', tab: 'other', tabLabel: 'Other Details', label: 'GR Type', required: false },
+      { id: 'edit_grtype', tab: 'other', tabLabel: 'Other Details', fieldKey: 'grtype(Don’t know)', label: 'GR Type', required: false },
 
-      { id: 'edit_oamount', tab: 'other', tabLabel: 'Other Details', label: 'Other Charges', required: false },
+      { id: 'edit_oamount', tab: 'other', tabLabel: 'Other Details', fieldKey: 'oamount', label: 'Other Charges', required: false },
 
-      { id: 'edit_expected_delivery_date', tab: 'other', tabLabel: 'Other Details', label: 'Expected Delivery Date', required: false },
+      { id: 'edit_expected_delivery_date', tab: 'other', tabLabel: 'Other Details', fieldKey: 'ExpectedDeliveryDate', label: 'Expected Delivery Date', required: false },
 
-      { id: 'edit_transit_days', tab: 'other', tabLabel: 'Other Details', label: 'Transit Days', required: false }
+      { id: 'edit_transit_days', tab: 'other', tabLabel: 'Other Details', fieldKey: 'TransitDays', label: 'Transit Days', required: false }
 
     ];
 
@@ -11811,6 +11892,339 @@
 
       el.classList.add('border-slate-200');
 
+    }
+
+    // --- E-Way Bill Dynamic Enrichment Helpers (Backend Single Source of Truth) ---
+    const EWB_STATUS_META_WEB = {
+      loading: { message: 'Fetching E-Way Bill details...', tone: 'blue', showRefresh: false },
+      success: { message: 'E-Way Bill details fetched successfully', tone: 'green', showRefresh: false },
+      partial_success: { message: 'E-Way Bill details partially updated', tone: 'green', showRefresh: false },
+      verified: { message: 'E-Way Bill details verified', tone: 'green', showRefresh: false },
+      not_found: { message: 'E-Way Bill not found', tone: 'red', showRefresh: true },
+      missing_number: { message: 'E-Way Bill number not available', tone: 'grey', showRefresh: false },
+      invalid_number: { message: 'Invalid E-Way Bill number', tone: 'red', showRefresh: true },
+      server_error: { message: 'E-Way Bill server error', tone: 'red', showRefresh: true },
+      network_error: { message: 'Unable to connect to E-Way Bill server', tone: 'red', showRefresh: true },
+      timeout: { message: 'E-Way Bill request timed out', tone: 'red', showRefresh: true },
+      auth_error: { message: 'E-Way Bill authentication failed', tone: 'red', showRefresh: true },
+      access_denied: { message: 'E-Way Bill access denied', tone: 'red', showRefresh: true },
+      rate_limited: { message: 'E-Way Bill request rate limited', tone: 'amber', showRefresh: true },
+      organization_required: { message: 'Organization selection required', tone: 'amber', showRefresh: true },
+      gstin_required: { message: 'GSTIN selection required', tone: 'amber', showRefresh: true },
+      offline: { message: 'E-Way Bill lookup unavailable offline', tone: 'grey', showRefresh: false },
+      disabled: { message: 'E-Way Bill lookup disabled', tone: 'grey', showRefresh: false },
+      refresh_required: { message: 'E-Way Bill details require refresh', tone: 'amber', showRefresh: true }
+    };
+
+    let _ewbLookupInFlightWeb = false;
+
+    function getStep2FieldKeyByIdWeb(inputId) {
+      if (!Array.isArray(STEP2_INPUT_CONFIG)) return '';
+      const cfg = STEP2_INPUT_CONFIG.find(c => c.id === inputId);
+      return (cfg && cfg.fieldKey) ? cfg.fieldKey : '';
+    }
+
+    function normalizeEwbCompareValueWeb(val) {
+      const s = String(val === null || val === undefined ? '' : val).trim();
+      if (!s) return '';
+      if (typeof parseValidDateObjWeb === 'function' && parseValidDateObjWeb(s)) {
+        return (typeof formatDdMmYyyyWeb === 'function' ? formatDdMmYyyyWeb(s) : '') || s;
+      }
+      return s.replace(/\s+/g, ' ');
+    }
+
+    function normalizeEwbEnrichmentMetaWeb(rawMeta, dataObj = null, ocrEngine = '') {
+      const d = dataObj && typeof dataObj === 'object' ? dataObj : {};
+      const ewbNo = String((rawMeta && rawMeta.ewaybill_no) || d['ewaybillno'] || '').trim();
+      if (rawMeta && typeof rawMeta === 'object' && rawMeta.status) {
+        return {
+          status: String(rawMeta.status),
+          message: String(rawMeta.message || (EWB_STATUS_META_WEB[rawMeta.status]?.message) || ''),
+          ewaybill_no: ewbNo,
+          updated_fields: Array.isArray(rawMeta.updated_fields)
+            ? [...new Set(rawMeta.updated_fields.map(k => String(k || '').trim()).filter(Boolean))]
+            : [],
+          api_field_values: (rawMeta.api_field_values && typeof rawMeta.api_field_values === 'object')
+            ? Object.assign({}, rawMeta.api_field_values)
+            : {},
+          checked_at: rawMeta.checked_at || null
+        };
+      }
+      if (ocrEngine === 'ml_fallback') {
+        return {
+          status: 'offline',
+          message: EWB_STATUS_META_WEB.offline.message,
+          ewaybill_no: ewbNo,
+          updated_fields: [],
+          api_field_values: {},
+          checked_at: null
+        };
+      }
+      return {
+        status: ewbNo ? 'refresh_required' : 'missing_number',
+        message: ewbNo ? EWB_STATUS_META_WEB.refresh_required.message : EWB_STATUS_META_WEB.missing_number.message,
+        ewaybill_no: ewbNo,
+        updated_fields: [],
+        api_field_values: {},
+        checked_at: null
+      };
+    }
+
+    function getActiveEwbProtectedSetWeb() {
+      const meta = activeItem && activeItem.ewaybill_enrichment;
+      if (!meta || !Array.isArray(meta.updated_fields)) return new Set();
+      return new Set(meta.updated_fields);
+    }
+
+    function isFieldEwbHighlightedWeb(canonicalKey) {
+      return Boolean(canonicalKey && getActiveEwbProtectedSetWeb().has(canonicalKey));
+    }
+
+    function applyEwbGreenBorderToElWeb(el, canonicalKey) {
+      if (!el) return;
+      const shouldHighlight = isFieldEwbHighlightedWeb(canonicalKey);
+      if (shouldHighlight) {
+        el.classList.add('ewb-field-highlight');
+        if (!el.classList.contains('border-red-500')) {
+          el.classList.add('border-emerald-500');
+          el.classList.remove('border-slate-200', 'border-slate-300');
+        }
+      } else {
+        el.classList.remove('ewb-field-highlight', 'border-emerald-500');
+        if (!el.classList.contains('border-red-500')) {
+          el.classList.add('border-slate-200');
+        }
+      }
+    }
+
+    function applyEwbHighlightsWeb() {
+      let highlightedCount = 0;
+      const protectedSet = getActiveEwbProtectedSetWeb();
+      STEP2_INPUT_CONFIG.forEach(cfg => {
+        if (!cfg.fieldKey) return;
+        const el = document.getElementById(cfg.id);
+        if (!el) return;
+        if (protectedSet.has(cfg.fieldKey)) highlightedCount++;
+        applyEwbGreenBorderToElWeb(el, cfg.fieldKey);
+      });
+      const hintEl = document.getElementById('ewaybillHighlightHint');
+      if (hintEl) {
+        if (highlightedCount > 0) hintEl.classList.remove('hidden');
+        else hintEl.classList.add('hidden');
+      }
+    }
+
+    function renderEwaybillStatusWeb(rawMeta) {
+      const meta = normalizeEwbEnrichmentMetaWeb(
+        rawMeta || (activeItem && activeItem.ewaybill_enrichment),
+        activeItem && activeItem.data,
+        activeItem && activeItem.ocrEngine
+      );
+      const spec = EWB_STATUS_META_WEB[meta.status] || {
+        message: meta.message || 'E-Way Bill status unavailable',
+        tone: 'grey',
+        showRefresh: Boolean(meta.ewaybill_no)
+      };
+      const displayMsg = meta.message || spec.message;
+      const box = document.getElementById('ewaybillStatusBox');
+      const dot = document.getElementById('ewaybillStatusDot');
+      const txt = document.getElementById('ewaybillStatusText');
+      const btnBasic = document.getElementById('btnRefreshEwaybillWeb');
+      const btnOther = document.getElementById('btnRefreshEwaybillOtherWeb');
+
+      const toneClasses = {
+        blue: {
+          box: 'min-h-[30px] px-2.5 py-1 rounded-lg border border-sky-200 bg-sky-50 flex items-center justify-between gap-2 min-w-0 transition',
+          dot: 'w-2 h-2 rounded-full bg-sky-500 animate-pulse shrink-0',
+          txt: 'text-[11px] font-semibold text-sky-700 break-words leading-snug'
+        },
+        green: {
+          box: 'min-h-[30px] px-2.5 py-1 rounded-lg border border-emerald-200 bg-emerald-50/70 flex items-center justify-between gap-2 min-w-0 transition',
+          dot: 'w-2 h-2 rounded-full bg-emerald-500 shrink-0',
+          txt: 'text-[11px] font-semibold text-emerald-700 break-words leading-snug'
+        },
+        red: {
+          box: 'min-h-[30px] px-2.5 py-1 rounded-lg border border-red-200 bg-red-50/70 flex items-center justify-between gap-2 min-w-0 transition',
+          dot: 'w-2 h-2 rounded-full bg-red-500 shrink-0',
+          txt: 'text-[11px] font-semibold text-red-700 break-words leading-snug'
+        },
+        amber: {
+          box: 'min-h-[30px] px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50/80 flex items-center justify-between gap-2 min-w-0 transition',
+          dot: 'w-2 h-2 rounded-full bg-amber-500 shrink-0',
+          txt: 'text-[11px] font-semibold text-amber-800 break-words leading-snug'
+        },
+        grey: {
+          box: 'min-h-[30px] px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between gap-2 min-w-0 transition',
+          dot: 'w-2 h-2 rounded-full bg-slate-400 shrink-0',
+          txt: 'text-[11px] font-semibold text-slate-600 break-words leading-snug'
+        }
+      };
+
+      const cls = toneClasses[spec.tone] || toneClasses.grey;
+      if (box) box.className = cls.box;
+      if (dot) dot.className = cls.dot;
+      if (txt) txt.textContent = displayMsg;
+
+      const curEwbInput = document.getElementById('edit_eway');
+      const curEwbVal = curEwbInput ? curEwbInput.value.trim() : meta.ewaybill_no;
+      if (btnBasic) {
+        if (!_ewbLookupInFlightWeb && spec.showRefresh) btnBasic.classList.remove('hidden');
+        else btnBasic.classList.add('hidden');
+        btnBasic.disabled = _ewbLookupInFlightWeb;
+      }
+      if (btnOther) {
+        if (curEwbVal && meta.status !== 'offline' && meta.status !== 'disabled') {
+          btnOther.classList.remove('hidden');
+          btnOther.textContent = _ewbLookupInFlightWeb ? 'Fetching...' : 'Fetch';
+          btnOther.disabled = _ewbLookupInFlightWeb;
+        } else {
+          btnOther.classList.add('hidden');
+        }
+      }
+    }
+
+    function handleEwbManualFieldChangeWeb(inputId, newVal) {
+      if (isPopulatingEditFormWeb || !activeItem) return;
+
+      if (inputId === 'edit_eway') {
+        const trimmed = String(newVal || '').trim();
+        const prevMeta = activeItem.ewaybill_enrichment || {};
+        const prevEwb = String(prevMeta.ewaybill_no || '').trim();
+        if (trimmed === prevEwb) {
+          renderEwaybillStatusWeb(prevMeta);
+          return;
+        }
+        const nextStatus = trimmed ? 'refresh_required' : 'missing_number';
+        activeItem.ewaybill_enrichment = {
+          status: nextStatus,
+          message: EWB_STATUS_META_WEB[nextStatus].message,
+          ewaybill_no: trimmed,
+          updated_fields: [],
+          api_field_values: {},
+          checked_at: null
+        };
+        activeItem.ewaybill_manual_fields = [];
+        applyEwbHighlightsWeb();
+        renderEwaybillStatusWeb(activeItem.ewaybill_enrichment);
+        return;
+      }
+
+      const canonicalKey = getStep2FieldKeyByIdWeb(inputId);
+      if (!canonicalKey || !activeItem.ewaybill_enrichment) return;
+      const meta = activeItem.ewaybill_enrichment;
+      if (!Array.isArray(meta.updated_fields) || !meta.updated_fields.includes(canonicalKey)) return;
+
+      const baselineRaw = (meta.api_field_values && canonicalKey in meta.api_field_values)
+        ? meta.api_field_values[canonicalKey]
+        : (activeItem.data ? activeItem.data[canonicalKey] : '');
+      const normNew = normalizeEwbCompareValueWeb(newVal);
+      const normBase = normalizeEwbCompareValueWeb(baselineRaw);
+      if (normNew !== normBase) {
+        meta.updated_fields = meta.updated_fields.filter(k => k !== canonicalKey);
+        if (!Array.isArray(activeItem.ewaybill_manual_fields)) {
+          activeItem.ewaybill_manual_fields = [];
+        }
+        if (!activeItem.ewaybill_manual_fields.includes(canonicalKey)) {
+          activeItem.ewaybill_manual_fields.push(canonicalKey);
+        }
+        applyEwbHighlightsWeb();
+      }
+    }
+
+    async function refreshEwaybillDetailsWeb() {
+      if (!activeItem || _ewbLookupInFlightWeb) return;
+      if (activeItem.ocrEngine === 'ml_fallback') {
+        activeItem.ewaybill_enrichment = normalizeEwbEnrichmentMetaWeb({ status: 'offline' }, activeItem.data, 'ml_fallback');
+        renderEwaybillStatusWeb(activeItem.ewaybill_enrichment);
+        return;
+      }
+      if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem();
+
+      const itemId = activeItem.id;
+      const ewbInput = document.getElementById('edit_eway');
+      const rawEwb = String((ewbInput ? ewbInput.value : activeItem.data?.ewaybillno) || '').trim();
+      if (!rawEwb) {
+        activeItem.ewaybill_enrichment = {
+          status: 'missing_number',
+          message: EWB_STATUS_META_WEB.missing_number.message,
+          ewaybill_no: '',
+          updated_fields: [],
+          api_field_values: {},
+          checked_at: null
+        };
+        applyEwbHighlightsWeb();
+        renderEwaybillStatusWeb(activeItem.ewaybill_enrichment);
+        return;
+      }
+      if (!/^\d{12}$/.test(rawEwb)) {
+        activeItem.ewaybill_enrichment = {
+          status: 'invalid_number',
+          message: EWB_STATUS_META_WEB.invalid_number.message,
+          ewaybill_no: rawEwb,
+          updated_fields: [],
+          api_field_values: {},
+          checked_at: null
+        };
+        applyEwbHighlightsWeb();
+        renderEwaybillStatusWeb(activeItem.ewaybill_enrichment);
+        return;
+      }
+
+      _ewbLookupInFlightWeb = true;
+      renderEwaybillStatusWeb({ status: 'loading', ewaybill_no: rawEwb });
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (currentUser && currentUser.token) {
+          headers['Authorization'] = 'Bearer ' + currentUser.token;
+        }
+        const resp = await fetch('/api/ewaybill/lookup', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            ewaybill_no: rawEwb,
+            current_data: Object.assign({}, activeItem.data || {}),
+            manual_fields: Array.isArray(activeItem.ewaybill_manual_fields) ? activeItem.ewaybill_manual_fields : [],
+            client_source: 'web'
+          })
+        });
+        const payload = await resp.json().catch(() => null);
+        const targetItem = (verifiedBatch || []).find(b => b && b.id === itemId) || (activeItem && activeItem.id === itemId ? activeItem : null);
+        if (!targetItem) return;
+        const currentTargetEwb = String((targetItem.data && targetItem.data['ewaybillno']) || '').trim();
+        if (currentTargetEwb !== rawEwb) {
+          return;
+        }
+        if (!resp.ok || !payload || !payload.ewaybill_enrichment) {
+          const errStatus = resp.status === 401
+            ? 'auth_error'
+            : (resp.status === 403 ? 'access_denied' : (resp.status === 429 ? 'rate_limited' : 'server_error'));
+          targetItem.ewaybill_enrichment = normalizeEwbEnrichmentMetaWeb({ status: errStatus, ewaybill_no: rawEwb }, targetItem.data);
+        } else {
+          targetItem.data = Object.assign({}, targetItem.data || {}, payload.data || {});
+          targetItem.record = targetItem.data;
+          targetItem.ewaybill_enrichment = normalizeEwbEnrichmentMetaWeb(payload.ewaybill_enrichment, targetItem.data);
+          targetItem.ewaybill_manual_fields = [];
+        }
+        saveUserBatches();
+        if (activeItem && activeItem.id === itemId) {
+          const savedTab = currentEditTab || 'basic';
+          populateEditForm(activeItem, { skipPreview: true });
+          switchTab(savedTab);
+        }
+      } catch (e) {
+        const targetItem = (verifiedBatch || []).find(b => b && b.id === itemId) || null;
+        if (targetItem && String((targetItem.data && targetItem.data['ewaybillno']) || '').trim() === rawEwb) {
+          targetItem.ewaybill_enrichment = normalizeEwbEnrichmentMetaWeb({ status: 'network_error', ewaybill_no: rawEwb }, targetItem.data);
+          if (activeItem && activeItem.id === itemId) {
+            renderEwaybillStatusWeb(targetItem.ewaybill_enrichment);
+          }
+        }
+      } finally {
+        _ewbLookupInFlightWeb = false;
+        if (activeItem && activeItem.id === itemId) {
+          renderEwaybillStatusWeb(activeItem.ewaybill_enrichment);
+        }
+      }
     }
 
 
@@ -11898,6 +12312,14 @@
       } else {
 
         removeRedFieldHighlight(el);
+
+      }
+
+      const ewbKey = getStep2FieldKeyByIdWeb(id);
+
+      if (ewbKey) {
+
+        applyEwbGreenBorderToElWeb(el, ewbKey);
 
       }
 
@@ -11999,6 +12421,8 @@
 
       });
 
+      applyEwbHighlightsWeb();
+
     }
 
 
@@ -12037,6 +12461,8 @@
 
       });
 
+      applyEwbHighlightsWeb();
+
       CUSTOMIZATION_INPUT_CONFIG.forEach(cfg => {
 
         const el = document.getElementById(cfg.id);
@@ -12065,6 +12491,10 @@
       if (!srcEl || !tgtEl || srcEl.dataset[`mirror_${targetId}`]) return;
       srcEl.dataset[`mirror_${targetId}`] = 'true';
       const syncDefault = () => {
+        if (targetId === 'edit_ewaybilldt' && isFieldEwbHighlightedWeb('ewaybilldt')) {
+          srcEl.dataset.prevMirrorVal = srcEl.value.trim();
+          return;
+        }
         const prevSrc = srcEl.dataset.prevMirrorVal ?? '';
         const curTgt = tgtEl.value.trim();
         if (!curTgt || curTgt === prevSrc) {
@@ -12115,6 +12545,20 @@
             }
 
             updateLoadingTimeErrorUiWeb(el, isInvalid);
+
+          }
+
+          if (!isPopulatingEditFormWeb) {
+
+            handleEwbManualFieldChangeWeb(cfg.id, el.value);
+
+          }
+
+          const ewbKey = getStep2FieldKeyByIdWeb(cfg.id);
+
+          if (ewbKey) {
+
+            applyEwbGreenBorderToElWeb(el, ewbKey);
 
           }
 
@@ -12457,7 +12901,19 @@
 
       if (!item) return;
 
+      const _prevPopulatingWeb = isPopulatingEditFormWeb;
+
+      isPopulatingEditFormWeb = true;
+
+      try {
+
       const d = item.data || {};
+
+      item.ewaybill_enrichment = normalizeEwbEnrichmentMetaWeb(item.ewaybill_enrichment, d, item.ocrEngine);
+
+      if (!Array.isArray(item.ewaybill_manual_fields)) item.ewaybill_manual_fields = [];
+
+      const ewbProtected = new Set(item.ewaybill_enrichment.updated_fields || []);
 
       const setVal = (id, val) => {
 
@@ -12475,7 +12931,8 @@
 
       const grdtFmtVal = formatDdMmYyyyWeb(d['grdt'] || d['grdt *'] || d['stockdt'] || d['stockdt '] || '');
       setVal('edit_grdt', grdtFmtVal);
-      const ewbDtFmtVal = formatDdMmYyyyWeb(d['EwayBillDate'] || d['ewaybilldt'] || d['eway_bill_date'] || d['E-Way Bill Date'] || grdtFmtVal || '');
+      const rawEwbDtVal = d['EwayBillDate'] || d['ewaybilldt'] || d['eway_bill_date'] || d['E-Way Bill Date'] || '';
+      const ewbDtFmtVal = formatDdMmYyyyWeb(ewbProtected.has('ewaybilldt') && rawEwbDtVal ? rawEwbDtVal : (rawEwbDtVal || grdtFmtVal || ''));
       setVal('edit_ewaybilldt', ewbDtFmtVal);
       const grdtInputEl = document.getElementById('edit_grdt');
       if (grdtInputEl) grdtInputEl.dataset.prevMirrorVal = grdtFmtVal;
@@ -12509,7 +12966,7 @@
 
       let cngrGstVal = d['cngrgstno *'] || d['cngrgstno'] || '';
 
-      if (!cngrGstVal && (cngrVal || d['Customer Name *'])) {
+      if (!ewbProtected.has('cngrgstno *') && !cngrGstVal && (cngrVal || d['Customer Name *'])) {
 
         cngrGstVal = matchPartyGstWeb(cngrVal) || matchPartyGstWeb(d['Customer Name *']) || '';
 
@@ -12527,7 +12984,7 @@
 
       let cngeGstVal = d['cngegstno *'] || d['cngegstno'] || '';
 
-      if (!cngeGstVal && cngeVal) {
+      if (!ewbProtected.has('cngegstno *') && !cngeGstVal && cngeVal) {
 
         cngeGstVal = matchPartyGstWeb(cngeVal) || '';
 
@@ -12572,8 +13029,6 @@
 
       setVal('edit_valgoods', d['valgoods'] || '');
 
-      isPopulatingEditFormWeb = true;
-      try {
         const loadingEl = document.getElementById('edit_loading_date');
         const resolvedLoadingDate = resolveLoadingStartDateWeb(d);
         setVal('edit_loading_date', resolvedLoadingDate);
@@ -12628,9 +13083,6 @@
         if (expEl) {
           expEl.dataset.manualOverride = String(d['_expected_delivery_manual'] || '') === 'true' ? 'true' : '';
         }
-      } finally {
-        isPopulatingEditFormWeb = false;
-      }
 
       if (typeof initHybridDatePickersWeb === 'function') {
         initHybridDatePickersWeb();
@@ -12678,9 +13130,19 @@
 
       highlightEmptyFieldsStep2();
 
+      applyEwbHighlightsWeb();
+
+      renderEwaybillStatusWeb(item.ewaybill_enrichment);
+
       if (typeof initSearchableDropdownsWeb === 'function') {
 
         initSearchableDropdownsWeb();
+
+      }
+
+      } finally {
+
+        isPopulatingEditFormWeb = _prevPopulatingWeb;
 
       }
 
@@ -12721,6 +13183,10 @@
       // Re-evaluate empty fields on the active tab so red highlights are always visible
 
       highlightEmptyFieldsStep2();
+
+      applyEwbHighlightsWeb();
+
+      renderEwaybillStatusWeb(activeItem && activeItem.ewaybill_enrichment);
 
       if (typeof initSearchableDropdownsWeb === 'function') {
 
@@ -15128,6 +15594,10 @@
 
           data: Object.assign({}, item.data || {}),
 
+          ewaybill_enrichment: item.ewaybill_enrichment || null,
+
+          ewaybill_manual_fields: Array.isArray(item.ewaybill_manual_fields) ? [...item.ewaybill_manual_fields] : [],
+
           createdAt: item.createdAt || new Date().toISOString(),
 
           isPdf: (item.filename && item.filename.toLowerCase().endsWith('.pdf')) ||
@@ -15248,6 +15718,8 @@
 
                 data: srv.data || {},
 
+                ewaybill_enrichment: srv.ewaybill_enrichment || null,
+
                 createdAt: srv.createdAt,
 
                 preview_image: srv.isPdf ? null : srv.preview_url
@@ -15259,6 +15731,8 @@
                 userRecentsCache[existingIdx] = Object.assign({}, entry, userRecentsCache[existingIdx], {
 
                   data: Object.assign({}, entry.data || {}, userRecentsCache[existingIdx].data || {}),
+
+                  ewaybill_enrichment: userRecentsCache[existingIdx].ewaybill_enrichment || entry.ewaybill_enrichment || null,
 
                   filename: (userRecentsCache[existingIdx].filename && userRecentsCache[existingIdx].filename !== 'LR Document') ? userRecentsCache[existingIdx].filename : entry.filename,
 
@@ -15312,6 +15786,8 @@
                 originalPdfSrc: (cached && cached.originalPdfSrc) || null,
 
                 data: Object.assign({}, srv.data || {}),
+
+                ewaybill_enrichment: srv.ewaybill_enrichment || null,
 
                 ocrEngine: 'surya_ocr',
 
@@ -16283,6 +16759,8 @@
           if (target.preview_pages && (!verifiedBatch[matchIdx].preview_pages || verifiedBatch[matchIdx].preview_pages.length === 0)) verifiedBatch[matchIdx].preview_pages = target.preview_pages;
 
           if (target.page_count && !verifiedBatch[matchIdx].page_count) verifiedBatch[matchIdx].page_count = target.page_count;
+
+          if (target.ewaybill_enrichment && !verifiedBatch[matchIdx].ewaybill_enrichment) verifiedBatch[matchIdx].ewaybill_enrichment = target.ewaybill_enrichment;
 
           batchItem = verifiedBatch[matchIdx];
 

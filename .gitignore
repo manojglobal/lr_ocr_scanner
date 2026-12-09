@@ -54,6 +54,14 @@ app.*.map.json
 # Secrets and environment files
 .env
 .env.*
+!.env.example
+!.env.*.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# E-Way Bill runtime session cache
+backend/data/.ewb_session_cache.json
 
 # Service account credentials
 credentials.json

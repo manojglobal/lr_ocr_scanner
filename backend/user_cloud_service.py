@@ -181,7 +181,12 @@ def save_user_active_batch(mobile: str, documents: list[dict], user_id: str | No
                     "preview_url": doc.get("preview_url") or uploaded_list[matched_idx].get("preview_url"),
                     "preview_pages": doc.get("preview_pages") or uploaded_list[matched_idx].get("preview_pages", []),
                     "page_count": doc.get("page_count", uploaded_list[matched_idx].get("page_count", 1)),
-                    "isPdf": bool(doc.get("isPdf", uploaded_list[matched_idx].get("isPdf", False)))
+                    "isPdf": bool(doc.get("isPdf", uploaded_list[matched_idx].get("isPdf", False))),
+                    "ewaybill_enrichment": (
+                        doc.get("ewaybill_enrichment")
+                        if doc.get("ewaybill_enrichment") is not None
+                        else uploaded_list[matched_idx].get("ewaybill_enrichment")
+                    ),
                 }
             else:
                 # Add newly verified LR into uploaded_lrs so it persists in upload history across refresh
@@ -197,6 +202,7 @@ def save_user_active_batch(mobile: str, documents: list[dict], user_id: str | No
                     "page_count": doc.get("page_count", 1),
                     "isPdf": bool(doc.get("isPdf") or (safe_fn and safe_fn.lower().endswith(".pdf")) or (doc_saved and str(doc_saved).lower().endswith(".pdf"))),
                     "data": doc.get("data") or {},
+                    "ewaybill_enrichment": doc.get("ewaybill_enrichment"),
                     "createdAt": doc.get("createdAt") or doc.get("created_at") or datetime.now().astimezone().isoformat()
                 })
 
@@ -259,6 +265,7 @@ def record_uploaded_lr(mobile: str, lr_entry: dict, user_id: str | None = None, 
             "page_count": lr_entry.get("page_count", 1),
             "isPdf": bool(lr_entry.get("isPdf") or (safe_fn and safe_fn.lower().endswith(".pdf")) or (doc_saved and doc_saved.lower().endswith(".pdf"))),
             "data": lr_entry.get("data") or {},
+            "ewaybill_enrichment": lr_entry.get("ewaybill_enrichment"),
             "createdAt": lr_entry.get("createdAt") or lr_entry.get("created_at") or datetime.now().astimezone().isoformat()
         }
 
@@ -298,7 +305,8 @@ def record_uploaded_lr(mobile: str, lr_entry: dict, user_id: str | None = None, 
             "exportedAt": lr_entry.get("exportedAt") or lr_entry.get("exported_at"),
             "current_version": lr_entry.get("current_version", 1),
             "versions": lr_entry.get("versions") or [],
-            "editHistory": lr_entry.get("editHistory") or lr_entry.get("edit_history") or []
+            "editHistory": lr_entry.get("editHistory") or lr_entry.get("edit_history") or [],
+            "ewaybill_enrichment": lr_entry.get("ewaybill_enrichment"),
         }
 
         if existing_act_idx >= 0:

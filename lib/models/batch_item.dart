@@ -79,6 +79,12 @@ class BatchItem {
   /// SHA-256 content hash of the original image used for duplicate detection.
   final String? imageHash;
 
+  /// Dynamic E-Way Bill API enrichment metadata (status, message, updated_fields, api_field_values).
+  final Map<String, dynamic>? ewaybillEnrichment;
+
+  /// Canonical field keys manually overridden by user after E-Way Bill API enrichment.
+  final List<String> ewaybillManualFields;
+
   const BatchItem({
     required this.id,
     required this.imagePath,
@@ -102,7 +108,154 @@ class BatchItem {
     this.structureType = 'form',
     this.ocrEngine = 'server',
     this.imageHash,
+    this.ewaybillEnrichment,
+    this.ewaybillManualFields = const [],
   });
+
+  static const Map<String, Map<String, String>> ewbStatusMeta = {
+    'loading': {
+      'message': 'Fetching E-Way Bill details...',
+      'tone': 'blue',
+    },
+    'success': {
+      'message': 'E-Way Bill details fetched successfully',
+      'tone': 'green',
+    },
+    'partial_success': {
+      'message': 'E-Way Bill details partially updated',
+      'tone': 'green',
+    },
+    'verified': {
+      'message': 'E-Way Bill details verified',
+      'tone': 'green',
+    },
+    'not_found': {
+      'message': 'E-Way Bill not found',
+      'tone': 'red',
+    },
+    'missing_number': {
+      'message': 'E-Way Bill number not available',
+      'tone': 'grey',
+    },
+    'invalid_number': {
+      'message': 'Invalid E-Way Bill number',
+      'tone': 'red',
+    },
+    'server_error': {
+      'message': 'E-Way Bill server error',
+      'tone': 'red',
+    },
+    'network_error': {
+      'message': 'Unable to connect to E-Way Bill server',
+      'tone': 'red',
+    },
+    'timeout': {
+      'message': 'E-Way Bill request timed out',
+      'tone': 'red',
+    },
+    'auth_error': {
+      'message': 'E-Way Bill authentication failed',
+      'tone': 'red',
+    },
+    'access_denied': {
+      'message': 'E-Way Bill access denied',
+      'tone': 'red',
+    },
+    'rate_limited': {
+      'message': 'E-Way Bill request rate limited',
+      'tone': 'amber',
+    },
+    'organization_required': {
+      'message': 'Organization selection required',
+      'tone': 'amber',
+    },
+    'gstin_required': {
+      'message': 'GSTIN selection required',
+      'tone': 'amber',
+    },
+    'offline': {
+      'message': 'E-Way Bill lookup unavailable offline',
+      'tone': 'grey',
+    },
+    'disabled': {
+      'message': 'E-Way Bill lookup disabled',
+      'tone': 'grey',
+    },
+    'refresh_required': {
+      'message': 'E-Way Bill details require refresh',
+      'tone': 'amber',
+    },
+  };
+
+  /// Normalizes E-Way Bill enrichment metadata using backend `updated_fields` dynamically.
+  static Map<String, dynamic> normalizeEwbEnrichment(
+    dynamic rawMeta, {
+    Map<String, String>? record,
+    String ocrEngine = '',
+  }) {
+    final rec = record ?? const <String, String>{};
+    final ewbNo = ((rawMeta is Map ? rawMeta['ewaybill_no'] : null) ??
+            rec['ewaybillno'] ??
+            rec['eway_bill_no'] ??
+            '')
+        .toString()
+        .trim();
+    if (rawMeta is Map && (rawMeta['status']?.toString().trim().isNotEmpty ?? false)) {
+      final status = rawMeta['status'].toString().trim();
+      final metaSpec = ewbStatusMeta[status];
+      final rawMsg = rawMeta['message']?.toString().trim() ?? '';
+      final updated = rawMeta['updated_fields'] is List
+          ? (rawMeta['updated_fields'] as List)
+              .map((e) => e.toString().trim())
+              .where((s) => s.isNotEmpty)
+              .toSet()
+              .toList()
+          : <String>[];
+      final apiVals = <String, String>{};
+      if (rawMeta['api_field_values'] is Map) {
+        (rawMeta['api_field_values'] as Map).forEach((k, v) {
+          if (k != null && v != null) apiVals[k.toString()] = v.toString();
+        });
+      }
+      return {
+        'status': status,
+        'message': rawMsg.isNotEmpty ? rawMsg : (metaSpec?['message'] ?? ''),
+        'ewaybill_no': ewbNo,
+        'updated_fields': updated,
+        'api_field_values': apiVals,
+        'checked_at': rawMeta['checked_at']?.toString(),
+      };
+    }
+    if (ocrEngine == 'ml_fallback') {
+      return {
+        'status': 'offline',
+        'message': ewbStatusMeta['offline']!['message']!,
+        'ewaybill_no': ewbNo,
+        'updated_fields': <String>[],
+        'api_field_values': <String, String>{},
+        'checked_at': null,
+      };
+    }
+    final fallbackStatus = ewbNo.isNotEmpty ? 'refresh_required' : 'missing_number';
+    return {
+      'status': fallbackStatus,
+      'message': ewbStatusMeta[fallbackStatus]!['message']!,
+      'ewaybill_no': ewbNo,
+      'updated_fields': <String>[],
+      'api_field_values': <String, String>{},
+      'checked_at': null,
+    };
+  }
+
+  static String normalizeEwbCompareValue(String? val) {
+    final s = (val ?? '').trim();
+    if (s.isEmpty) return '';
+    final cleanDate = sanitizeDate(s);
+    if (cleanDate.isNotEmpty && parseValidDate(cleanDate) != null) {
+      return cleanDate;
+    }
+    return s.replaceAll(RegExp(r'\s+'), ' ');
+  }
 
   /// True if extraction was performed using on-device ML fallback due to server unavailability.
   bool get isFallbackOcr => ocrEngine == 'ml_fallback';
@@ -718,6 +871,9 @@ class BatchItem {
     String? structureType,
     String? ocrEngine,
     String? imageHash,
+    Map<String, dynamic>? ewaybillEnrichment,
+    bool clearEwaybillEnrichment = false,
+    List<String>? ewaybillManualFields,
   }) {
     return BatchItem(
       id: id ?? this.id,
@@ -742,6 +898,10 @@ class BatchItem {
       structureType: structureType ?? this.structureType,
       ocrEngine: ocrEngine ?? this.ocrEngine,
       imageHash: imageHash ?? this.imageHash,
+      ewaybillEnrichment: clearEwaybillEnrichment
+          ? null
+          : (ewaybillEnrichment ?? this.ewaybillEnrichment),
+      ewaybillManualFields: ewaybillManualFields ?? this.ewaybillManualFields,
     );
   }
 
@@ -766,6 +926,7 @@ class BatchItem {
       'imageHash': imageHash,
       'status': status.name,
       'data': record,
+      'ewaybill_enrichment': ewaybillEnrichment,
       'createdAt': createdAt.toIso8601String(),
     };
   }
@@ -794,6 +955,8 @@ class BatchItem {
       'structureType': structureType,
       'ocrEngine': ocrEngine,
       'imageHash': imageHash,
+      'ewaybillEnrichment': ewaybillEnrichment,
+      'ewaybillManualFields': ewaybillManualFields,
     };
   }
 
@@ -845,6 +1008,14 @@ class BatchItem {
       structureType: json['structureType']?.toString() ?? 'form',
       ocrEngine: json['ocrEngine']?.toString() ?? 'server',
       imageHash: json['imageHash']?.toString(),
+      ewaybillEnrichment: json['ewaybillEnrichment'] is Map
+          ? Map<String, dynamic>.from(json['ewaybillEnrichment'] as Map)
+          : (json['ewaybill_enrichment'] is Map
+              ? Map<String, dynamic>.from(json['ewaybill_enrichment'] as Map)
+              : null),
+      ewaybillManualFields: json['ewaybillManualFields'] is List
+          ? (json['ewaybillManualFields'] as List).map((e) => e.toString()).toList()
+          : const [],
     );
   }
 
@@ -957,6 +1128,9 @@ class BatchItem {
       imageHash: doc['imageHash']?.toString(),
       record: dataMap,
       ocrEngine: 'cloud_sync',
+      ewaybillEnrichment: doc['ewaybill_enrichment'] is Map
+          ? Map<String, dynamic>.from(doc['ewaybill_enrichment'] as Map)
+          : null,
     );
   }
 }

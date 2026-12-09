@@ -39,13 +39,18 @@ openpyxl_stylesheet.CellStyle.from_array = _patched_from_array
 import google.generativeai as genai
 from google.generativeai.types import HarmCategory, HarmBlockThreshold
 
+import sys
+_CUR_BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
+if _CUR_BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _CUR_BACKEND_DIR)
+
 import auth_service
 import audit_snapshot
 import file_lifecycle_service
 import user_cloud_service
+from services import easywaybill_service
 
 # Top-level patch for pymupdf layout & onnxruntime to avoid runtime import collisions
-import sys
 for _m in ('pymupdf.layout', 'pymupdf4llm', 'onnxruntime'):
     if _m not in sys.modules:
         sys.modules[_m] = None
@@ -1892,6 +1897,7 @@ class ParsedDocument(BaseModel):
     preview_url: str | None = None
     page_count: int = 1
     preview_pages: list[str] = Field(default_factory=list)
+    ewaybill_enrichment: dict[str, Any] | None = None
 
 
 class ComparisonInfo(BaseModel):
@@ -3316,6 +3322,32 @@ def _preprocess_uploads_sync(
                 pass
 
 
+def _post_ewb_recompute_delivery_fields(data_dict: dict[str, Any], web_mode: bool = False) -> None:
+    """
+    Recomputes derived Transit Days & Expected Delivery Date after Easy Way Bill enrichment
+    and preserves corporate Customer Name defaults without modifying API-populated party fields.
+    """
+    if not isinstance(data_dict, dict):
+        return
+    if str(data_dict.get("_transit_days_manual") or "").lower() != "true":
+        calc_td = _calculate_transit_days(data_dict.get("grdt") or data_dict.get("grdt *", ""), data_dict.get("Valid Upto", ""))
+        if calc_td != "":
+            data_dict["Transit Days"] = str(calc_td)
+            data_dict["TransitDays"] = str(calc_td)
+    if str(data_dict.get("_expected_delivery_manual") or "").lower() != "true":
+        base_del_dt = _sanitize_valid_date_ddmmyyyy(
+            data_dict.get("Loading Start date *") or data_dict.get("LoadingStartDate") or data_dict.get("grdt", "")
+        )
+        td_for_exp = data_dict.get("Transit Days") or data_dict.get("TransitDays") or ""
+        calc_exp = _calculate_expected_delivery_date(base_del_dt, td_for_exp)
+        if calc_exp:
+            data_dict["ExpectedDeliveryDate"] = calc_exp
+            data_dict["Expected Delivery Date"] = calc_exp
+    if web_mode:
+        _apply_web_unicharm_customer_default(data_dict)
+    _apply_patanjali_customer_default(data_dict)
+
+
 def _persist_extracted_document_sync(
     *,
     upload_id: str,
@@ -3338,6 +3370,7 @@ def _persist_extracted_document_sync(
     user_mobile: str | None,
     user_id: str | None,
     user_name: str | None,
+    ewaybill_enrichment: dict[str, Any] | None = None,
 ) -> ParsedDocument:
     """Persists uploaded LR document, preview pages, lifecycle metadata, and cloud record off the event loop."""
     snapshot_lr_filename, snapshot_lr_path = audit_snapshot.save_uploaded_lr_document(
@@ -3384,6 +3417,7 @@ def _persist_extracted_document_sync(
                 "user_id": actor.get("user_id") or "",
                 "user_mobile": actor.get("user_mobile") or "",
                 "created_by": actor.get("user_name") or "Logistics User",
+                "ewaybill_enrichment": ewaybill_enrichment,
             },
             initial_data=data_dict,
         )
@@ -3423,6 +3457,7 @@ def _persist_extracted_document_sync(
         preview_url=preview_saved_url or f"/snapshots/{snapshot_lr_filename}",
         page_count=pdf_page_count,
         preview_pages=preview_pages_urls,
+        ewaybill_enrichment=ewaybill_enrichment,
     )
 
     try:
@@ -3876,6 +3911,20 @@ async def extract_handwriting(
         data_dict["Valid Upto"] = _sanitize_ewb_valid_upto(data_dict.get("Valid Upto"))
 
         data_dict = canonicalize_extracted_data(data_dict, web_mode=is_web)
+
+        try:
+            data_dict, ewaybill_enrichment = await easywaybill_service.enrich_ocr_result(data_dict)
+            if ewaybill_enrichment.get("status") in ("success", "partial_success", "verified"):
+                _post_ewb_recompute_delivery_fields(data_dict, web_mode=is_web)
+        except Exception as e_ewb:
+            print(f"[EasyWayBill] Enrichment fallback notice: {e_ewb}")
+            raw_ewb_fallback = str(data_dict.get("ewaybillno") or "").strip()
+            ewaybill_enrichment = easywaybill_service.build_enrichment_meta(
+                "server_error",
+                ewaybill_no=raw_ewb_fallback if raw_ewb_fallback.isdigit() and len(raw_ewb_fallback) == 12 else "",
+            )
+
+        data_dict = {k: ("" if v is None else str(v)) for k, v in data_dict.items()}
         kv_pairs = [{"key": k, "value": v} for k, v in data_dict.items()]
 
         now_ts = file_lifecycle_service.get_current_timestamp()
@@ -3930,6 +3979,7 @@ async def extract_handwriting(
             user_mobile=user_mobile,
             user_id=user_id,
             user_name=user_name,
+            ewaybill_enrichment=ewaybill_enrichment,
         )
 
         print(f"[Success] Extracted {len(data_dict)} key-value pair(s)")
@@ -4456,6 +4506,54 @@ async def generate_excel(req: ExcelExportRequest):
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename={filename}"}
     )
+
+
+class EwayBillLookupRequest(BaseModel):
+    ewaybill_no: str
+    current_data: dict[str, Any] = Field(default_factory=dict)
+    manual_fields: list[str] = Field(default_factory=list)
+    client_source: str | None = None
+
+
+@app.post("/api/ewaybill/lookup")
+async def lookup_ewaybill_details(
+    req: EwayBillLookupRequest,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    """
+    Controlled authenticated refresh endpoint for Easy Way Bill lookup when a user
+    manually updates the E-Way Bill number and explicitly clicks Refresh.
+    """
+    token = authorization or (request.cookies.get("bnf_session_token") if hasattr(request, "cookies") else None)
+    session_user = auth_service.get_session_user(token)
+    if not session_user:
+        raise HTTPException(status_code=401, detail="Unauthorized. Valid session required for E-Way Bill lookup.")
+
+    is_web = str(req.client_source or "").strip().lower() == "web"
+    manual_set = {str(k).strip() for k in (req.manual_fields or []) if str(k).strip()}
+    working_data = dict(req.current_data or {})
+
+    try:
+        enriched_data, enrichment_meta = await easywaybill_service.enrich_ocr_result(
+            working_data,
+            manual_fields=manual_set,
+            requested_ewaybill_no=req.ewaybill_no,
+        )
+        if enrichment_meta.get("status") in ("success", "partial_success", "verified"):
+            _post_ewb_recompute_delivery_fields(enriched_data, web_mode=is_web)
+    except Exception as e_ewb:
+        print(f"[EasyWayBill] Manual lookup notice: {e_ewb}")
+        norm_ewb, _ = easywaybill_service.normalize_ewaybill_no(req.ewaybill_no)
+        enriched_data = working_data
+        enrichment_meta = easywaybill_service.build_enrichment_meta("server_error", ewaybill_no=norm_ewb)
+
+    enriched_data = {k: ("" if v is None else str(v)) for k, v in enriched_data.items()}
+    return {
+        "success": True,
+        "data": enriched_data,
+        "ewaybill_enrichment": enrichment_meta,
+    }
 
 
 # =========================================================================
@@ -5824,7 +5922,8 @@ async def get_previous_uploads(
                 "isPdf": is_pdf,
                 "lrNo": lr_no,
                 "createdAt": meta.get("created_at") or datetime.fromtimestamp(os.path.getmtime(full_path)).isoformat(),
-                "data": data_payload
+                "data": data_payload,
+                "ewaybill_enrichment": custom_meta.get("ewaybill_enrichment"),
             }
 
             key = saved_name.strip().lower()
@@ -5844,7 +5943,8 @@ async def get_previous_uploads(
                     **existing,
                     "preview_url": existing.get("preview_url") or preview_url,
                     "file_url": existing.get("file_url") or item_entry["file_url"],
-                    "data": {**item_entry["data"], **(existing.get("data") or {})}
+                    "data": {**item_entry["data"], **(existing.get("data") or {})},
+                    "ewaybill_enrichment": existing.get("ewaybill_enrichment") or item_entry.get("ewaybill_enrichment"),
                 }
             else:
                 items_map[key] = item_entry

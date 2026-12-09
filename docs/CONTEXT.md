@@ -196,7 +196,8 @@ ocr_to_excel/
 │   ├── state/batch_controller.dart
 │   └── views/                            # Screens (edit_bilty_screen, customization_driver_screen, etc.) & widgets (date_picker_field_helper compact 24h time picker, inline_searchable_dropdown_field, step_indicator_bar)
 ├── backend/
-│   ├── main.py                           # FastAPI app, OCR pipeline, master loaders & 58-col Excel generator
+│   ├── main.py                           # FastAPI app, OCR pipeline, /api/ewaybill/lookup, master loaders & 58-col Excel generator
+│   ├── services/easywaybill_service.py   # Dynamic Easy Way Bill auth/JWT session cache & direct-overwrite OCR enrichment
 │   ├── auth_service.py                   # OTP & token session store
 │   ├── user_cloud_service.py             # Per-user cloud DB (backend/data/cloud_db/)
 │   ├── file_lifecycle_service.py         # Version vault & SHA-256 registry
@@ -225,3 +226,12 @@ ocr_to_excel/
 5. **Strict 24-Hour `LoadingTime` Standard (`HH:MM`)**: `LoadingTime` (Column `BF`, index `57`) accepts only 24-hour `HH:MM` (`00–23`, `00–59`), rejects `AM`/`PM` and incomplete/out-of-range strings, stays mandatory before `Save & Verify` / export without clearing user inputs on error, and writes native Excel time cells formatted as `hh:mm`.
 6. **Strict User Data Isolation**: All history, previous upload, and cloud DB queries must filter strictly by authenticated user mobile / ID.
 7. **No Unauthorized Code Changes**: Never modify code or master files outside explicitly approved scope.
+
+---
+
+## 8. Dynamic Easy Way Bill API Integration (`backend/services/easywaybill_service.py`)
+
+* **Read-Only Enrichment Flow**: After Gemini OCR extracts and canonicalizes fields in `/extract-handwriting` (and on authenticated user-triggered `POST /api/ewaybill/lookup`), `easywaybill_service.enrich_ocr_result()` validates an exact 12-digit `ewaybillno`, reuses or refreshes the dynamic session (`POST /auth/initlogin` -> `POST /auth/completelogin` with lowercase `orgid` -> `GET /org/getbusiness`), fetches `GET /ewb/data?ewbNo=...&gstin=...`, verifies returned `ewbNo`, and returns enriched fields plus lightweight `ewaybill_enrichment` metadata (`status`, `message`, `ewaybill_no`, `updated_fields`, `api_field_values`, `checked_at`).
+* **Session & Token Management**: Decodes the final JWT `exp` claim dynamically in UTC, stores `{token, org_id, gstin, expires_at}` in an async-locked + file-locked cache (`.ewb_session_cache.json`), renews proactively using `EWAYBILL_REFRESH_MARGIN_SECONDS` (`300s`), performs at most one 401 token-refresh retry per lookup, and triggers a `EWAYBILL_AUTH_COOLDOWN_SECONDS` (`30s`) cooldown after 3 consecutive authentication failures. Credentials and raw E-Way Bill blobs (`qrCode`, `barcode`, vehicle movement history) are never logged or sent to Web/Android or Excel exports.
+* **Direct-Overwrite Field Mapping**: When the API provides a valid non-empty value for a mapped field (`ewaybilldt`, `Valid Upto`, `cngr *`, `cngrgstno *`, `cnge *`, `cngegstno *`, `invoiceno`/`invoiedt` when `docType == "INV"`, single active road `Vehicle No *`, `valgoods`), it directly overwrites the OCR value without OCR-vs-API matching/comparison (`mismatch` and `review_required` statuses removed) and records every API-populated canonical key in `updated_fields`. Missing/empty/invalid API fields preserve existing OCR values. `grdt *`, `Valid Up to *`, `Customer Name *`, `orgrefcode`, `destrefcode`, `PickupPoint`, `DeliveryPoint`, `goods`, `productcode`, `pckgs`, `aweight`, and `cweight` are intentionally excluded.
+* **Backend-Driven Highlighting**: Both Web and Android treat `ewaybill_enrichment.updated_fields` as the single source of truth for displaying green field borders (while mandatory red borders take priority), clearing green borders on material manual edit, invalidating stale metadata when `ewaybillno` changes, and showing the E-Way Bill lookup status beside/below `E-Way Bill Date`.

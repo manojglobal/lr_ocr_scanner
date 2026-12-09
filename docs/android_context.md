@@ -120,6 +120,12 @@ Coordinated by [`StepIndicatorBar`](../lib/views/widgets/step_indicator_bar.dart
 * [`excel_generated_screen.dart`](../lib/views/screens/excel_generated_screen.dart): Displays export metadata, Downloads saving, system Excel viewer (`open_filex`), and share actions (`share_plus`).
 * [`file_history_screen.dart`](../lib/views/screens/file_history_screen.dart): Field diffs, version restore, soft-deleted Recycle Bin restore, and 30-day retention controls.
 
+* **E-Way Bill API Integration (`lib/`)**:
+  - `ExtractionResult` and `BatchItem` store `ewaybillEnrichment` and `ewaybillManualFields` across local JSON (`toLocalJson`/`fromLocalJson`), recent history, and cloud DB (`toCloudDoc`/`fromCloudDoc`) while keeping older records without metadata backward compatible (`BatchItem.normalizeEwbEnrichment`).
+  - `GeminiBackendService` parses `ewaybill_enrichment` from `/extract-handwriting` responses and provides `lookupEwaybillDetails()` calling `POST /api/ewaybill/lookup` (`client_source: 'android'`) with no Easy Way Bill credentials stored in the APK.
+  - `BatchProcessingController._enrichExtractedRecord()` skips overwriting fields already present in `ewaybill_enrichment.updated_fields` and tags ML Kit offline fallback items (`ml_fallback`) with `status: 'offline'`.
+  - `EditBiltyScreen` dynamically highlights any field present in `updated_fields` with a green outline (`#10B981`, yielding to mandatory red `#EF4444` validation), clears the green border on material manual edits while keeping it on focus/tap, invalidates stale highlights to `refresh_required` when `ewaybillno` changes, renders responsive `E-Way Bill Status` beside/below `ewaybilldt` (`LayoutBuilder`), and provides guarded manual Refresh without calls inside `build()`.
+
 ---
 
 ## 4. Field Rules, Time Validation & 58-Col Excel Export ([`ExcelService`](../lib/services/excel_service.dart))
@@ -184,3 +190,4 @@ Or run all tests (11 Python + 44 Flutter test files) via the root runner:
 ```
 * [`test/app_config_service_test.dart`](../test/app_config_service_test.dart): Verifies default base URL `http://122.179.131.232:9015` with Auto mode off on fresh startup, explicit `Auto-Detect Wi-Fi` (`enableAutoModeAndDiscover()`), and manual server URL precedence.
 * [`test/save_verify_and_field_fixes_test.dart`](../test/save_verify_and_field_fixes_test.dart): Verifies partial Save & Verify value preservation, selective red error highlighting, optional `Consignee GSTIN`/`OrderNo`/`OrderDate`, mandatory `ShipmentNo`/`Description of Goods *`/`Loading Start date *`/`LoadingTime`, compact 24-hour (`HH:MM`) clock picker (`Hour 00–23`, `Minute 00–59`, preview, `Save`/`Cancel`, keyboard/small-screen avoidance), native `TimeCellValue` (`hh:mm`) & 58-column `.xlsx` export, and strict `Valid Upto` vs Driver DL separation.
+* [`test/ewaybill_integration_test.dart`](../test/ewaybill_integration_test.dart): Verifies `BatchItem`/`ExtractionResult` backward compatibility and cloud/local serialization, 58-column Excel export of enriched fields, dynamic green borders from backend `updated_fields`, red mandatory border priority, manual edit border clearing, `ewaybillno` change invalidation, offline status, and responsive `EditBiltyScreen` layout at `600px` and `360px` widths without overflow.

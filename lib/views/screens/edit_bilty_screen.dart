@@ -55,6 +55,11 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
   bool _loadingDateManual = false;
   bool _transitDaysManual = false;
   bool _expectedDeliveryManual = false;
+  late Map<String, dynamic> _ewbEnrichment;
+  late List<String> _ewbManualFields;
+  final Map<String, String> _lastControllerTexts = {};
+  bool _isRefreshingEwaybill = false;
+  int _ewbLookupRequestSeq = 0;
 
   // 4 Tabs matching Web Version
   final List<String> _basicKeys = [
@@ -105,10 +110,311 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     'Transit Days',
   ];
 
+  void _syncEwbStateFromItem(BatchItem item) {
+    _ewbEnrichment = BatchItem.normalizeEwbEnrichment(
+      item.ewaybillEnrichment,
+      record: item.record,
+      ocrEngine: item.ocrEngine,
+    );
+    _ewbManualFields = List<String>.from(item.ewaybillManualFields);
+  }
+
+  List<String> get _activeEwbUpdatedFields {
+    final raw = _ewbEnrichment['updated_fields'];
+    if (raw is List) {
+      return raw.map((e) => e.toString()).toList();
+    }
+    return const [];
+  }
+
+  bool _isFieldEwbHighlighted(String key) {
+    return _activeEwbUpdatedFields.contains(key);
+  }
+
+  void _handleControllerTextChangedForEwb(String key) {
+    final cur = _fieldControllers[key]?.text ?? '';
+    final prev = _lastControllerTexts[key] ?? '';
+    if (cur == prev) return;
+    _lastControllerTexts[key] = cur;
+    if (_suppressAutoCalcListeners) return;
+
+    if (key == 'ewaybillno') {
+      final trimmed = cur.trim();
+      final prevEwb = (_ewbEnrichment['ewaybill_no'] ?? '').toString().trim();
+      if (trimmed == prevEwb) return;
+      final nextStatus = trimmed.isEmpty ? 'missing_number' : 'refresh_required';
+      _ewbEnrichment = {
+        'status': nextStatus,
+        'message': BatchItem.ewbStatusMeta[nextStatus]!['message']!,
+        'ewaybill_no': trimmed,
+        'updated_fields': <String>[],
+        'api_field_values': <String, String>{},
+        'checked_at': null,
+      };
+      _ewbManualFields = <String>[];
+      return;
+    }
+
+    if (!_isFieldEwbHighlighted(key)) return;
+    final apiVals = _ewbEnrichment['api_field_values'];
+    final baselineRaw = (apiVals is Map && apiVals.containsKey(key))
+        ? apiVals[key]?.toString()
+        : _currentItem.record[key];
+    final normNew = BatchItem.normalizeEwbCompareValue(cur);
+    final normBase = BatchItem.normalizeEwbCompareValue(baselineRaw);
+    if (normNew != normBase) {
+      final nextUpdated = _activeEwbUpdatedFields.where((k) => k != key).toList();
+      _ewbEnrichment = Map<String, dynamic>.from(_ewbEnrichment)
+        ..['updated_fields'] = nextUpdated;
+      if (!_ewbManualFields.contains(key)) {
+        _ewbManualFields.add(key);
+      }
+    }
+  }
+
+  Future<void> _refreshEwaybillDetails() async {
+    if (_isRefreshingEwaybill) return;
+    final currentEngine = _currentItem.ocrEngine;
+    if (currentEngine == 'ml_fallback') {
+      if (mounted) {
+        setState(() {
+          _ewbEnrichment = BatchItem.normalizeEwbEnrichment(
+            const {'status': 'offline'},
+            record: _currentItem.record,
+            ocrEngine: currentEngine,
+          );
+        });
+      }
+      return;
+    }
+
+    final snapshotItem = _collectUpdatedItem();
+    final rawEwb = (_fieldControllers['ewaybillno']?.text ?? '').trim();
+    if (rawEwb.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _ewbEnrichment = BatchItem.normalizeEwbEnrichment(
+            const {'status': 'missing_number', 'updated_fields': <String>[]},
+            record: snapshotItem.record,
+          );
+          _ewbManualFields = <String>[];
+          _collectUpdatedItem();
+        });
+      }
+      return;
+    }
+    if (!RegExp(r'^\d{12}$').hasMatch(rawEwb)) {
+      if (mounted) {
+        setState(() {
+          _ewbEnrichment = BatchItem.normalizeEwbEnrichment(
+            {'status': 'invalid_number', 'ewaybill_no': rawEwb, 'updated_fields': <String>[]},
+            record: snapshotItem.record,
+          );
+          _ewbManualFields = <String>[];
+          _collectUpdatedItem();
+        });
+      }
+      return;
+    }
+
+    final reqSeq = ++_ewbLookupRequestSeq;
+    final itemId = _currentItem.id;
+    setState(() {
+      _isRefreshingEwaybill = true;
+      _ewbEnrichment = {
+        'status': 'loading',
+        'message': BatchItem.ewbStatusMeta['loading']!['message']!,
+        'ewaybill_no': rawEwb,
+        'updated_fields': _activeEwbUpdatedFields,
+        'api_field_values': _ewbEnrichment['api_field_values'] ?? <String, String>{},
+      };
+    });
+
+    try {
+      final resp = await widget.controller.geminiService.lookupEwaybillDetails(
+        ewaybillNo: rawEwb,
+        currentData: Map<String, String>.from(snapshotItem.record),
+        manualFields: List<String>.from(_ewbManualFields),
+        sessionToken: widget.controller.activeSessionToken,
+      );
+      if (!mounted || reqSeq != _ewbLookupRequestSeq || _currentItem.id != itemId) return;
+      final liveEwb = (_fieldControllers['ewaybillno']?.text ?? '').trim();
+      if (liveEwb != rawEwb) return;
+
+      final nextMeta = BatchItem.normalizeEwbEnrichment(
+        resp['ewaybill_enrichment'],
+        record: snapshotItem.record,
+      );
+      final rawData = resp['data'];
+      final mergedRecord = Map<String, String>.from(snapshotItem.record);
+      if (rawData is Map) {
+        rawData.forEach((k, v) {
+          if (k != null && v != null) {
+            mergedRecord[k.toString()] = v.toString();
+          }
+        });
+      }
+
+      _suppressAutoCalcListeners = true;
+      try {
+        setState(() {
+          _ewbEnrichment = nextMeta;
+          if (resp['success'] == true) {
+            _ewbManualFields = <String>[];
+          }
+          _currentItem = _currentItem.copyWith(
+            record: mergedRecord,
+            ewaybillEnrichment: nextMeta,
+            ewaybillManualFields: List<String>.from(_ewbManualFields),
+          );
+          for (final entry in _fieldControllers.entries) {
+            final newVal = _currentItem.resolveField(entry.key);
+            if (entry.value.text != newVal) {
+              entry.value.text = newVal;
+            }
+            _lastControllerTexts[entry.key] = entry.value.text;
+          }
+          _prevMirrorGrdt = (_fieldControllers['grdt *']?.text ?? '').trim();
+          _prevPartyNames['cngr *'] = (_fieldControllers['cngr *']?.text ?? '').trim();
+          _prevPartyNames['cnge *'] = (_fieldControllers['cnge *']?.text ?? '').trim();
+        });
+      } finally {
+        _suppressAutoCalcListeners = false;
+      }
+      widget.controller.updateItem(_collectUpdatedItem());
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isRefreshingEwaybill = false;
+        });
+      } else {
+        _isRefreshingEwaybill = false;
+      }
+    }
+  }
+
+  ({Color bg, Color border, Color fg, IconData icon, bool showRefresh}) _statusVisualsForEwb(String status) {
+    final tone = BatchItem.ewbStatusMeta[status]?['tone'] ?? 'grey';
+    final canRefresh = const {
+      'not_found',
+      'invalid_number',
+      'server_error',
+      'network_error',
+      'timeout',
+      'auth_error',
+      'access_denied',
+      'rate_limited',
+      'organization_required',
+      'gstin_required',
+      'refresh_required',
+    }.contains(status);
+
+    switch (tone) {
+      case 'blue':
+        return (
+          bg: const Color(0xFFF0F9FF),
+          border: const Color(0xFFBAE6FD),
+          fg: const Color(0xFF0369A1),
+          icon: Icons.sync,
+          showRefresh: false,
+        );
+      case 'green':
+        return (
+          bg: const Color(0xFFECFDF5),
+          border: const Color(0xFFA7F3D0),
+          fg: const Color(0xFF047857),
+          icon: Icons.check_circle_outline,
+          showRefresh: false,
+        );
+      case 'red':
+        return (
+          bg: const Color(0xFFFEF2F2),
+          border: const Color(0xFFFECACA),
+          fg: const Color(0xFFB91C1C),
+          icon: Icons.error_outline,
+          showRefresh: canRefresh,
+        );
+      case 'amber':
+        return (
+          bg: const Color(0xFFFFFBEB),
+          border: const Color(0xFFFDE68A),
+          fg: const Color(0xFF92400E),
+          icon: Icons.warning_amber_rounded,
+          showRefresh: canRefresh,
+        );
+      default:
+        return (
+          bg: const Color(0xFFF8FAFC),
+          border: const Color(0xFFE2E8F0),
+          fg: const Color(0xFF475569),
+          icon: Icons.info_outline,
+          showRefresh: canRefresh,
+        );
+    }
+  }
+
+  Widget _buildEwaybillStatusWidget() {
+    final status = (_ewbEnrichment['status'] ?? 'missing_number').toString();
+    final msg = (_ewbEnrichment['message'] ?? BatchItem.ewbStatusMeta[status]?['message'] ?? '').toString();
+    final visuals = _statusVisualsForEwb(status);
+    final isOffline = _currentItem.ocrEngine == 'ml_fallback' || status == 'offline' || status == 'disabled';
+
+    return Container(
+      key: const Key('ewaybill_status_box'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: visuals.bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: visuals.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'E-Way Bill Status',
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
+          ),
+          const SizedBox(height: 3),
+          Row(
+            children: [
+              Icon(visuals.icon, size: 15, color: visuals.fg),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  msg,
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: visuals.fg),
+                  softWrap: true,
+                ),
+              ),
+              if (visuals.showRefresh && !isOffline) ...[
+                const SizedBox(width: 4),
+                TextButton(
+                  key: const Key('btn_refresh_ewaybill'),
+                  onPressed: _isRefreshingEwaybill ? null : _refreshEwaybillDetails,
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    minimumSize: const Size(0, 26),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    _isRefreshingEwaybill ? '...' : 'Refresh',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
     _currentItem = widget.item;
+    _syncEwbStateFromItem(_currentItem);
     _loadingDateManual = _currentItem.record['_loading_date_manual'] == 'true';
     _transitDaysManual = _currentItem.record['_transit_days_manual'] == 'true';
     _expectedDeliveryManual = _currentItem.record['_expected_delivery_manual'] == 'true';
@@ -157,9 +463,11 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         }
       }
       _fieldControllers[key] = TextEditingController(text: val);
+      _lastControllerTexts[key] = val;
       _fieldFocusNodes[key] = FocusNode();
       _fieldGlobalKeys[key] = GlobalKey();
       _fieldControllers[key]!.addListener(() {
+        _handleControllerTextChangedForEwb(key);
         if (mounted) setState(() {});
       });
       if (key == 'LoadingTime') {
@@ -261,6 +569,10 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       final newSrc = srcCtrl.text.trim();
       final curTgt = tgtCtrl.text.trim();
       final prev = getPrev();
+      if (targetKey == 'ewaybilldt' && _isFieldEwbHighlighted('ewaybilldt')) {
+        setPrev(newSrc);
+        return;
+      }
       if (curTgt.isEmpty || curTgt == prev) {
         if (tgtCtrl.text != srcCtrl.text) {
           tgtCtrl.text = srcCtrl.text;
@@ -274,6 +586,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     final nameCtrl = _fieldControllers[nameKey];
     final gstCtrl = _fieldControllers[gstKey];
     if (nameCtrl == null || gstCtrl == null) return;
+    if (_isFieldEwbHighlighted(gstKey)) return;
 
     final newName = nameCtrl.text.trim();
     final prevName = _prevPartyNames[nameKey] ?? '';
@@ -310,6 +623,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         text: newText,
         selection: TextSelection.collapsed(offset: newText.length),
       );
+      _lastControllerTexts[key] = newText;
     } finally {
       _suppressAutoCalcListeners = false;
     }
@@ -595,6 +909,8 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       status: BatchItemStatus.completed,
       editedAt: changedExported ? DateTime.now() : _currentItem.editedAt,
       clearExportedAt: changedExported,
+      ewaybillEnrichment: Map<String, dynamic>.from(_ewbEnrichment),
+      ewaybillManualFields: List<String>.from(_ewbManualFields),
     );
     widget.controller.updateItem(newItem);
     _currentItem = newItem;
@@ -820,6 +1136,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
           try {
             setState(() {
               _currentItem = updatedItemReturned;
+              _syncEwbStateFromItem(updatedItemReturned);
               _loadingDateManual = updatedItemReturned.record['_loading_date_manual'] == 'true';
               _transitDaysManual = updatedItemReturned.record['_transit_days_manual'] == 'true';
               _expectedDeliveryManual = updatedItemReturned.record['_expected_delivery_manual'] == 'true';
@@ -827,6 +1144,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
                 if (updatedItemReturned.record.containsKey(entry.key)) {
                   entry.value.text = updatedItemReturned.record[entry.key] ?? '';
                 }
+                _lastControllerTexts[entry.key] = entry.value.text;
               }
             });
           } finally {
@@ -1244,6 +1562,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       valueListenable: ctrl,
       builder: (context, value, _) {
         final isRed = isMandatory && _isFieldInvalidOrEmpty(key, value.text);
+        final isEwbGreen = !isRed && _isFieldEwbHighlighted(key);
 
         final fieldDecoration = InputDecoration(
           labelText: _getFieldLabel(key),
@@ -1264,8 +1583,10 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
             fontSize: 13,
             color: isRed
                 ? const Color(0xFFDC2626)
-                : (isMandatory ? const Color(0xFF0284C7) : Colors.blueGrey),
-            fontWeight: (isRed || isMandatory) ? FontWeight.bold : FontWeight.normal,
+                : (isEwbGreen
+                    ? const Color(0xFF047857)
+                    : (isMandatory ? const Color(0xFF0284C7) : Colors.blueGrey)),
+            fontWeight: (isRed || isMandatory || isEwbGreen) ? FontWeight.bold : FontWeight.normal,
           ),
           prefixIcon: isKeyDoc
               ? Icon(Icons.vpn_key_outlined, size: 18, color: isRed ? const Color(0xFFDC2626) : const Color(0xFF0284C7))
@@ -1299,22 +1620,28 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
             borderSide: BorderSide(
-              color: isRed ? const Color(0xFFEF4444) : const Color(0xFFCBD5E1),
-              width: isRed ? 1.4 : 1.0,
+              color: isRed
+                  ? const Color(0xFFEF4444)
+                  : (isEwbGreen ? const Color(0xFF10B981) : const Color(0xFFCBD5E1)),
+              width: (isRed || isEwbGreen) ? 1.5 : 1.0,
             ),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
             borderSide: BorderSide(
-              color: isRed ? const Color(0xFFEF4444) : const Color(0xFFE2E8F0),
-              width: isRed ? 1.4 : 1.0,
+              color: isRed
+                  ? const Color(0xFFEF4444)
+                  : (isEwbGreen ? const Color(0xFF10B981) : const Color(0xFFE2E8F0)),
+              width: (isRed || isEwbGreen) ? 1.5 : 1.0,
             ),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
             borderSide: BorderSide(
-              color: isRed ? const Color(0xFFDC2626) : const Color(0xFF0284C7),
-              width: 1.6,
+              color: isRed
+                  ? const Color(0xFFDC2626)
+                  : (isEwbGreen ? const Color(0xFF059669) : const Color(0xFF0284C7)),
+              width: 1.7,
             ),
           ),
         );
@@ -1376,7 +1703,69 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     final skipKeys = <String>{};
     for (final key in keys) {
       if (skipKeys.contains(key)) continue;
-      if (key == 'Loading Start date *' && keys.contains('LoadingTime')) {
+      if (key == 'ewaybilldt') {
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxWidth >= 420) {
+                  return Row(
+                    key: const Key('row_ewaybill_date_status'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: _buildSingleField('ewaybilldt')),
+                      const SizedBox(width: 10),
+                      Expanded(child: _buildEwaybillStatusWidget()),
+                    ],
+                  );
+                }
+                return Column(
+                  key: const Key('col_ewaybill_date_status'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildSingleField('ewaybilldt'),
+                    const SizedBox(height: 8),
+                    _buildEwaybillStatusWidget(),
+                  ],
+                );
+              },
+            ),
+          ),
+        );
+      } else if (key == 'ewaybillno') {
+        final curEwbNo = (_fieldControllers['ewaybillno']?.text ?? '').trim();
+        final isOffline = _currentItem.ocrEngine == 'ml_fallback';
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _buildSingleField('ewaybillno')),
+                if (curEwbNo.isNotEmpty && !isOffline) ...[
+                  const SizedBox(width: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: OutlinedButton(
+                      key: const Key('btn_fetch_ewaybill_other'),
+                      onPressed: _isRefreshingEwaybill ? null : _refreshEwaybillDetails,
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                        side: const BorderSide(color: Color(0xFF0284C7)),
+                      ),
+                      child: Text(
+                        _isRefreshingEwaybill ? '...' : 'Fetch',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      } else if (key == 'Loading Start date *' && keys.contains('LoadingTime')) {
         skipKeys.add('LoadingTime');
         rows.add(
           Padding(
@@ -1438,6 +1827,22 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
             ),
           ],
         ),
+        if (_activeEwbUpdatedFields.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          const Row(
+            key: Key('ewaybill_highlight_hint'),
+            children: [
+              Icon(Icons.circle, size: 8, color: Color(0xFF10B981)),
+              SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Green border indicates information updated from E-Way Bill.',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF047857)),
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 12),
         Card(
           elevation: 0,
