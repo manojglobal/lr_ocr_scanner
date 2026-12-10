@@ -1723,7 +1723,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       case 'productcode':
         return 'Product code';
       case 'ewaybillno':
-        return 'E-Way Bill No.';
+        return '12-digit E-Way Bill No.';
       case 'Valid Upto':
         return 'DD-MM-YYYY';
       case 'invoiceno':

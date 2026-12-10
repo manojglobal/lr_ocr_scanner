@@ -600,44 +600,13 @@ class TestEasyWayBillService(unittest.TestCase):
         self.assertEqual(meta_multi["status"], "invalid_number")
         self.assertFalse(called)
 
+        _, meta_short = asyncio.run(_run("1290685346"))
+        self.assertEqual(meta_short["status"], "invalid_number")
+        self.assertFalse(called)
+
         _, meta_alpha = asyncio.run(_run("ABC-123"))
         self.assertEqual(meta_alpha["status"], "invalid_number")
         self.assertFalse(called)
-
-    def test_any_numeric_length_ewaybill_number_hits_api(self):
-        jwt_tok = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=5))
-        seen_ewb_params = []
-
-        def handler(request: httpx.Request) -> httpx.Response:
-            p = request.url.path
-            if p.endswith("/auth/initlogin"):
-                return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "1"}]}})
-            if p.endswith("/auth/completelogin"):
-                return httpx.Response(200, json={"status": 1, "response": {"token": jwt_tok}})
-            if p.endswith("/org/getbusiness"):
-                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
-            seen_ewb_params.append(request.url.params.get("ewbNo"))
-            return httpx.Response(
-                200,
-                json={"status": 1, "response": _sample_ewb_response("1290685346")},
-            )
-
-        async def _run():
-            cfg = _make_config()
-            mgr = self._new_mgr()
-            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-                return await easywaybill_service.enrich_ocr_result(
-                    {"grno": "LR-29356", "ewaybillno": "1290685346"},
-                    config=cfg,
-                    session_manager=mgr,
-                    client=client,
-                )
-
-        enriched, meta = asyncio.run(_run())
-        self.assertEqual(seen_ewb_params, ["1290685346"])
-        self.assertEqual(meta["status"], "success")
-        self.assertEqual(enriched["ewaybillno"], "1290685346")
-        self.assertEqual(enriched["cngr *"], "ACME LOGISTICS PVT LTD")
 
     def test_disabled_and_missing_credentials_return_safe_meta(self):
         async def _run_cases():
