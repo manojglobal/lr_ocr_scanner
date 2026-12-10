@@ -2019,7 +2019,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
   }
 
   Widget _buildEwbDetailsSection() {
-    final total = _ewbItems.length;
+    final total = _ewbItems.where(BatchItem.isEwbRowNonEmpty).length;
     final isOffline = _currentItem.ocrEngine == 'ml_fallback';
 
     return Container(

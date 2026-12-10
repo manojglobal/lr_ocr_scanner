@@ -1976,11 +1976,13 @@ const domStore = {
   edit_validupto: mkEl(),
   ewbCountBadgeWeb: { textContent: '' }
 };
+let vmFetchCalls = 0;
 const ctx = {
   console, setTimeout, clearTimeout,
   window: {},
   navigator: { onLine: true },
   isPopulatingEditFormWeb: false,
+  fetch: async () => { vmFetchCalls += 1; return { ok: false, status: 500, json: async () => ({}) }; },
   document: {
     getElementById: (id) => domStore[id] || null,
     querySelector: () => null,
@@ -2027,7 +2029,7 @@ vm.runInContext(
                         ]
                     )
                 )
-                + """ + "\\nthis._buildFallback = buildEwbItemsFallbackFromDataWeb; this._sync = syncEwbRowsToSummaryWeb; this._onInput = onEwbRowFieldInputWeb; this._getBnf = getBnfFieldValue; this._cols = BNF_49_COLUMNS;",
+                + """ + "\\nthis._buildFallback = buildEwbItemsFallbackFromDataWeb; this._sync = syncEwbRowsToSummaryWeb; this._onInput = onEwbRowFieldInputWeb; this._fetch = fetchSingleEwbRowWeb; this._mode = getEwbRowActionModeWeb; this._updateBadge = updateEwbTableFooterAndBadgeWeb; this._getBnf = getBnfFieldValue; this._cols = BNF_49_COLUMNS;",
   ctx
 );
 
@@ -2072,6 +2074,36 @@ assert.strictEqual(domStore.edit_valgoods.value, '75000');
 ctx._onInput(0, 'invoice_value', { value: '', classList: { add: () => {}, remove: () => {} } });
 assert.strictEqual(ctx.activeItem.data.valgoods, '');
 assert.strictEqual(domStore.edit_valgoods.value, '');
+
+// Case D: Completely empty LR renders 1 empty editable row, counts 0 E-Way Bills, never calls API, and exports manual invoice fields
+(async () => {
+  ctx.activeItem = {
+    id: 'item-empty',
+    data: { grno: 'LR-EMPTY', grdt: '10-12-2026' },
+    ewaybill_enrichment: null
+  };
+  ctx._updateBadge();
+  assert.strictEqual(ctx.activeItem.ewaybill_enrichment.ewaybill_items.length, 1);
+  assert.strictEqual(domStore.ewbCountBadgeWeb.textContent, '0 E-Way Bills');
+  assert.strictEqual(ctx._mode(ctx.activeItem.ewaybill_enrichment.ewaybill_items[0], false), 'none');
+  await ctx._fetch(0);
+  assert.strictEqual(vmFetchCalls, 0);
+
+  ctx._onInput(0, 'invoice_no', { value: 'MAN-INV-1', classList: { add: () => {}, remove: () => {} } });
+  ctx._onInput(0, 'invoice_date', { value: '10-12-2026', classList: { add: () => {}, remove: () => {} } });
+  ctx._onInput(0, 'invoice_value', { value: '48500', classList: { add: () => {}, remove: () => {} } });
+  assert.strictEqual(vmFetchCalls, 0);
+  assert.strictEqual(ctx.activeItem.data.ewaybillno, '');
+  assert.strictEqual(ctx.activeItem.data.invoiceno, 'MAN-INV-1');
+  assert.strictEqual(ctx.activeItem.data.invoiedt, '10-12-2026');
+  assert.strictEqual(ctx.activeItem.data.valgoods, '48500');
+  assert.strictEqual(domStore.edit_valgoods.value, '48500');
+  const xlManualRow = ctx._cols.map((c) => ctx._getBnf(ctx.activeItem.data, c));
+  assert.strictEqual(xlManualRow[ctx._cols.indexOf('EwayBillNo')], '');
+  assert.strictEqual(xlManualRow[ctx._cols.indexOf('InvoiceNo')], 'MAN-INV-1');
+  assert.strictEqual(xlManualRow[ctx._cols.indexOf('InvoieDate')], '10-12-2026');
+  assert.strictEqual(xlManualRow[ctx._cols.indexOf('ValueOfGoods')], '48500');
+})().catch((e) => { console.error(e); process.exit(1); });
 """
             )
         vm_chk = subprocess.run(["node", vm_js], capture_output=True, text=True)

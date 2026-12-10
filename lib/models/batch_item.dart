@@ -432,7 +432,24 @@ class BatchItem {
     if (invDts.length > count) count = invDts.length;
     if (validUptos.length > count) count = validUptos.length;
     if (count == 0 && valGoodsList.isNotEmpty) count = valGoodsList.length;
-    if (count == 0) return <Map<String, dynamic>>[];
+    if (count == 0) {
+      final st = ocrEngine == 'ml_fallback' ? 'offline' : 'missing_number';
+      return <Map<String, dynamic>>[
+        normalizeEwbItem({
+          'index': 1,
+          'ewaybill_no': '',
+          'invoice_no': '',
+          'invoice_date': '',
+          'valid_upto': '',
+          'invoice_value': '',
+          'status': st,
+          'message': ewbStatusMeta[st]?['message'] ?? 'E-Way Bill number not available',
+          'updated_fields': const <String>[],
+          'api_field_values': const <String, String>{},
+          'expanded': false,
+        }, 0, ocrEngine: ocrEngine),
+      ];
+    }
 
     final metaMap = rawMeta is Map ? rawMeta : null;
     final metaStatus = metaMap?['status']?.toString().trim() ?? '';

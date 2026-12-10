@@ -12190,7 +12190,22 @@
       const valGoodsList = splitValgoodsListWeb(d['valgoods'] || '');
       const baseCount = Math.max(ewbs.length, invNos.length, invDts.length, validUptos.length);
       const count = baseCount > 0 ? baseCount : valGoodsList.length;
-      if (count === 0) return [];
+      if (count === 0) {
+        const emptySt = ocrEngine === 'ml_fallback' ? 'offline' : 'missing_number';
+        return [normalizeSingleEwbItemWeb({
+          index: 1,
+          ewaybill_no: '',
+          invoice_no: '',
+          invoice_date: '',
+          valid_upto: '',
+          invoice_value: '',
+          status: emptySt,
+          message: EWB_STATUS_META_WEB[emptySt]?.message || 'E-Way Bill number not available',
+          updated_fields: [],
+          api_field_values: {},
+          expanded: false
+        }, 0, ocrEngine)];
+      }
       const fallbackStatus = (rawMeta && rawMeta.status)
         ? String(rawMeta.status)
         : (ocrEngine === 'ml_fallback' ? 'offline' : 'pending');
@@ -12317,7 +12332,7 @@
     }
 
     function updateEwbTableFooterAndBadgeWeb() {
-      const total = getActiveEwbItemsWeb().length;
+      const total = getActiveEwbItemsWeb().filter(isEwbRowNonEmptyWeb).length;
       const badgeEl = document.getElementById('ewbCountBadgeWeb');
       if (badgeEl) badgeEl.textContent = `${total} ${total === 1 ? 'E-Way Bill' : 'E-Way Bills'}`;
     }

@@ -883,5 +883,130 @@ void main() {
       expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 50, rowIndex: 0)).value?.toString(), equals('ValueOfGoods'));
       expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 50, rowIndex: 1)).value?.toString(), equals('651591, 261274'));
     });
+
+    testWidgets('Empty EWB & invoice record displays one editable row counted as 0 E-Way Bills, avoids API call, saves & exports', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final countingGemini = _FailCountingGeminiService();
+      final controller = BatchProcessingController(
+        ocrService: _StubOcrService(),
+        geminiService: countingGemini,
+      );
+      addTearDown(controller.dispose);
+
+      final emptyInvoiceItem = BatchItem(
+        id: 'empty-inv-1',
+        imagePath: '/tmp/empty_inv.jpg',
+        fileName: 'empty_inv.jpg',
+        createdAt: DateTime(2026, 12, 10),
+        record: const {
+          'grno (*)': 'LR-NO-EWB',
+          'grdt *': '10-12-2026',
+          'Customer Name *': 'Global Marketing',
+          'Vehicle No *': 'RJ32GE4379',
+          'Vehicle Type *': 'Market',
+          'Driver Name *': 'Raju',
+          'Mobile no   *': '9999999999',
+          'Liscense No *': 'DL1234',
+          'Valid Up to *': '01-01-2030',
+          'Loading Start date *': '10-12-2026',
+          'LoadingTime': '12:00',
+          'cngr *': 'Unicharm India Pvt Ltd.',
+          'cnge *': 'GLOBAL MARKETING-PUNJAB TT',
+          'goods': 'MIX GOODS',
+          'freight  *': '1200',
+        },
+        ewaybillEnrichment: null,
+      );
+      controller.addItemDirectly(emptyInvoiceItem);
+
+      await tester.binding.setSurfaceSize(const Size(500, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(home: EditBiltyScreen(item: emptyInvoiceItem, controller: controller, initialTab: 2)),
+      );
+      await tester.pumpAndSettle();
+
+      // Cargo Details still has no Invoice/Declared Value
+      expect(find.text('Declared Value (₹)'), findsNothing);
+      expect(find.text('Invoice Value (₹)'), findsNothing);
+
+      // Switch to Other Details -> 1 empty editable row, badge reads '0 E-Way Bills', no Fetch button
+      await tester.ensureVisible(find.text('Other Details'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Other Details'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('0 E-Way Bills'), findsOneWidget);
+      expect(find.text('No E-Way Bills extracted.'), findsNothing);
+      expect(find.byKey(const Key('ewb_row_0_ewb')), findsOneWidget);
+      expect(find.byKey(const Key('ewb_row_0_invno')), findsOneWidget);
+
+      await Scrollable.ensureVisible(tester.element(find.byKey(const Key('ewb_row_0_chevron'))), alignment: 0.5);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ewb_row_0_chevron')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ewb_row_0_invdt')), findsOneWidget);
+      expect(find.byKey(const Key('ewb_row_0_validupto')), findsOneWidget);
+      expect(find.byKey(const Key('ewb_row_0_valgoods')), findsOneWidget);
+      expect(find.byKey(const Key('ewb_row_0_fetch_btn')), findsNothing);
+
+      // Manual entry of Invoice No., Invoice Date, and Invoice Value without EWB No -> 0 API calls
+      await tester.enterText(find.byKey(const Key('ewb_row_0_invno')), 'MAN-INV-1');
+      await tester.enterText(find.byKey(const Key('ewb_row_0_invdt')), '10-12-2026');
+      await tester.enterText(find.byKey(const Key('ewb_row_0_valgoods')), '48500');
+      await tester.pumpAndSettle();
+      expect(countingGemini.lookupCalls, equals(0));
+      expect(find.text('1 E-Way Bill'), findsOneWidget);
+
+      // Save via Next: Master Data
+      await tester.tap(find.text('Next: Master Data'));
+      await tester.pumpAndSettle();
+
+      final savedItem = controller.items.firstWhere((e) => e.id == 'empty-inv-1');
+      expect(savedItem.record['ewaybillno'] ?? '', isEmpty);
+      expect(savedItem.record['invoiceno'], equals('MAN-INV-1'));
+      expect(savedItem.record['invoiedt'], equals('10-12-2026'));
+      expect(savedItem.record['valgoods'], equals('48500'));
+      expect(countingGemini.lookupCalls, equals(0));
+
+      // Reopen LR from serialized local JSON
+      final restored = BatchItem.fromLocalJson(savedItem.toLocalJson());
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const Key('reopened_empty_app'),
+          home: EditBiltyScreen(
+            key: const Key('reopened_empty_edit'),
+            item: restored,
+            controller: controller,
+            initialTab: 3,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(find.byKey(const Key('ewb_row_0_invno'))).controller?.text, equals('MAN-INV-1'));
+      if (find.byKey(const Key('ewb_row_0_valgoods')).evaluate().isEmpty) {
+        await Scrollable.ensureVisible(tester.element(find.byKey(const Key('ewb_row_0_chevron'))), alignment: 0.5);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ewb_row_0_chevron')));
+        await tester.pumpAndSettle();
+      }
+      expect(tester.widget<TextField>(find.byKey(const Key('ewb_row_0_invdt'))).controller?.text, equals('10-12-2026'));
+      expect(tester.widget<TextField>(find.byKey(const Key('ewb_row_0_valgoods'))).controller?.text, equals('48500'));
+
+      // Export 58-column Excel and inspect manual invoice values
+      final xlBytes = ExcelService().generateExcelBytes(items: [savedItem], schema: DocumentSchema.grBnf);
+      final decoded = xl.Excel.decodeBytes(xlBytes);
+      final sheet = decoded.sheets['Sheet1']!;
+      expect(sheet.maxColumns, equals(58));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 45, rowIndex: 0)).value?.toString(), equals('EwayBillNo'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 45, rowIndex: 1)).value?.toString() ?? '', isEmpty);
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 48, rowIndex: 0)).value?.toString(), equals('InvoiceNo'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 48, rowIndex: 1)).value?.toString(), equals('MAN-INV-1'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 49, rowIndex: 0)).value?.toString(), equals('InvoieDate'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 49, rowIndex: 1)).value?.toString(), contains('2026-12-10'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 50, rowIndex: 0)).value?.toString(), equals('ValueOfGoods'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 50, rowIndex: 1)).value?.toString(), equals('48500'));
+    });
   });
 }
