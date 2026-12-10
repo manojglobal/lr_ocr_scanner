@@ -12122,7 +12122,7 @@
         renderEwaybillStatusWeb(activeItem.ewaybill_enrichment);
         return;
       }
-      if (!/^\d{12}$/.test(rawEwb)) {
+      if (!/^\d+$/.test(rawEwb)) {
         activeItem.ewaybill_enrichment = {
           status: 'invalid_number',
           message: EWB_STATUS_META_WEB.invalid_number.message,

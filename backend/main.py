@@ -3921,7 +3921,7 @@ async def extract_handwriting(
             raw_ewb_fallback = str(data_dict.get("ewaybillno") or "").strip()
             ewaybill_enrichment = easywaybill_service.build_enrichment_meta(
                 "server_error",
-                ewaybill_no=raw_ewb_fallback if raw_ewb_fallback.isdigit() and len(raw_ewb_fallback) == 12 else "",
+                ewaybill_no=raw_ewb_fallback if raw_ewb_fallback.isdigit() else "",
             )
 
         data_dict = {k: ("" if v is None else str(v)) for k, v in data_dict.items()}

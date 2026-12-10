@@ -221,26 +221,28 @@ def _clean_vehicle_no(val: Any) -> str:
 
 def normalize_ewaybill_no(raw: Any) -> tuple[str, str | None]:
     """
-    Validates that the input represents a single exact 12-digit E-Way Bill number.
+    Validates that the input represents a single numeric E-Way Bill number (any digit length).
 
     Returns `(ewaybill_no, error_status)`:
       - `("", "missing_number")` when empty/absent
-      - `("", "invalid_number")` when non-empty and not a single 12-digit number (including multiple numbers)
-      - `(ewb_12_digits, None)` when valid
+      - `("", "invalid_number")` when non-empty and not a single numeric value (including multiple numbers)
+      - `(ewb_digits, None)` when valid
     """
     if _is_empty_val(raw):
         return "", "missing_number"
     text = str(raw).strip()
-    matches = re.findall(r"(?<!\d)\d{12}(?!\d)", text)
-    distinct: list[str] = []
-    for m in matches:
-        if m not in distinct:
-            distinct.append(m)
-    if len(distinct) > 1:
+
+    delim_parts = [p.strip() for p in re.split(r"[,;/|&\n]+|\band\b", text, flags=re.IGNORECASE) if p.strip()]
+    if len(delim_parts) > 1:
+        return "", "invalid_number"
+
+    multi_digit_chunks = [c for c in re.findall(r"\d+", text) if len(c) >= 6]
+    distinct_chunks = list(dict.fromkeys(multi_digit_chunks))
+    if len(distinct_chunks) > 1:
         return "", "invalid_number"
 
     digits_only = re.sub(r"[\s\-]", "", text)
-    if re.fullmatch(r"\d{12}", digits_only):
+    if re.fullmatch(r"\d+", digits_only):
         return digits_only, None
     return "", "invalid_number"
 
@@ -1285,7 +1287,7 @@ async def enrich_ocr_result(
     requested_ewaybill_no: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """
-    Fetches Easy Way Bill details for the extracted 12-digit E-Way Bill number and
+    Fetches Easy Way Bill details for the extracted single numeric E-Way Bill number and
     directly overwrites every corresponding field when the API provides a valid,
     non-empty value (regardless of whether OCR had the same value).
 
@@ -1339,7 +1341,7 @@ async def enrich_ocr_result(
 
     ewb_data = fetch_res["ewb_data"]
 
-    # Normalize E-Way Bill No cleanly to confirmed 12-digit string unless manually locked
+    # Normalize E-Way Bill No cleanly to confirmed numeric string unless manually locked
     if "ewaybillno" not in manual_set:
         _apply_field_aliases(working, "ewaybillno", ewb_no)
 
