@@ -187,6 +187,11 @@ def save_user_active_batch(mobile: str, documents: list[dict], user_id: str | No
                         if doc.get("ewaybill_enrichment") is not None
                         else uploaded_list[matched_idx].get("ewaybill_enrichment")
                     ),
+                    "ewaybill_manual_fields": (
+                        doc.get("ewaybill_manual_fields")
+                        if doc.get("ewaybill_manual_fields") is not None
+                        else uploaded_list[matched_idx].get("ewaybill_manual_fields", [])
+                    ),
                 }
             else:
                 # Add newly verified LR into uploaded_lrs so it persists in upload history across refresh
@@ -203,6 +208,7 @@ def save_user_active_batch(mobile: str, documents: list[dict], user_id: str | No
                     "isPdf": bool(doc.get("isPdf") or (safe_fn and safe_fn.lower().endswith(".pdf")) or (doc_saved and str(doc_saved).lower().endswith(".pdf"))),
                     "data": doc.get("data") or {},
                     "ewaybill_enrichment": doc.get("ewaybill_enrichment"),
+                    "ewaybill_manual_fields": doc.get("ewaybill_manual_fields") or [],
                     "createdAt": doc.get("createdAt") or doc.get("created_at") or datetime.now().astimezone().isoformat()
                 })
 
@@ -266,6 +272,7 @@ def record_uploaded_lr(mobile: str, lr_entry: dict, user_id: str | None = None, 
             "isPdf": bool(lr_entry.get("isPdf") or (safe_fn and safe_fn.lower().endswith(".pdf")) or (doc_saved and doc_saved.lower().endswith(".pdf"))),
             "data": lr_entry.get("data") or {},
             "ewaybill_enrichment": lr_entry.get("ewaybill_enrichment"),
+            "ewaybill_manual_fields": lr_entry.get("ewaybill_manual_fields") or [],
             "createdAt": lr_entry.get("createdAt") or lr_entry.get("created_at") or datetime.now().astimezone().isoformat()
         }
 
@@ -307,6 +314,7 @@ def record_uploaded_lr(mobile: str, lr_entry: dict, user_id: str | None = None, 
             "versions": lr_entry.get("versions") or [],
             "editHistory": lr_entry.get("editHistory") or lr_entry.get("edit_history") or [],
             "ewaybill_enrichment": lr_entry.get("ewaybill_enrichment"),
+            "ewaybill_manual_fields": lr_entry.get("ewaybill_manual_fields") or [],
         }
 
         if existing_act_idx >= 0:

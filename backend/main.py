@@ -1333,6 +1333,11 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
 
     def get_val(*aliases, default=None):
         for a in aliases:
+            if a in data and data[a] is not None:
+                direct_val = str(data[a]).strip()
+                if direct_val and direct_val.lower() not in ("none", "null", "nan", ""):
+                    return direct_val
+        for a in aliases:
             norm_a = clean(a)
             if norm_a in data_norm:
                 val = data_norm[norm_a]
@@ -1381,8 +1386,8 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
     grdt = _format_date_ddmmyyyy(get_val("grdt", "grdt *", "gr date", "bilty date", "lr date", "booking date", "date"))
     stockdt = _format_date_ddmmyyyy(get_val("stockdt", "stockdt ", "stock date", "entry date", default=grdt))
     branch = get_val("branchrefcode", "branch", "branch code")
-    org = get_val("orgrefcode", "from", "origin", "from station", "booking station")
-    dest = get_val("destrefcode", "to", "destination", "to station", "delivery station")
+    org = get_val("orgrefcode", "Origen", "from", "origin", "from station", "booking station")
+    dest = get_val("destrefcode", "Destination", "to", "destination", "to station", "delivery station")
     pickup_point = get_val("PickupPoint", "pickup_point", "pickuppoint", default=org)
     delivery_point = get_val("DeliveryPoint", "delivery_point", "deliverypoint", default=dest)
     cngr = get_val("cngr", "cngr *", "consignor", "sender", "shipper", "consignor name", "from party")
@@ -2652,10 +2657,10 @@ def canonicalize_extracted_data(data_dict: dict, web_mode: bool = False) -> dict
         data_dict["cngegstno"] = raw_cnge_gst
 
     # 9. Origin, Destination, PickupPoint & DeliveryPoint
-    raw_org = get_val("orgrefcode", "from", "from city", "origin", "origin station", "booking station", "from station")
+    raw_org = get_val("orgrefcode", "Origen", "from", "from city", "origin", "origin station", "booking station", "from station")
     if raw_org:
         data_dict["orgrefcode"] = raw_org
-    raw_dest = get_val("destrefcode", "to", "to city", "destination", "destination station", "delivery station", "to station")
+    raw_dest = get_val("destrefcode", "Destination", "to", "to city", "destination", "destination station", "delivery station", "to station")
     if raw_dest:
         data_dict["destrefcode"] = raw_dest
     raw_pickup = get_val("PickupPoint", "pickup_point", "pickuppoint", default=raw_org)
@@ -3432,6 +3437,7 @@ def _post_ewb_recompute_delivery_fields(data_dict: dict[str, Any], web_mode: boo
     """
     if not isinstance(data_dict, dict):
         return
+
     if str(data_dict.get("_transit_days_manual") or "").lower() != "true":
         calc_td = _calculate_transit_days(data_dict.get("grdt") or data_dict.get("grdt *", ""), data_dict.get("Valid Upto", ""))
         if calc_td != "":
@@ -4658,7 +4664,11 @@ async def lookup_ewaybill_details(
         print(f"[EasyWayBill] Manual lookup notice: {e_ewb}")
         norm_ewb, _ = easywaybill_service.normalize_ewaybill_no(req.ewaybill_no)
         enriched_data = working_data
-        enrichment_meta = easywaybill_service.build_enrichment_meta("server_error", ewaybill_no=norm_ewb)
+        enrichment_meta = easywaybill_service.build_enrichment_meta(
+            "server_error",
+            ewaybill_no=norm_ewb,
+            ocr_field_values={k: ("" if v is None else str(v).strip()) for k, v in (req.ocr_field_values or {}).items()},
+        )
 
     print(
         f"[EasyWayBill] Manual lookup completed: source={req.client_source or 'app'}, "
@@ -6040,6 +6050,7 @@ async def get_previous_uploads(
                 "createdAt": meta.get("created_at") or datetime.fromtimestamp(os.path.getmtime(full_path)).isoformat(),
                 "data": data_payload,
                 "ewaybill_enrichment": custom_meta.get("ewaybill_enrichment"),
+                "ewaybill_manual_fields": custom_meta.get("ewaybill_manual_fields") or [],
             }
 
             key = saved_name.strip().lower()
@@ -6061,6 +6072,11 @@ async def get_previous_uploads(
                     "file_url": existing.get("file_url") or item_entry["file_url"],
                     "data": {**item_entry["data"], **(existing.get("data") or {})},
                     "ewaybill_enrichment": existing.get("ewaybill_enrichment") or item_entry.get("ewaybill_enrichment"),
+                    "ewaybill_manual_fields": (
+                        existing.get("ewaybill_manual_fields")
+                        if existing.get("ewaybill_manual_fields") is not None
+                        else item_entry.get("ewaybill_manual_fields", [])
+                    ),
                 }
             else:
                 items_map[key] = item_entry

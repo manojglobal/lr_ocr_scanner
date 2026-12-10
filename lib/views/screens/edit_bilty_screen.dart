@@ -180,12 +180,19 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       final prevEwb = (_ewbEnrichment['ewaybill_no'] ?? '').toString().trim();
       if (trimmed == prevEwb) return;
       final nextStatus = trimmed.isEmpty ? 'missing_number' : 'refresh_required';
+      final prevOcrVals = <String, String>{};
+      if (_ewbEnrichment['ocr_field_values'] is Map) {
+        (_ewbEnrichment['ocr_field_values'] as Map).forEach((k, v) {
+          if (k != null && v != null) prevOcrVals[k.toString().trim()] = v.toString().trim();
+        });
+      }
       _ewbEnrichment = {
         'status': nextStatus,
         'message': BatchItem.ewbStatusMeta[nextStatus]!['message']!,
         'ewaybill_no': trimmed,
         'updated_fields': <String>[],
         'api_field_values': <String, String>{},
+        'ocr_field_values': prevOcrVals,
         'ewaybill_items': _ewbItems,
         'checked_at': null,
       };
@@ -193,17 +200,20 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       return;
     }
 
-    if (!_isFieldEwbHighlighted(key)) return;
+    final isHighlighted = _isFieldEwbHighlighted(key);
+    if (!isHighlighted && !BatchItem.sharedEwbLrKeys.contains(key)) return;
     final apiVals = _ewbEnrichment['api_field_values'];
-    final baselineRaw = (apiVals is Map && apiVals.containsKey(key))
+    final baselineRaw = (isHighlighted && apiVals is Map && apiVals.containsKey(key))
         ? apiVals[key]?.toString()
         : _currentItem.record[key];
     final normNew = BatchItem.normalizeEwbCompareValue(cur);
     final normBase = BatchItem.normalizeEwbCompareValue(baselineRaw);
     if (normNew != normBase) {
-      final nextUpdated = _activeEwbUpdatedFields.where((k) => k != key).toList();
-      _ewbEnrichment = Map<String, dynamic>.from(_ewbEnrichment)
-        ..['updated_fields'] = nextUpdated;
+      if (isHighlighted) {
+        final nextUpdated = _activeEwbUpdatedFields.where((k) => k != key).toList();
+        _ewbEnrichment = Map<String, dynamic>.from(_ewbEnrichment)
+          ..['updated_fields'] = nextUpdated;
+      }
       if (!_ewbManualFields.contains(key)) {
         _ewbManualFields.add(key);
       }
@@ -422,6 +432,135 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     row['message'] = BatchItem.formatEwbRetryStatusMsg(baseMsg, safeAttempts, status);
   }
 
+  void _reconcileSharedEwbFieldsAfterRowFetch(
+    Map<String, dynamic> targetRow,
+    Map<String, dynamic> respMeta,
+    Map<String, dynamic> mergedData,
+  ) {
+    const rowOnlyKeys = <String>{'ewaybillno', 'invoiceno', 'invoiedt', 'Valid Upto', 'valgoods'};
+    final respApiValsRaw = respMeta['api_field_values'];
+    final respApiVals = respApiValsRaw is Map
+        ? respApiValsRaw.map((k, v) => MapEntry(k.toString(), v?.toString() ?? ''))
+        : <String, String>{};
+    final respUpdatedSet = respMeta['updated_fields'] is List
+        ? (respMeta['updated_fields'] as List).map((e) => e.toString()).toSet()
+        : <String>{};
+
+    final targetSt = (targetRow['status'] ?? '').toString().trim();
+    if (targetSt == 'success' || targetSt == 'partial_success' || targetSt == 'verified') {
+      final tApi = targetRow['api_field_values'] is Map
+          ? Map<String, String>.from(
+              (targetRow['api_field_values'] as Map).map((k, v) => MapEntry(k.toString(), v?.toString() ?? '')),
+            )
+          : <String, String>{};
+      for (final sk in BatchItem.sharedEwbLrKeys) {
+        if ((tApi[sk] ?? '').trim().isEmpty && respUpdatedSet.contains(sk)) {
+          final v = (respApiVals.containsKey(sk) ? respApiVals[sk] : (mergedData[sk] ?? '')).toString().trim();
+          if (v.isNotEmpty) tApi[sk] = v;
+        }
+      }
+      targetRow['api_field_values'] = tApi;
+    }
+
+    final candidateKeys = <String>{
+      ...BatchItem.sharedEwbLrKeys,
+      ...respUpdatedSet.where((k) => !rowOnlyKeys.contains(k)),
+      ..._activeEwbUpdatedFields.where((k) => !rowOnlyKeys.contains(k)),
+    };
+
+    final okRows = _ewbItems.where((r) {
+      final st = (r['status'] ?? '').toString().trim();
+      return st == 'success' || st == 'partial_success' || st == 'verified';
+    }).toList();
+    bool rowHasShared(Map<String, dynamic> r) {
+      final m = r['api_field_values'];
+      if (m is! Map) return false;
+      return BatchItem.sharedEwbLrKeys.any((sk) => (m[sk] ?? '').toString().trim().isNotEmpty);
+    }
+
+    final canUsePerRowConsensus =
+        okRows.isNotEmpty && okRows.every((r) => identical(r, targetRow) || rowHasShared(r));
+
+    final aggUpdated = <String>{..._activeEwbUpdatedFields};
+    final nextApiVals = <String, String>{
+      if (_ewbEnrichment['api_field_values'] is Map)
+        ...(_ewbEnrichment['api_field_values'] as Map).map((k, v) => MapEntry(k.toString(), v?.toString() ?? '')),
+    };
+    final metaOcr = <String, String>{};
+    if (_ewbEnrichment['ocr_field_values'] is Map) {
+      (_ewbEnrichment['ocr_field_values'] as Map).forEach((k, v) {
+        if (k != null && v != null) metaOcr[k.toString().trim()] = v.toString().trim();
+      });
+    }
+
+    for (final fk in candidateKeys) {
+      if (_ewbManualFields.contains(fk)) continue;
+
+      if (canUsePerRowConsensus) {
+        final vals = <String>[];
+        for (final r in okRows) {
+          final apiMap = r['api_field_values'];
+          final v = apiMap is Map ? (apiMap[fk] ?? '').toString().trim() : '';
+          if (v.isNotEmpty) vals.add(v);
+        }
+        if (vals.isEmpty) continue;
+        final norms = vals
+            .map((v) => BatchItem.normalizeEwbCompareValue(v).toUpperCase())
+            .where((s) => s.isNotEmpty)
+            .toSet();
+        if (norms.length == 1) {
+          final agreedVal = vals.first;
+          _setControllerTextSilently(fk, agreedVal);
+          _currentItem.record[fk] = agreedVal;
+          _syncSharedFieldAliases(_currentItem.record, fk, agreedVal);
+          nextApiVals[fk] = agreedVal;
+          aggUpdated.add(fk);
+        } else if (norms.length > 1) {
+          if (metaOcr.containsKey(fk)) {
+            final ocrRestore = metaOcr[fk] ?? '';
+            _setControllerTextSilently(fk, ocrRestore);
+            _currentItem.record[fk] = ocrRestore;
+            _syncSharedFieldAliases(_currentItem.record, fk, ocrRestore);
+          }
+          aggUpdated.remove(fk);
+          nextApiVals.remove(fk);
+        }
+        continue;
+      }
+
+      if (!respUpdatedSet.contains(fk)) continue;
+      final incoming = (mergedData[fk] ?? '').toString().trim();
+      if (incoming.isEmpty) continue;
+      final curVal = (_fieldControllers[fk]?.text ?? _currentItem.record[fk] ?? '').trim();
+      if (okRows.length <= 1 ||
+          curVal.isEmpty ||
+          BatchItem.normalizeEwbCompareValue(curVal) == BatchItem.normalizeEwbCompareValue(incoming)) {
+        _setControllerTextSilently(fk, incoming);
+        _currentItem.record[fk] = incoming;
+        _syncSharedFieldAliases(_currentItem.record, fk, incoming);
+        nextApiVals[fk] = respApiVals.containsKey(fk) ? respApiVals[fk]! : incoming;
+        aggUpdated.add(fk);
+      } else {
+        if (metaOcr.containsKey(fk)) {
+          final ocrRestore = metaOcr[fk] ?? '';
+          _setControllerTextSilently(fk, ocrRestore);
+          _currentItem.record[fk] = ocrRestore;
+          _syncSharedFieldAliases(_currentItem.record, fk, ocrRestore);
+        }
+        aggUpdated.remove(fk);
+        nextApiVals.remove(fk);
+      }
+    }
+
+    _prevMirrorGrdt = (_fieldControllers['grdt *']?.text ?? '').trim();
+    _prevMirrorOrg = (_fieldControllers['orgrefcode']?.text ?? '').trim();
+    _prevMirrorDest = (_fieldControllers['destrefcode']?.text ?? '').trim();
+    _ewbEnrichment = Map<String, dynamic>.from(_ewbEnrichment)
+      ..['ocr_field_values'] = metaOcr
+      ..['updated_fields'] = aggUpdated.toList()
+      ..['api_field_values'] = nextApiVals;
+  }
+
   Future<void> _fetchSingleEwbRow(int idx) async {
     if (idx < 0 || idx >= _ewbItems.length || _ewbRowInFlight.contains(idx)) return;
     final row = _ewbItems[idx];
@@ -469,6 +608,20 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     });
 
     try {
+      final preOcrVals = <String, String>{};
+      if (_ewbEnrichment['ocr_field_values'] is Map) {
+        (_ewbEnrichment['ocr_field_values'] as Map).forEach((k, v) {
+          if (k != null && v != null) preOcrVals[k.toString().trim()] = v.toString().trim();
+        });
+      }
+      final preAggUpdated = _activeEwbUpdatedFields.toSet();
+      for (final sk in BatchItem.sharedEwbLrKeys) {
+        if (!preOcrVals.containsKey(sk) && !preAggUpdated.contains(sk)) {
+          preOcrVals[sk] = (_fieldControllers[sk]?.text ?? _currentItem.record[sk] ?? '').trim();
+        }
+      }
+      _ewbEnrichment = Map<String, dynamic>.from(_ewbEnrichment)..['ocr_field_values'] = preOcrVals;
+
       final rowSnapshot = Map<String, String>.from(_currentItem.record);
       for (final entry in _fieldControllers.entries) {
         rowSnapshot[entry.key] = entry.value.text.trim();
@@ -488,6 +641,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         ewaybillNo: rawEwb,
         currentData: rowSnapshot,
         manualFields: rowManualFields,
+        ocrFieldValues: preOcrVals,
       );
       if (!mounted) return;
       if (idx >= _ewbItems.length) return;
@@ -522,7 +676,12 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
           row['retry_count'] = 0;
           row['status'] = nextStatus;
           row['message'] = nextMsg;
+          row['api_field_values'] = <String, String>{
+            if (respRowRaw['api_field_values'] is Map)
+              ...(respRowRaw['api_field_values'] as Map).map((k, v) => MapEntry(k.toString(), v.toString())),
+          };
         } else {
+          row['api_field_values'] = <String, String>{};
           _recordEwbRowFailedAttempt(row, rawEwb, prevAttempts + 1, nextStatus, nextMsg);
         }
         row['ewaybill_no'] = (respRowRaw['ewaybill_no'] ?? rawEwb).toString().trim();
@@ -531,43 +690,13 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         row['valid_upto'] = BatchItem.sanitizeEwbValidUpto((respRowRaw['valid_upto'] ?? mergedData['Valid Upto'] ?? row['valid_upto'] ?? '').toString());
         row['invoice_value'] = (respRowRaw['invoice_value'] ?? mergedData['valgoods'] ?? row['invoice_value'] ?? '').toString().trim();
         row['updated_fields'] = rowUpdated;
-        row['api_field_values'] = <String, String>{
-          if (row['api_field_values'] is Map)
-            ...(row['api_field_values'] as Map).map((k, v) => MapEntry(k.toString(), v.toString())),
-          if (respRowRaw['api_field_values'] is Map)
-            ...(respRowRaw['api_field_values'] as Map).map((k, v) => MapEntry(k.toString(), v.toString())),
-        };
         row['checked_at'] = (respRowRaw['checked_at'] ?? respMeta['checked_at'])?.toString();
 
         _ewbRowControllers[idx].syncFromMap(row);
 
-        final shipmentKeys = respMeta['updated_fields'] is List
-            ? (respMeta['updated_fields'] as List).map((e) => e.toString()).toSet()
-            : <String>{};
-        shipmentKeys.removeAll(const ['ewaybillno', 'invoiceno', 'invoiedt', 'Valid Upto', 'valgoods']);
-        final aggUpdated = <String>{..._activeEwbUpdatedFields};
-        final okCount = _ewbItems.where((r) {
-          final st = (r['status'] ?? '').toString().trim();
-          return st == 'success' || st == 'partial_success' || st == 'verified';
-        }).length;
-        for (final fk in shipmentKeys) {
-          if (_ewbManualFields.contains(fk)) continue;
-          final incoming = (mergedData[fk] ?? '').toString().trim();
-          if (incoming.isEmpty) continue;
-          final curVal = (_fieldControllers[fk]?.text ?? _currentItem.record[fk] ?? '').trim();
-          if (okCount <= 1 ||
-              curVal.isEmpty ||
-              BatchItem.normalizeEwbCompareValue(curVal) ==
-                  BatchItem.normalizeEwbCompareValue(incoming)) {
-            _setControllerTextSilently(fk, incoming);
-            _currentItem.record[fk] = incoming;
-            aggUpdated.add(fk);
-          } else {
-            aggUpdated.remove(fk);
-          }
+        if (isOkStatus) {
+          _reconcileSharedEwbFieldsAfterRowFetch(row, respMeta, mergedData);
         }
-        _ewbEnrichment = Map<String, dynamic>.from(_ewbEnrichment)
-          ..['updated_fields'] = aggUpdated.toList();
 
         _syncEwbRowsToSummaryState(recomputeValgoods: true);
         final agg = _recomputeAggregateEwbStatus(_ewbItems);
@@ -579,6 +708,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     } catch (_) {
       if (!mounted || idx >= _ewbItems.length) return;
       setState(() {
+        row['api_field_values'] = <String, String>{};
         _recordEwbRowFailedAttempt(
           row,
           rawEwb,
@@ -840,6 +970,10 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       final newSrc = srcCtrl.text.trim();
       final curTgt = tgtCtrl.text.trim();
       final prev = getPrev();
+      if (_suppressAutoCalcListeners) {
+        setPrev(newSrc);
+        return;
+      }
       if (targetKey == 'ewaybilldt' && _isFieldEwbHighlighted('ewaybilldt')) {
         setPrev(newSrc);
         return;
@@ -851,6 +985,31 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       }
       setPrev(newSrc);
     });
+  }
+
+  void _syncSharedFieldAliases(Map<String, String> target, String key, String textVal) {
+    void syncIfPresent(List<String> primaryKeys, [List<String> optionalKeys = const []]) {
+      for (final pk in primaryKeys) {
+        target[pk] = textVal;
+      }
+      for (final ok in optionalKeys) {
+        if (target.containsKey(ok)) {
+          target[ok] = textVal;
+        }
+      }
+    }
+
+    if (key == 'orgrefcode') {
+      syncIfPresent(const ['orgrefcode', 'Origen'], const ['org', 'from', 'origin']);
+    } else if (key == 'destrefcode') {
+      syncIfPresent(const ['destrefcode', 'Destination'], const ['dest', 'to', 'destination', 'deliveryat']);
+    } else if (key == 'PickupPoint') {
+      syncIfPresent(const ['PickupPoint'], const ['pickup_point', 'pickuppoint']);
+    } else if (key == 'DeliveryPoint') {
+      syncIfPresent(const ['DeliveryPoint'], const ['delivery_point', 'deliverypoint']);
+    } else if (key == 'Vehicle No *') {
+      syncIfPresent(const ['Vehicle No *', 'vehno'], const ['Vehicle No', 'vehicle_no', 'truckno']);
+    }
   }
 
   void _autoFillGstFromParty(String nameKey, String gstKey) {
@@ -870,7 +1029,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
 
     if (newName.isEmpty) {
       if (prevAuto.isNotEmpty && curGst == prevAuto) {
-        gstCtrl.text = '';
+        _setControllerTextSilently(gstKey, '');
         _prevAutoFilledGst[gstKey] = '';
       }
       return;
@@ -878,9 +1037,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
 
     final matched = MasterDataService.instance.matchPartyGst(newName);
     if (matched != null && matched.isNotEmpty) {
-      if (gstCtrl.text != matched) {
-        gstCtrl.text = matched;
-      }
+      _setControllerTextSilently(gstKey, matched);
       _prevAutoFilledGst[gstKey] = matched;
     }
   }
@@ -1046,14 +1203,12 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         updated['Customer'] = textVal;
         updated['customer'] = textVal;
         updated['customer_name'] = textVal;
-      } else if (entry.key == 'PickupPoint') {
-        updated['PickupPoint'] = textVal;
-        updated['pickup_point'] = textVal;
-        updated['pickuppoint'] = textVal;
-      } else if (entry.key == 'DeliveryPoint') {
-        updated['DeliveryPoint'] = textVal;
-        updated['delivery_point'] = textVal;
-        updated['deliverypoint'] = textVal;
+      } else if (entry.key == 'orgrefcode' ||
+          entry.key == 'destrefcode' ||
+          entry.key == 'PickupPoint' ||
+          entry.key == 'DeliveryPoint' ||
+          entry.key == 'Vehicle No *') {
+        _syncSharedFieldAliases(updated, entry.key, textVal);
       } else if (entry.key == 'ewaybilldt') {
         updated['ewaybilldt'] = textVal;
         updated['EwayBillDate'] = textVal;
@@ -1070,8 +1225,6 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         } else {
           updated.remove('_goods_manual');
         }
-      } else if (entry.key == 'Vehicle No *') {
-        updated['vehno'] = textVal;
       } else if (entry.key == 'Vehicle Type *') {
         updated['Vehicle Type *'] = textVal;
         updated['VehicleTypeName'] = textVal;

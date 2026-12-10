@@ -1348,6 +1348,7 @@ class GeminiBackendService {
     required String ewaybillNo,
     required Map<String, String> currentData,
     List<String> manualFields = const [],
+    Map<String, String> ocrFieldValues = const {},
     String? sessionToken,
   }) async {
     final uri = Uri.parse('$_currentServerUrl/api/ewaybill/lookup');
@@ -1367,6 +1368,7 @@ class GeminiBackendService {
               'ewaybill_no': ewaybillNo.trim(),
               'current_data': currentData,
               'manual_fields': manualFields,
+              'ocr_field_values': ocrFieldValues,
               'client_source': 'android',
             }),
           )

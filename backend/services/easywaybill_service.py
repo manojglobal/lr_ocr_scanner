@@ -237,6 +237,23 @@ def _clean_gstin(val: Any) -> str:
     return cleaned if GSTIN_REGEX.match(cleaned) else ""
 
 
+def _clean_location_place(val: Any) -> str:
+    """Cleans an API place/city string (`fromPlace` / `toPlace`), rejecting empty/non-alphabetic/placeholder values."""
+    cleaned = _clean_text(val)
+    if not cleaned:
+        return ""
+    cleaned = cleaned.strip(" ,;:\t\r\n")
+    cleaned = re.sub(r"^[-\s]+", "", cleaned).strip()
+    if cleaned.endswith("-") and not cleaned.endswith(")-"):
+        cleaned = cleaned.rstrip("-").strip()
+    low = cleaned.lower()
+    if low in CANONICAL_EMPTY_MARKERS or low in {"unknown", "not known", "not available", "na.", "nil."}:
+        return ""
+    if len(cleaned) < 2 or not re.search(r"[A-Za-z]", cleaned):
+        return ""
+    return cleaned
+
+
 def _clean_vehicle_no(val: Any) -> str:
     if _is_empty_val(val):
         return ""
@@ -1151,6 +1168,8 @@ def _sanitize_ewb_response_payload(raw_resp: dict[str, Any]) -> dict[str, Any]:
             vehicle_candidates.append({
                 "vehicleNo": v.get("vehicleNo"),
                 "transMode": str(v.get("transMode") or "").strip(),
+                "reasonCode": str(v.get("reasonCode") or "").strip(),
+                "reasonRem": _clean_text(v.get("reasonRem")),
                 "enteredDate": v.get("enteredDate"),
                 "canceled": bool(v.get("canceled", False)),
             })
@@ -1404,33 +1423,135 @@ async def fetch_ewaybill_details(
             await http_client.aclose()
 
 
+def _is_in_transit_vehicle_entry(entry: dict[str, Any]) -> bool:
+    """
+    Returns True for NIC `In Transit` status entries (`transMode == '5'`, or `reasonRem` indicating
+    In Transit when mode is empty) without an active road vehicle number.
+    Never classifies a `transMode == '1'` (Road) entry as In Transit merely because `reasonCode == '4'`
+    (which means 'First Time' per EasyWayBill API Annexure).
+    """
+    v_mode = str(entry.get("transMode") or "").strip()
+    v_rr = str(entry.get("reasonRem") or "").strip().lower()
+    if _clean_vehicle_no(entry.get("vehicleNo")):
+        return False
+    if v_mode == "5":
+        return True
+    if not v_mode and "in transit" in v_rr:
+        return True
+    return False
+
+
 def _extract_current_vehicle_no(ewb_data: dict[str, Any]) -> str:
     """
     Extracts valid current active road vehicle number without picking historical/canceled moves.
+    When top-level transMode is '5' (In Transit) or '1' (Road), inspects non-cancelled
+    `vehicleDetails` chronologically from newest to oldest, skipping pure 'In Transit' extensions:
+      - If a newer non-cancelled entry uses a non-road mode (2/3/4), returns ''.
+      - If the latest non-cancelled road entry has a valid vehicle, returns it (even if top-level
+        `vehicleNo` is empty for In Transit or holds an outdated vehicle number).
+      - If the latest non-cancelled road entry replaced/cleared the vehicle without a valid number,
+        returns '' without falling back to an older vehicle.
     """
     if ewb_data.get("optForMultivehicle"):
         return ""
 
     trans_mode = str(ewb_data.get("transMode") or "").strip()
-    if trans_mode and trans_mode != "1":
+    if trans_mode and trans_mode not in ("1", "5"):
         return ""
 
+    top_raw_veh = _clean_text(ewb_data.get("vehicleNo"))
     top_veh = _clean_vehicle_no(ewb_data.get("vehicleNo"))
     details = ewb_data.get("vehicleDetails")
     if isinstance(details, list) and details:
-        active_road = [
-            v for v in details
-            if not v.get("canceled") and str(v.get("transMode") or "1").strip() in ("", "1")
+        non_cancelled = [
+            (idx, v)
+            for idx, v in enumerate(details)
+            if isinstance(v, dict) and not v.get("canceled")
         ]
-        if active_road:
-            latest = max(active_road, key=lambda v: _parse_api_datetime_sort_key(v.get("enteredDate")))
-            latest_veh = _clean_vehicle_no(latest.get("vehicleNo"))
-            if top_veh and latest_veh and top_veh != latest_veh:
-                return top_veh
-            return latest_veh or top_veh
+        if not non_cancelled:
+            return ""
+        ordered_desc = sorted(
+            non_cancelled,
+            key=lambda pair: (
+                _parse_api_datetime_sort_key(pair[1].get("enteredDate")),
+                pair[0],
+            ),
+            reverse=True,
+        )
+        for _, v in ordered_desc:
+            if _is_in_transit_vehicle_entry(v):
+                continue
+            v_mode = str(v.get("transMode") or "").strip()
+            if v_mode and v_mode != "1":
+                return ""
+            return _clean_vehicle_no(v.get("vehicleNo"))
 
+        # All non-cancelled entries in vehicleDetails were pure In-Transit status rows
+        if trans_mode == "5":
+            return ""
+        if top_raw_veh and not top_veh:
+            return ""
+        return top_veh
+
+    if trans_mode == "5":
+        return ""
+    if top_raw_veh and not top_veh:
+        return ""
     return top_veh
 
+
+SHARED_EWB_LR_KEYS: tuple[str, ...] = (
+    "ewaybilldt",
+    "cngr *",
+    "cngrgstno *",
+    "cnge *",
+    "cngegstno *",
+    "orgrefcode",
+    "destrefcode",
+    "PickupPoint",
+    "DeliveryPoint",
+    "Vehicle No *",
+)
+
+_SHARED_OCR_FIELD_ALIASES: dict[str, tuple[str, ...]] = {
+    "ewaybilldt": ("ewaybilldt", "EwayBillDate", "eway_bill_date"),
+    "cngr *": ("cngr *", "cngr", "consignor"),
+    "cngrgstno *": ("cngrgstno *", "cngrgstno", "consignorgst"),
+    "cnge *": ("cnge *", "cnge", "consignee"),
+    "cngegstno *": ("cngegstno *", "cngegstno", "consigneegst"),
+    "orgrefcode": ("orgrefcode", "Origen", "org", "from", "origin", "from station", "booking station"),
+    "destrefcode": ("destrefcode", "Destination", "dest", "to", "destination", "deliveryat", "to station", "delivery station"),
+    "PickupPoint": ("PickupPoint", "pickup_point", "pickuppoint"),
+    "DeliveryPoint": ("DeliveryPoint", "delivery_point", "deliverypoint"),
+    "Vehicle No *": ("Vehicle No *", "vehno", "Vehicle No", "vehicle_no", "truckno"),
+}
+
+_ROW_OCR_OVERRIDE_KEYS: tuple[str, ...] = (
+    "invoice_no",
+    "invoiceno",
+    "invoice_date",
+    "invoiedt",
+    "valid_upto",
+    "Valid Upto",
+    "ewaybill_date",
+    "invoice_value",
+    "valgoods",
+)
+
+
+def _extract_shared_ocr_val(working: dict[str, Any], canonical_key: str) -> str:
+    """Extracts the pre-enrichment OCR baseline for a shared LR field without inventing missing values."""
+    for alias in _SHARED_OCR_FIELD_ALIASES.get(canonical_key, (canonical_key,)):
+        raw = working.get(alias)
+        if _is_empty_val(raw):
+            continue
+        if canonical_key == "ewaybilldt":
+            parsed = _parse_api_date_ddmmyyyy(raw, validate_ewb_range=True)
+            return parsed or _clean_text(raw)
+        if canonical_key in ("cngrgstno *", "cngegstno *"):
+            return _clean_gstin(raw) or _clean_text(raw)
+        return _clean_text(raw)
+    return ""
 
 ROW_STATUS_MESSAGES: dict[str, str] = {
     "pending": "Pending",
@@ -1616,8 +1737,16 @@ def _extract_aligned_ocr_rows(
     if valid_dts:
         lr_ocr_summary["Valid Upto"] = ", ".join(valid_dts)
 
+    caller_ocr = ocr_field_values if isinstance(ocr_field_values, dict) else {}
+    for sk in SHARED_EWB_LR_KEYS:
+        if sk in caller_ocr:
+            lr_ocr_summary[sk] = "" if caller_ocr[sk] is None else str(caller_ocr[sk]).strip()
+        else:
+            lr_ocr_summary[sk] = _extract_shared_ocr_val(working, sk)
+
+    has_row_ocr_override = any(k in caller_ocr for k in _ROW_OCR_OVERRIDE_KEYS)
     rows: list[dict[str, Any]] = []
-    if n == 1 and isinstance(ocr_field_values, dict) and ocr_field_values:
+    if n == 1 and has_row_ocr_override:
         o_inv_no = _clean_text(ocr_field_values.get("invoice_no") or ocr_field_values.get("invoiceno"))
         o_inv_dt = _parse_api_date_ddmmyyyy(ocr_field_values.get("invoice_date") or ocr_field_values.get("invoiedt"))
         o_valid = _parse_api_date_ddmmyyyy(ocr_field_values.get("valid_upto") or ocr_field_values.get("Valid Upto"), validate_ewb_range=True)
@@ -1831,6 +1960,25 @@ def _extract_ewb_record_fields(
         f"val={verification['invoice_value']} doc_status={doc_status_info['ewb_doc_status']}"
     )
 
+    consignee_name = _clean_text(ewb_data.get("toTrdName")) or _clean_text(ewb_data.get("shipToTradeName"))
+    from_place = _clean_location_place(ewb_data.get("fromPlace"))
+    to_place = _clean_location_place(ewb_data.get("toPlace"))
+    shared_candidates = {
+        "ewaybilldt": ewb_date_fmt,
+        "cngr *": _clean_text(ewb_data.get("fromTrdName")),
+        "cngrgstno *": _clean_gstin(ewb_data.get("fromGstin")),
+        "cnge *": consignee_name,
+        "cngegstno *": _clean_gstin(ewb_data.get("toGstin")),
+        "orgrefcode": from_place,
+        "destrefcode": to_place,
+        "PickupPoint": from_place,
+        "DeliveryPoint": to_place,
+        "Vehicle No *": _extract_current_vehicle_no(ewb_data),
+    }
+    for sk, sv in shared_candidates.items():
+        if sv:
+            row_api_vals[sk] = sv
+
     validity_warning = doc_status_info["validity_warning"]
     row_item = {
         "ewaybill_no": ewb_no,
@@ -1852,15 +2000,6 @@ def _extract_ewb_record_fields(
         "is_expired": doc_status_info["is_expired"],
         "validity_warning": validity_warning,
         "doc_type": doc_type,
-    }
-    consignee_name = _clean_text(ewb_data.get("toTrdName")) or _clean_text(ewb_data.get("shipToTradeName"))
-    shared_candidates = {
-        "ewaybilldt": ewb_date_fmt,
-        "cngr *": _clean_text(ewb_data.get("fromTrdName")),
-        "cngrgstno *": _clean_gstin(ewb_data.get("fromGstin")),
-        "cnge *": consignee_name,
-        "cngegstno *": _clean_gstin(ewb_data.get("toGstin")),
-        "Vehicle No *": _extract_current_vehicle_no(ewb_data),
     }
     return row_item, shared_candidates
 
@@ -1904,6 +2043,20 @@ def _build_stub_ewb_items(
     return items
 
 
+def _sync_alias_if_present(
+    data: dict[str, Any],
+    value: str,
+    primary_keys: tuple[str, ...],
+    optional_keys: tuple[str, ...] = (),
+) -> None:
+    """Writes canonical keys and updates any already-present legacy aliases without injecting shadow keys."""
+    for pk in primary_keys:
+        data[pk] = value
+    for ok in optional_keys:
+        if ok in data:
+            data[ok] = value
+
+
 def _apply_field_aliases(data: dict[str, Any], canonical_key: str, new_val: str) -> None:
     if canonical_key == "cngr *":
         data["cngr *"] = new_val
@@ -1930,10 +2083,18 @@ def _apply_field_aliases(data: dict[str, Any], canonical_key: str, new_val: str)
         data["invoiceno"] = new_val
     elif canonical_key == "invoiedt":
         data["invoiedt"] = new_val
+    elif canonical_key == "orgrefcode":
+        _sync_alias_if_present(data, new_val, ("orgrefcode", "Origen"), ("org", "from", "origin"))
+    elif canonical_key == "destrefcode":
+        _sync_alias_if_present(
+            data, new_val, ("destrefcode", "Destination"), ("dest", "to", "destination", "deliveryat")
+        )
+    elif canonical_key == "PickupPoint":
+        _sync_alias_if_present(data, new_val, ("PickupPoint",), ("pickup_point", "pickuppoint"))
+    elif canonical_key == "DeliveryPoint":
+        _sync_alias_if_present(data, new_val, ("DeliveryPoint",), ("delivery_point", "deliverypoint"))
     elif canonical_key == "Vehicle No *":
-        data["Vehicle No *"] = new_val
-        data["Vehicle No"] = new_val
-        data["vehno"] = new_val
+        _sync_alias_if_present(data, new_val, ("Vehicle No *", "vehno"), ("Vehicle No", "vehicle_no", "truckno"))
     elif canonical_key == "valgoods":
         data["valgoods"] = new_val
 
@@ -2145,7 +2306,7 @@ async def enrich_ocr_result(
         single_item = row_items[0]
         single_shared = shared_candidates_list[0]
         single_uf = set(single_item.get("updated_fields") or [])
-        for sk in ("ewaybilldt", "cngr *", "cngrgstno *", "cnge *", "cngegstno *", "Vehicle No *"):
+        for sk in SHARED_EWB_LR_KEYS:
             if single_shared.get(sk):
                 candidate_fields[sk] = single_shared[sk]
                 api_backed_lr_fields.add(sk)
@@ -2162,7 +2323,7 @@ async def enrich_ocr_result(
             candidate_fields["valgoods"] = single_item["invoice_value"]
             api_backed_lr_fields.add("valgoods")
     else:
-        for sk in ("ewaybilldt", "cngr *", "cngrgstno *", "cnge *", "cngegstno *", "Vehicle No *"):
+        for sk in SHARED_EWB_LR_KEYS:
             vals = [sc[sk] for sc in shared_candidates_list if sc.get(sk)]
             if not vals:
                 continue
@@ -2170,6 +2331,8 @@ async def enrich_ocr_result(
             if len(norms) == 1:
                 candidate_fields[sk] = vals[0]
                 api_backed_lr_fields.add(sk)
+            elif sk not in manual_set and isinstance(ocr_field_values, dict) and sk in ocr_field_values:
+                _apply_field_aliases(working, sk, lr_ocr_summary.get(sk, ""))
 
         inv_nos = [it["invoice_no"] for it in row_items if it["invoice_no"]]
         if inv_nos:

@@ -1745,6 +1745,7 @@ bool _duplicateNoticePending = false;
         'preview_path': item.record['preview_path'] ?? '',
         'preview_image': '',
         'ewaybill_enrichment': item.ewaybillEnrichment,
+        'ewaybill_manual_fields': item.ewaybillManualFields,
         'record': _cleanDocForStorage(item.record),
       });
       const genericFns = {'lr document', 'document', 'item', 'image', 'upload', 'null', 'undefined', ''};

@@ -4134,13 +4134,13 @@
         case 'TransitDays':
           return computeTransitDaysFromGrAndEwbWeb(data);
         case 'Origen':
-          return stripStateCodeSuffixWeb(data['Origen'] || data['orgrefcode'] || data['from'] || data['origin'] || '');
+          return stripStateCodeSuffixWeb(data['orgrefcode'] || data['Origen'] || data['from'] || data['origin'] || '');
         case 'Destination':
-          return stripStateCodeSuffixWeb(data['Destination'] || data['destrefcode'] || data['to'] || data['destination'] || '');
+          return stripStateCodeSuffixWeb(data['destrefcode'] || data['Destination'] || data['to'] || data['destination'] || '');
         case 'PickupPoint':
-          return stripStateCodeSuffixWeb(data['PickupPoint'] || data['pickup_point'] || data['pickuppoint'] || data['Origen'] || data['orgrefcode'] || data['from'] || data['origin'] || '');
+          return stripStateCodeSuffixWeb(data['PickupPoint'] || data['pickup_point'] || data['pickuppoint'] || data['orgrefcode'] || data['Origen'] || data['from'] || data['origin'] || '');
         case 'DeliveryPoint':
-          return stripStateCodeSuffixWeb(data['DeliveryPoint'] || data['delivery_point'] || data['deliverypoint'] || data['Destination'] || data['destrefcode'] || data['to'] || data['destination'] || '');
+          return stripStateCodeSuffixWeb(data['DeliveryPoint'] || data['delivery_point'] || data['deliverypoint'] || data['destrefcode'] || data['Destination'] || data['to'] || data['destination'] || '');
         case 'Consignor':
           fieldKey = 'cngr *';
           break;
@@ -12259,6 +12259,14 @@
       const items = (rawItems && rawItems.length > 0)
         ? rawItems.map((it, idx) => normalizeSingleEwbItemWeb(it, idx, ocrEngine))
         : buildEwbItemsFallbackFromDataWeb(d, ocrEngine, rawMeta);
+      const normOcrVals = {};
+      if (rawMeta && rawMeta.ocr_field_values && typeof rawMeta.ocr_field_values === 'object') {
+        Object.entries(rawMeta.ocr_field_values).forEach(([k, v]) => {
+          if (k && v !== undefined && v !== null) {
+            normOcrVals[String(k).trim()] = String(v).trim();
+          }
+        });
+      }
 
       if (rawMeta && typeof rawMeta === 'object' && rawMeta.status) {
         return {
@@ -12271,6 +12279,7 @@
           api_field_values: (rawMeta.api_field_values && typeof rawMeta.api_field_values === 'object')
             ? Object.assign({}, rawMeta.api_field_values)
             : {},
+          ocr_field_values: normOcrVals,
           ewaybill_items: items,
           checked_at: rawMeta.checked_at || null
         };
@@ -12282,6 +12291,7 @@
           ewaybill_no: ewbNo,
           updated_fields: [],
           api_field_values: {},
+          ocr_field_values: normOcrVals,
           ewaybill_items: items,
           checked_at: null
         };
@@ -12292,6 +12302,7 @@
         ewaybill_no: ewbNo,
         updated_fields: [],
         api_field_values: {},
+        ocr_field_values: normOcrVals,
         ewaybill_items: items,
         checked_at: null
       };
@@ -12694,6 +12705,125 @@
       return { status: 'refresh_required', message: EWB_STATUS_META_WEB.refresh_required.message };
     }
 
+    function syncSharedFieldAliasesWeb(dataObj, canonicalKey, val) {
+      if (!dataObj || !canonicalKey) return;
+      const syncIfPresent = (primaryKeys, optionalKeys = []) => {
+        primaryKeys.forEach(pk => { dataObj[pk] = val; });
+        optionalKeys.forEach(ok => {
+          if (Object.prototype.hasOwnProperty.call(dataObj, ok)) {
+            dataObj[ok] = val;
+          }
+        });
+      };
+      if (canonicalKey === 'orgrefcode') {
+        syncIfPresent(['orgrefcode', 'Origen'], ['org', 'from', 'origin']);
+      } else if (canonicalKey === 'destrefcode') {
+        syncIfPresent(['destrefcode', 'Destination'], ['dest', 'to', 'destination', 'deliveryat']);
+      } else if (canonicalKey === 'PickupPoint') {
+        syncIfPresent(['PickupPoint'], ['pickup_point', 'pickuppoint']);
+      } else if (canonicalKey === 'DeliveryPoint') {
+        syncIfPresent(['DeliveryPoint'], ['delivery_point', 'deliverypoint']);
+      } else if (canonicalKey === 'Vehicle No *') {
+        syncIfPresent(['Vehicle No *', 'vehno'], ['Vehicle No', 'vehicle_no', 'truckno']);
+      }
+    }
+
+    function getSharedEwbLrKeysWeb() {
+      return [
+        'ewaybilldt', 'cngr *', 'cngrgstno *', 'cnge *', 'cngegstno *',
+        'orgrefcode', 'destrefcode', 'PickupPoint', 'DeliveryPoint', 'Vehicle No *'
+      ];
+    }
+
+    function reconcileSharedEwbFieldsAfterRowFetchWeb(targetItem, targetMeta, targetRow, respMeta, mergedPayloadData) {
+      const sharedEwbLrKeys = getSharedEwbLrKeysWeb();
+      const rowOnlyKeys = new Set(['ewaybillno', 'invoiceno', 'invoiedt', 'Valid Upto', 'valgoods']);
+      const dataObj = (targetItem && targetItem.data) ? targetItem.data : {};
+      const respApiVals = (respMeta.api_field_values && typeof respMeta.api_field_values === 'object') ? respMeta.api_field_values : {};
+      const respUpdatedSet = new Set(Array.isArray(respMeta.updated_fields) ? respMeta.updated_fields : []);
+
+      if (targetRow && ['success', 'partial_success', 'verified'].includes(String(targetRow.status || '').trim())) {
+        if (!targetRow.api_field_values || typeof targetRow.api_field_values !== 'object') {
+          targetRow.api_field_values = {};
+        }
+        sharedEwbLrKeys.forEach(sk => {
+          if (!String(targetRow.api_field_values[sk] || '').trim() && respUpdatedSet.has(sk)) {
+            const val = String((sk in respApiVals) ? respApiVals[sk] : (mergedPayloadData[sk] || '')).trim();
+            if (val) targetRow.api_field_values[sk] = val;
+          }
+        });
+      }
+
+      const candidateKeys = new Set(sharedEwbLrKeys);
+      respUpdatedSet.forEach(k => { if (!rowOnlyKeys.has(k)) candidateKeys.add(k); });
+      (Array.isArray(targetMeta.updated_fields) ? targetMeta.updated_fields : []).forEach(k => {
+        if (!rowOnlyKeys.has(k)) candidateKeys.add(k);
+      });
+
+      const okRows = (targetMeta.ewaybill_items || []).filter(r => {
+        const st = r && String(r.status || '').trim();
+        return st === 'success' || st === 'partial_success' || st === 'verified';
+      });
+      const rowHasShared = r => Boolean(r && r.api_field_values && sharedEwbLrKeys.some(sk => String(r.api_field_values[sk] || '').trim() !== ''));
+      const canUsePerRowConsensus = okRows.length > 0 && okRows.every(r => r === targetRow || rowHasShared(r));
+
+      const aggUpdated = new Set(Array.isArray(targetMeta.updated_fields) ? targetMeta.updated_fields : []);
+      const nextApiVals = Object.assign({}, targetMeta.api_field_values || {});
+      const metaOcr = Object.assign({}, (targetMeta.ocr_field_values && typeof targetMeta.ocr_field_values === 'object') ? targetMeta.ocr_field_values : {});
+      const manualItemFields = new Set(Array.isArray(targetItem.ewaybill_manual_fields) ? targetItem.ewaybill_manual_fields : []);
+
+      candidateKeys.forEach(fk => {
+        if (manualItemFields.has(fk)) return;
+
+        if (canUsePerRowConsensus) {
+          const vals = okRows
+            .map(r => String((r.api_field_values && r.api_field_values[fk]) || '').trim())
+            .filter(Boolean);
+          if (vals.length === 0) return;
+          const norms = new Set(vals.map(v => normalizeEwbCompareValueWeb(v).toUpperCase()).filter(Boolean));
+          if (norms.size === 1) {
+            const agreedVal = vals[0];
+            dataObj[fk] = agreedVal;
+            syncSharedFieldAliasesWeb(dataObj, fk, agreedVal);
+            nextApiVals[fk] = agreedVal;
+            aggUpdated.add(fk);
+          } else if (norms.size > 1) {
+            if (Object.prototype.hasOwnProperty.call(metaOcr, fk)) {
+              const ocrRestore = String(metaOcr[fk] ?? '');
+              dataObj[fk] = ocrRestore;
+              syncSharedFieldAliasesWeb(dataObj, fk, ocrRestore);
+            }
+            aggUpdated.delete(fk);
+            delete nextApiVals[fk];
+          }
+          return;
+        }
+
+        if (!respUpdatedSet.has(fk)) return;
+        const incomingVal = String(mergedPayloadData[fk] || '').trim();
+        if (!incomingVal) return;
+        const currentVal = String(dataObj[fk] || '').trim();
+        if (okRows.length <= 1 || !currentVal || normalizeEwbCompareValueWeb(currentVal) === normalizeEwbCompareValueWeb(incomingVal)) {
+          dataObj[fk] = mergedPayloadData[fk];
+          syncSharedFieldAliasesWeb(dataObj, fk, mergedPayloadData[fk]);
+          nextApiVals[fk] = String((fk in respApiVals) ? respApiVals[fk] : mergedPayloadData[fk]);
+          aggUpdated.add(fk);
+        } else {
+          if (Object.prototype.hasOwnProperty.call(metaOcr, fk)) {
+            const ocrRestore = String(metaOcr[fk] ?? '');
+            dataObj[fk] = ocrRestore;
+            syncSharedFieldAliasesWeb(dataObj, fk, ocrRestore);
+          }
+          aggUpdated.delete(fk);
+          delete nextApiVals[fk];
+        }
+      });
+
+      targetMeta.ocr_field_values = metaOcr;
+      targetMeta.updated_fields = [...aggUpdated];
+      targetMeta.api_field_values = nextApiVals;
+    }
+
     async function fetchSingleEwbRowWeb(idx) {
       if (!activeItem) return;
       const itemId = activeItem.id;
@@ -12743,6 +12873,15 @@
       await new Promise(resolve => requestAnimationFrame(() => resolve()));
 
       try {
+        if (!activeItem.ewaybill_enrichment.ocr_field_values || typeof activeItem.ewaybill_enrichment.ocr_field_values !== 'object') {
+          activeItem.ewaybill_enrichment.ocr_field_values = {};
+        }
+        const preAggUpdated = new Set(Array.isArray(activeItem.ewaybill_enrichment.updated_fields) ? activeItem.ewaybill_enrichment.updated_fields : []);
+        getSharedEwbLrKeysWeb().forEach(sk => {
+          if (!Object.prototype.hasOwnProperty.call(activeItem.ewaybill_enrichment.ocr_field_values, sk) && !preAggUpdated.has(sk)) {
+            activeItem.ewaybill_enrichment.ocr_field_values[sk] = String((activeItem.data && activeItem.data[sk]) || '').trim();
+          }
+        });
         const headers = { 'Content-Type': 'application/json' };
         if (currentUser && currentUser.token) {
           headers['Authorization'] = 'Bearer ' + currentUser.token;
@@ -12762,6 +12901,7 @@
             ewaybill_no: rawEwb,
             current_data: rowDataSnapshot,
             manual_fields: Array.isArray(row.manual_fields) ? row.manual_fields : [],
+            ocr_field_values: activeItem.ewaybill_enrichment.ocr_field_values || {},
             client_source: 'web'
           })
         });
@@ -12779,6 +12919,7 @@
             ? 'auth_error'
             : (resp.status === 403 ? 'access_denied' : (resp.status === 429 ? 'rate_limited' : 'server_error'));
           const baseErrMsg = (EWB_STATUS_META_WEB[errStatus] && EWB_STATUS_META_WEB[errStatus].message) || 'E-Way Bill server error';
+          targetRow.api_field_values = {};
           recordEwbRowFailedAttemptWeb(targetRow, rawEwb, prevAttempts + 1, errStatus, baseErrMsg);
         } else {
           const respMeta = payload.ewaybill_enrichment || {};
@@ -12796,7 +12937,9 @@
             targetRow.retry_count = 0;
             targetRow.status = nextStatus;
             targetRow.message = nextBaseMsg;
+            targetRow.api_field_values = Object.assign({}, respRow.api_field_values || {});
           } else {
+            targetRow.api_field_values = {};
             recordEwbRowFailedAttemptWeb(targetRow, rawEwb, prevAttempts + 1, nextStatus, nextBaseMsg);
           }
           targetRow.ewaybill_no = String(respRow.ewaybill_no || rawEwb).trim();
@@ -12805,28 +12948,11 @@
           targetRow.valid_upto = sanitizeEwbValidUptoWeb(respRow.valid_upto || mergedPayloadData['Valid Upto'] || targetRow.valid_upto || '');
           targetRow.invoice_value = String(respRow.invoice_value || mergedPayloadData['valgoods'] || targetRow.invoice_value || '').trim();
           targetRow.updated_fields = [...new Set(rowUpdated)];
-          targetRow.api_field_values = Object.assign({}, targetRow.api_field_values || {}, respRow.api_field_values || {});
           targetRow.checked_at = respRow.checked_at || respMeta.checked_at || null;
 
-          // Merge non-per-row shipment fields (e.g. Consignor, Consignee, EWB Date, VehNo) if consistent or newly updated
-          const shipmentKeys = new Set(Array.isArray(respMeta.updated_fields) ? respMeta.updated_fields : []);
-          ['ewaybillno', 'invoiceno', 'invoiedt', 'Valid Upto', 'valgoods'].forEach(k => shipmentKeys.delete(k));
-          const aggUpdated = new Set(Array.isArray(targetMeta.updated_fields) ? targetMeta.updated_fields : []);
-          const manualItemFields = new Set(Array.isArray(targetItem.ewaybill_manual_fields) ? targetItem.ewaybill_manual_fields : []);
-          const okCount = (targetMeta.ewaybill_items || []).filter(r => r && (r.status === 'success' || r.status === 'partial_success' || r.status === 'verified')).length;
-          shipmentKeys.forEach(fk => {
-            if (manualItemFields.has(fk)) return;
-            const incomingVal = String(mergedPayloadData[fk] || '').trim();
-            if (!incomingVal) return;
-            const currentVal = String((targetItem.data && targetItem.data[fk]) || '').trim();
-            if (okCount <= 1 || !currentVal || normalizeEwbCompareValueWeb(currentVal) === normalizeEwbCompareValueWeb(incomingVal)) {
-              targetItem.data[fk] = mergedPayloadData[fk];
-              aggUpdated.add(fk);
-            } else {
-              aggUpdated.delete(fk);
-            }
-          });
-          targetMeta.updated_fields = [...aggUpdated];
+          if (isOkStatus) {
+            reconcileSharedEwbFieldsAfterRowFetchWeb(targetItem, targetMeta, targetRow, respMeta, mergedPayloadData);
+          }
         }
 
         const aggSummary = recomputeAggregateEwbStatusWeb(targetMeta.ewaybill_items);
@@ -12984,6 +13110,9 @@
           ewaybill_no: trimmed,
           updated_fields: [],
           api_field_values: {},
+          ocr_field_values: (prevMeta.ocr_field_values && typeof prevMeta.ocr_field_values === 'object')
+            ? Object.assign({}, prevMeta.ocr_field_values)
+            : {},
           checked_at: null
         };
         activeItem.ewaybill_manual_fields = [];
@@ -12998,22 +13127,25 @@
       }
       if (!canonicalKey || !activeItem.ewaybill_enrichment) return;
       const meta = activeItem.ewaybill_enrichment;
-      if (!Array.isArray(meta.updated_fields) || !meta.updated_fields.includes(canonicalKey)) return;
-
-      const baselineRaw = (meta.api_field_values && canonicalKey in meta.api_field_values)
+      const isHighlighted = Array.isArray(meta.updated_fields) && meta.updated_fields.includes(canonicalKey);
+      const baselineRaw = (isHighlighted && meta.api_field_values && canonicalKey in meta.api_field_values)
         ? meta.api_field_values[canonicalKey]
         : (activeItem.data ? activeItem.data[canonicalKey] : '');
       const normNew = normalizeEwbCompareValueWeb(newVal);
       const normBase = normalizeEwbCompareValueWeb(baselineRaw);
       if (normNew !== normBase) {
-        meta.updated_fields = meta.updated_fields.filter(k => k !== canonicalKey);
+        if (isHighlighted) {
+          meta.updated_fields = meta.updated_fields.filter(k => k !== canonicalKey);
+        }
         if (!Array.isArray(activeItem.ewaybill_manual_fields)) {
           activeItem.ewaybill_manual_fields = [];
         }
         if (!activeItem.ewaybill_manual_fields.includes(canonicalKey)) {
           activeItem.ewaybill_manual_fields.push(canonicalKey);
         }
-        applyEwbHighlightsWeb();
+        if (isHighlighted) {
+          applyEwbHighlightsWeb();
+        }
       }
     }
 
@@ -13070,6 +13202,7 @@
             ewaybill_no: rawEwb,
             current_data: Object.assign({}, activeItem.data || {}),
             manual_fields: Array.isArray(activeItem.ewaybill_manual_fields) ? activeItem.ewaybill_manual_fields : [],
+            ocr_field_values: (activeItem.ewaybill_enrichment && activeItem.ewaybill_enrichment.ocr_field_values) || {},
             client_source: 'web'
           })
         });
@@ -13379,6 +13512,10 @@
       if (!srcEl || !tgtEl || srcEl.dataset[`mirror_${targetId}`]) return;
       srcEl.dataset[`mirror_${targetId}`] = 'true';
       const syncDefault = () => {
+        if (isPopulatingEditFormWeb) {
+          srcEl.dataset.prevMirrorVal = srcEl.value.trim();
+          return;
+        }
         if (targetId === 'edit_ewaybilldt' && isFieldEwbHighlightedWeb('ewaybilldt')) {
           srcEl.dataset.prevMirrorVal = srcEl.value.trim();
           return;
@@ -13386,7 +13523,12 @@
         const prevSrc = srcEl.dataset.prevMirrorVal ?? '';
         const curTgt = tgtEl.value.trim();
         if (!curTgt || curTgt === prevSrc) {
-          tgtEl.value = srcEl.value;
+          if (tgtEl.value !== srcEl.value) {
+            tgtEl.value = srcEl.value;
+            handleEwbManualFieldChangeWeb(targetId, tgtEl.value);
+            const tgtKey = getStep2FieldKeyByIdWeb(targetId);
+            if (tgtKey) applyEwbGreenBorderToElWeb(tgtEl, tgtKey);
+          }
         }
         srcEl.dataset.prevMirrorVal = srcEl.value.trim();
       };
@@ -13827,12 +13969,12 @@
 
       setVal('edit_customer', d['Customer Name *'] || d['customer'] || d['Customer'] || d['cngr *'] || d['cngr'] || '');
 
-      const orgFmtVal = d['Origen'] || d['orgrefcode'] || d['org'] || d['from'] || '';
+      const orgFmtVal = d['orgrefcode'] || d['Origen'] || d['org'] || d['from'] || '';
       setVal('edit_org', orgFmtVal);
       const orgInputEl = document.getElementById('edit_org');
       if (orgInputEl) orgInputEl.dataset.prevMirrorVal = String(orgFmtVal).trim();
 
-      const destFmtVal = d['Destination'] || d['destrefcode'] || d['dest'] || d['deliveryat'] || d['to'] || '';
+      const destFmtVal = d['destrefcode'] || d['Destination'] || d['dest'] || d['deliveryat'] || d['to'] || '';
       setVal('edit_dest', destFmtVal);
       const destInputEl = document.getElementById('edit_dest');
       if (destInputEl) destInputEl.dataset.prevMirrorVal = String(destFmtVal).trim();
@@ -15190,20 +15332,19 @@
       if (customCustEl) customCustEl.value = custVal;
 
       const orgVal = document.getElementById('edit_org').value.trim();
-      d['orgrefcode'] = orgVal;
-      d['Origen'] = orgVal;
+      syncSharedFieldAliasesWeb(d, 'orgrefcode', orgVal);
 
       const destVal = document.getElementById('edit_dest').value.trim();
-      d['destrefcode'] = destVal;
-      d['Destination'] = destVal;
+      syncSharedFieldAliasesWeb(d, 'destrefcode', destVal);
 
       const pickupEl = document.getElementById('edit_pickup_point');
-      if (pickupEl) d['PickupPoint'] = pickupEl.value.trim() || orgVal;
+      if (pickupEl) syncSharedFieldAliasesWeb(d, 'PickupPoint', pickupEl.value.trim() || orgVal);
 
       const deliveryEl = document.getElementById('edit_delivery_point');
-      if (deliveryEl) d['DeliveryPoint'] = deliveryEl.value.trim() || destVal;
+      if (deliveryEl) syncSharedFieldAliasesWeb(d, 'DeliveryPoint', deliveryEl.value.trim() || destVal);
 
-      d['Vehicle No *'] = document.getElementById('edit_vehno').value.trim();
+      const vehNoVal = document.getElementById('edit_vehno').value.trim();
+      syncSharedFieldAliasesWeb(d, 'Vehicle No *', vehNoVal);
 
       const vehCatVal = document.getElementById('custom_veh_category')?.value.trim() || d['Vehicle Category *'] || d['Vehicle Category'] || 'Market';
       d['Vehicle Category *'] = vehCatVal;
@@ -16612,6 +16753,8 @@
 
                 ewaybill_enrichment: srv.ewaybill_enrichment || null,
 
+                ewaybill_manual_fields: Array.isArray(srv.ewaybill_manual_fields) ? srv.ewaybill_manual_fields : [],
+
                 createdAt: srv.createdAt,
 
                 preview_image: srv.isPdf ? null : srv.preview_url
@@ -16625,6 +16768,10 @@
                   data: Object.assign({}, entry.data || {}, userRecentsCache[existingIdx].data || {}),
 
                   ewaybill_enrichment: userRecentsCache[existingIdx].ewaybill_enrichment || entry.ewaybill_enrichment || null,
+
+                  ewaybill_manual_fields: Array.isArray(userRecentsCache[existingIdx].ewaybill_manual_fields)
+                    ? userRecentsCache[existingIdx].ewaybill_manual_fields
+                    : (entry.ewaybill_manual_fields || []),
 
                   filename: (userRecentsCache[existingIdx].filename && userRecentsCache[existingIdx].filename !== 'LR Document') ? userRecentsCache[existingIdx].filename : entry.filename,
 
@@ -16680,6 +16827,8 @@
                 data: Object.assign({}, srv.data || {}),
 
                 ewaybill_enrichment: srv.ewaybill_enrichment || null,
+
+                ewaybill_manual_fields: Array.isArray(srv.ewaybill_manual_fields) ? [...srv.ewaybill_manual_fields] : [],
 
                 ocrEngine: 'surya_ocr',
 
@@ -17653,6 +17802,7 @@
           if (target.page_count && !verifiedBatch[matchIdx].page_count) verifiedBatch[matchIdx].page_count = target.page_count;
 
           if (target.ewaybill_enrichment && !verifiedBatch[matchIdx].ewaybill_enrichment) verifiedBatch[matchIdx].ewaybill_enrichment = target.ewaybill_enrichment;
+          if (Array.isArray(target.ewaybill_manual_fields) && (!Array.isArray(verifiedBatch[matchIdx].ewaybill_manual_fields) || verifiedBatch[matchIdx].ewaybill_manual_fields.length === 0)) verifiedBatch[matchIdx].ewaybill_manual_fields = [...target.ewaybill_manual_fields];
 
           batchItem = verifiedBatch[matchIdx];
 

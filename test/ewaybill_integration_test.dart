@@ -24,6 +24,7 @@ class _FailCountingGeminiService extends GeminiBackendService {
     required String ewaybillNo,
     required Map<String, String> currentData,
     List<String> manualFields = const [],
+    Map<String, String> ocrFieldValues = const {},
     String? sessionToken,
   }) async {
     lookupCalls++;
@@ -45,6 +46,32 @@ class _FailCountingGeminiService extends GeminiBackendService {
         ],
       },
     };
+  }
+}
+
+class _ScriptedEwbGeminiService extends GeminiBackendService {
+  final List<Map<String, dynamic>> responses;
+  final List<Map<String, dynamic>> recordedRequests = [];
+
+  _ScriptedEwbGeminiService(this.responses);
+
+  @override
+  Future<Map<String, dynamic>> lookupEwaybillDetails({
+    required String ewaybillNo,
+    required Map<String, String> currentData,
+    List<String> manualFields = const [],
+    Map<String, String> ocrFieldValues = const {},
+    String? sessionToken,
+  }) async {
+    recordedRequests.add({
+      'ewaybill_no': ewaybillNo,
+      'manual_fields': List<String>.from(manualFields),
+      'ocr_field_values': Map<String, String>.from(ocrFieldValues),
+    });
+    if (responses.isEmpty) {
+      return {'success': true, 'data': currentData, 'ewaybill_enrichment': {'status': 'server_error'}};
+    }
+    return responses.removeAt(0);
   }
 }
 
@@ -1008,5 +1035,664 @@ void main() {
       expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 50, rowIndex: 0)).value?.toString(), equals('ValueOfGoods'));
       expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 50, rowIndex: 1)).value?.toString(), equals('48500'));
     });
+
+    testWidgets('751674273688 location and vehicle API green borders, manual edit mirror, save/reopen, and 58-col Excel', (tester) async {
+      tester.view.physicalSize = const Size(1200, 2600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final controller = BatchProcessingController(
+        ocrService: _StubOcrService(),
+      );
+      addTearDown(controller.dispose);
+
+      final item = BatchItem(
+        id: 'ewb-751674273688-loc-veh',
+        fileName: '751674273688.pdf',
+        imagePath: '/tmp/751674273688.pdf',
+        status: BatchItemStatus.completed,
+        createdAt: DateTime(2026, 9, 28),
+        record: {
+          'grno (*)': '32549',
+          'grdt *': '28-09-2026',
+          'Customer Name *': 'Global Marketing',
+          'orgrefcode': 'Neemrana',
+          'Origen': 'Neemrana',
+          'destrefcode': 'Rajpura',
+          'Destination': 'Rajpura',
+          'PickupPoint': 'Neemrana',
+          'DeliveryPoint': 'Rajpura',
+          'Vehicle No *': 'NL01AF1465',
+          'vehno': 'NL01AF1465',
+          'Vehicle Type *': '32 FT Open',
+          'cngr *': 'Unicharm India Pvt Ltd.',
+          'cngrgstno *': '08AABCU0113A1Z7',
+          'cnge *': 'GLOBAL MARKETING-PUNJAB TT',
+          'cngegstno *': '03AJYPK4522G1Z5',
+          'ewaybillno': '751674273688',
+          'ewaybilldt': '28-09-2026',
+          'Valid Upto': '10-12-2026',
+          'invoiceno': '12608I26-001645',
+          'invoiedt': '28-09-2026',
+          'valgoods': '1335493.00',
+          'freight  *': '1200',
+        },
+        ewaybillEnrichment: {
+          'status': 'success',
+          'message': 'E-Way Bill details fetched successfully',
+          'ewaybill_no': '751674273688',
+          'updated_fields': [
+            'ewaybilldt',
+            'cngr *',
+            'cngrgstno *',
+            'cnge *',
+            'cngegstno *',
+            'orgrefcode',
+            'destrefcode',
+            'PickupPoint',
+            'DeliveryPoint',
+            'Vehicle No *',
+            'Valid Upto',
+            'invoiceno',
+            'invoiedt',
+            'valgoods',
+          ],
+          'api_field_values': {
+            'orgrefcode': 'Neemrana',
+            'destrefcode': 'Rajpura',
+            'PickupPoint': 'Neemrana',
+            'DeliveryPoint': 'Rajpura',
+            'Vehicle No *': 'NL01AF1465',
+          },
+          'ewaybill_items': [
+            {
+              'ewaybill_no': '751674273688',
+              'invoice_no': '12608I26-001645',
+              'invoice_date': '28-09-2026',
+              'valid_upto': '10-12-2026',
+              'invoice_value': '1335493.00',
+              'status': 'success',
+              'updated_fields': ['invoice_no', 'invoice_date', 'valid_upto', 'invoice_value'],
+            }
+          ],
+        },
+      );
+      controller.addItemDirectly(item);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: EditBiltyScreen(
+            item: item,
+            controller: controller,
+            initialTab: 0,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Color? borderColorFor(String key) {
+        final tf = tester.widget<TextField>(find.byKey(Key('field_$key')));
+        return tf.decoration?.enabledBorder?.borderSide.color;
+      }
+
+      expect(tester.widget<TextField>(find.byKey(const Key('field_orgrefcode'))).controller?.text, equals('Neemrana'));
+      expect(tester.widget<TextField>(find.byKey(const Key('field_destrefcode'))).controller?.text, equals('Rajpura'));
+      expect(tester.widget<TextField>(find.byKey(const Key('field_PickupPoint'))).controller?.text, equals('Neemrana'));
+      expect(tester.widget<TextField>(find.byKey(const Key('field_DeliveryPoint'))).controller?.text, equals('Rajpura'));
+      expect(tester.widget<TextField>(find.byKey(const Key('field_Vehicle No *'))).controller?.text, equals('NL01AF1465'));
+      expect(tester.widget<TextField>(find.byKey(const Key('field_Customer Name *'))).controller?.text, equals('Global Marketing'));
+
+      for (final k in const ['orgrefcode', 'destrefcode', 'PickupPoint', 'DeliveryPoint', 'Vehicle No *']) {
+        expect(borderColorFor(k), equals(const Color(0xFF10B981)), reason: '$k should have emerald border');
+      }
+
+      // Manually edit Origin Station -> clears green border on Origin Station & mirrored Pickup Point
+      await tester.enterText(find.byKey(const Key('field_orgrefcode')), 'JAIPUR');
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<TextField>(find.byKey(const Key('field_PickupPoint'))).controller?.text, equals('JAIPUR'));
+      expect(borderColorFor('orgrefcode'), isNot(equals(const Color(0xFF10B981))));
+      expect(borderColorFor('PickupPoint'), isNot(equals(const Color(0xFF10B981))));
+      expect(borderColorFor('destrefcode'), equals(const Color(0xFF10B981)));
+      expect(borderColorFor('Vehicle No *'), equals(const Color(0xFF10B981)));
+
+      // Persist changes via UI Next/Save flow & verify cloud/local round-trip
+      await tester.tap(find.text('Next'));
+      await tester.pumpAndSettle();
+      final savedItem = controller.items.firstWhere((i) => i.id == item.id);
+      expect(savedItem.record['orgrefcode'], equals('JAIPUR'));
+      expect(savedItem.record['Origen'], equals('JAIPUR'));
+      expect(savedItem.record['PickupPoint'], equals('JAIPUR'));
+      expect(savedItem.ewaybillManualFields, containsAll(['orgrefcode', 'PickupPoint']));
+
+      final restoredLocal = BatchItem.fromLocalJson(savedItem.toLocalJson());
+      final restoredCloud = BatchItem.fromCloudDoc(restoredLocal.toCloudDoc());
+      expect(restoredCloud.ewaybillManualFields, containsAll(['orgrefcode', 'PickupPoint']));
+      expect(restoredCloud.record['Origen'], equals('JAIPUR'));
+      for (final unexpectedKey in const [
+        'org',
+        'from',
+        'origin',
+        'pickup_point',
+        'pickuppoint',
+        'dest',
+        'to',
+        'destination',
+        'deliveryat',
+        'delivery_point',
+        'deliverypoint',
+        'Vehicle No',
+      ]) {
+        expect(restoredCloud.record.containsKey(unexpectedKey), isFalse, reason: 'Unexpected legacy key $unexpectedKey');
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const Key('reopened_loc_veh_app'),
+          home: EditBiltyScreen(
+            key: const Key('reopened_loc_veh_edit'),
+            item: restoredCloud,
+            controller: controller,
+            initialTab: 0,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(find.byKey(const Key('field_orgrefcode'))).controller?.text, equals('JAIPUR'));
+      expect(tester.widget<TextField>(find.byKey(const Key('field_PickupPoint'))).controller?.text, equals('JAIPUR'));
+      expect(borderColorFor('orgrefcode'), isNot(equals(const Color(0xFF10B981))));
+      expect(borderColorFor('PickupPoint'), isNot(equals(const Color(0xFF10B981))));
+      expect(borderColorFor('Vehicle No *'), equals(const Color(0xFF10B981)));
+
+      // Excel 58-column export check (including state-code suffix removal only in Excel)
+      final suffixItem = restoredCloud.copyWith(
+        record: {
+          ...restoredCloud.record,
+          'orgrefcode': 'NEEMRANA-(RJ)',
+          'Origen': 'NEEMRANA-(RJ)',
+          'destrefcode': 'RAJPURA - (PB)',
+          'Destination': 'RAJPURA - (PB)',
+          'PickupPoint': 'NEEMRANA-(RJ)',
+          'DeliveryPoint': 'RAJPURA - (PB)',
+        },
+      );
+      final legacyStaleAliasItem = restoredCloud.copyWith(
+        record: {
+          ...restoredCloud.record,
+          'orgrefcode': 'NEEMRANA-(RJ)',
+          'Origen': 'STALE_ORG',
+          'from': 'STALE_FROM',
+          'destrefcode': 'RAJPURA - (PB)',
+          'Destination': 'STALE_DEST',
+          'to': 'STALE_TO',
+          'PickupPoint': 'NEEMRANA-(RJ)',
+          'pickup_point': 'STALE_PICKUP_SNAKE',
+          'pickuppoint': 'STALE_PICKUP_LOWER',
+          'DeliveryPoint': 'RAJPURA - (PB)',
+          'delivery_point': 'STALE_DELIV_SNAKE',
+          'Vehicle No *': 'NL01AF1465',
+          'Vehicle No': 'STALE_VEH',
+        },
+      );
+      final xlBytes = ExcelService().generateExcelBytes(
+        items: [restoredCloud, suffixItem, legacyStaleAliasItem],
+        schema: DocumentSchema.grBnf,
+      );
+      final decoded = xl.Excel.decodeBytes(xlBytes);
+      final sheet = decoded.sheets['Sheet1']!;
+      expect(sheet.maxColumns, equals(58));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: 1)).value?.toString(), equals('Global Marketing'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: 1)).value?.toString(), equals('JAIPUR'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: 1)).value?.toString(), equals('Rajpura'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: 1)).value?.toString(), equals('JAIPUR'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: 1)).value?.toString(), equals('Rajpura'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 20, rowIndex: 1)).value?.toString(), equals('NL01AF1465'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: 2)).value?.toString(), equals('NEEMRANA'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: 2)).value?.toString(), equals('RAJPURA'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: 2)).value?.toString(), equals('NEEMRANA'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: 2)).value?.toString(), equals('RAJPURA'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: 3)).value?.toString(), equals('NEEMRANA'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: 3)).value?.toString(), equals('RAJPURA'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: 3)).value?.toString(), equals('NEEMRANA'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: 3)).value?.toString(), equals('RAJPURA'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 20, rowIndex: 3)).value?.toString(), equals('NL01AF1465'));
+      expect(suffixItem.record['orgrefcode'], equals('NEEMRANA-(RJ)'));
+    });
+
+    testWidgets(
+      'Conflicting multi-EWB retry restores OCR values, clears green borders, protects manual edits, survives save/reopen, and exports Excel',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final scripted = _ScriptedEwbGeminiService([
+          // Call 1: Failed retry alone must NOT trigger a conflict
+          {
+            'success': true,
+            'data': <String, String>{},
+            'ewaybill_enrichment': {
+              'status': 'server_error',
+              'message': 'E-Way Bill server error',
+              'ewaybill_no': '142564716299',
+              'ewaybill_items': [
+                {
+                  'index': 1,
+                  'ewaybill_no': '142564716299',
+                  'status': 'server_error',
+                  'message': 'E-Way Bill server error',
+                  'updated_fields': <String>[],
+                  'api_field_values': <String, String>{},
+                }
+              ],
+            },
+          },
+          // Call 2 (after Save & Reopen): Matching values keep API values and green borders
+          {
+            'success': true,
+            'data': <String, String>{
+              'orgrefcode': 'Neemrana',
+              'destrefcode': 'Rajpura',
+              'PickupPoint': 'Neemrana',
+              'DeliveryPoint': 'Rajpura',
+              'Vehicle No *': 'NL01AF1465',
+              'invoiceno': '12608I26-001645',
+              'invoiedt': '28-09-2026',
+              'Valid Upto': '10-12-2026',
+              'valgoods': '5000',
+            },
+            'ewaybill_enrichment': {
+              'status': 'success',
+              'ewaybill_no': '142564716299',
+              'updated_fields': [
+                'orgrefcode',
+                'destrefcode',
+                'PickupPoint',
+                'DeliveryPoint',
+                'Vehicle No *',
+                'invoiceno',
+                'invoiedt',
+                'Valid Upto',
+                'valgoods',
+              ],
+              'api_field_values': {
+                'orgrefcode': 'Neemrana',
+                'destrefcode': 'Rajpura',
+                'PickupPoint': 'Neemrana',
+                'DeliveryPoint': 'Rajpura',
+                'Vehicle No *': 'NL01AF1465',
+              },
+              'ewaybill_items': [
+                {
+                  'index': 1,
+                  'ewaybill_no': '142564716299',
+                  'invoice_no': '12608I26-001645',
+                  'invoice_date': '28-09-2026',
+                  'valid_upto': '10-12-2026',
+                  'invoice_value': '5000',
+                  'status': 'success',
+                  'updated_fields': ['invoice_no', 'invoice_date', 'valid_upto', 'invoice_value'],
+                  'api_field_values': {
+                    'ewaybill_no': '142564716299',
+                    'orgrefcode': 'Neemrana',
+                    'destrefcode': 'Rajpura',
+                    'PickupPoint': 'Neemrana',
+                    'DeliveryPoint': 'Rajpura',
+                    'Vehicle No *': 'NL01AF1465',
+                  },
+                }
+              ],
+            },
+          },
+          // Call 3 (after Save & Reopen of partial item + manual PickupPoint edit):
+          // Conflicting orgrefcode/Vehicle vs agreeing destrefcode/DeliveryPoint
+          {
+            'success': true,
+            'data': <String, String>{
+              'orgrefcode': 'Tada',
+              'destrefcode': 'Rajpura',
+              'PickupPoint': 'Tada',
+              'DeliveryPoint': 'Rajpura',
+              'Vehicle No *': 'RJ32GE4379',
+              'invoiceno': '12608I26-001645',
+              'invoiedt': '28-09-2026',
+              'Valid Upto': '10-12-2026',
+              'valgoods': '5000',
+            },
+            'ewaybill_enrichment': {
+              'status': 'success',
+              'ewaybill_no': '142564716299',
+              'updated_fields': [
+                'orgrefcode',
+                'destrefcode',
+                'PickupPoint',
+                'DeliveryPoint',
+                'Vehicle No *',
+                'invoiceno',
+                'invoiedt',
+                'Valid Upto',
+                'valgoods',
+              ],
+              'api_field_values': {
+                'orgrefcode': 'Tada',
+                'destrefcode': 'Rajpura',
+                'PickupPoint': 'Tada',
+                'DeliveryPoint': 'Rajpura',
+                'Vehicle No *': 'RJ32GE4379',
+              },
+              'ewaybill_items': [
+                {
+                  'index': 1,
+                  'ewaybill_no': '142564716299',
+                  'invoice_no': '12608I26-001645',
+                  'invoice_date': '28-09-2026',
+                  'valid_upto': '10-12-2026',
+                  'invoice_value': '5000',
+                  'status': 'success',
+                  'updated_fields': ['invoice_no', 'invoice_date', 'valid_upto', 'invoice_value'],
+                  'api_field_values': {
+                    'ewaybill_no': '142564716299',
+                    'orgrefcode': 'Tada',
+                    'destrefcode': 'Rajpura',
+                    'PickupPoint': 'Tada',
+                    'DeliveryPoint': 'Rajpura',
+                    'Vehicle No *': 'RJ32GE4379',
+                  },
+                }
+              ],
+            },
+          },
+          // Call 4: After manual edit on non-green field ('orgrefcode'), re-fetching row 2 NEVER overwrites manual edit
+          {
+            'success': true,
+            'data': <String, String>{
+              'orgrefcode': 'MUMBAI_API',
+              'destrefcode': 'Rajpura',
+              'PickupPoint': 'MUMBAI_API',
+              'DeliveryPoint': 'Rajpura',
+              'Vehicle No *': 'RJ32GE4379',
+              'invoiceno': '12608I26-001645',
+              'invoiedt': '28-09-2026',
+              'Valid Upto': '10-12-2026',
+              'valgoods': '5000',
+            },
+            'ewaybill_enrichment': {
+              'status': 'success',
+              'ewaybill_no': '142564716299',
+              'updated_fields': [
+                'orgrefcode',
+                'destrefcode',
+                'PickupPoint',
+                'DeliveryPoint',
+                'Vehicle No *',
+              ],
+              'api_field_values': {
+                'orgrefcode': 'MUMBAI_API',
+                'destrefcode': 'Rajpura',
+                'PickupPoint': 'MUMBAI_API',
+                'DeliveryPoint': 'Rajpura',
+                'Vehicle No *': 'RJ32GE4379',
+              },
+              'ewaybill_items': [
+                {
+                  'index': 1,
+                  'ewaybill_no': '142564716299',
+                  'invoice_no': '12608I26-001645',
+                  'invoice_date': '28-09-2026',
+                  'valid_upto': '10-12-2026',
+                  'invoice_value': '5000',
+                  'status': 'success',
+                  'updated_fields': ['invoice_no', 'invoice_date', 'valid_upto', 'invoice_value'],
+                  'api_field_values': {
+                    'ewaybill_no': '142564716299',
+                    'orgrefcode': 'MUMBAI_API',
+                    'destrefcode': 'Rajpura',
+                    'PickupPoint': 'MUMBAI_API',
+                    'DeliveryPoint': 'Rajpura',
+                    'Vehicle No *': 'RJ32GE4379',
+                  },
+                }
+              ],
+            },
+          },
+        ]);
+        final controller = BatchProcessingController(
+          ocrService: _StubOcrService(),
+          geminiService: scripted,
+        );
+        addTearDown(controller.dispose);
+
+        final partialItem = BatchItem(
+          id: 'multi-conflict-1',
+          fileName: 'conflict.pdf',
+          imagePath: '/tmp/conflict.pdf',
+          status: BatchItemStatus.completed,
+          createdAt: DateTime(2026, 9, 28),
+          record: {
+            'grno (*)': '5010',
+            'grdt *': '28-09-2026',
+            'Customer Name *': 'Global Marketing',
+            'orgrefcode': 'Neemrana',
+            'Origen': 'Neemrana',
+            'destrefcode': 'Rajpura',
+            'Destination': 'Rajpura',
+            'PickupPoint': 'Neemrana',
+            'DeliveryPoint': 'Rajpura',
+            'Vehicle No *': 'NL01AF1465',
+            'vehno': 'NL01AF1465',
+            'Vehicle Type *': '32 FT Open',
+            'cngr *': 'Unicharm India Pvt Ltd.',
+            'cngrgstno *': '08AABCU0113A1Z7',
+            'cnge *': 'GLOBAL MARKETING-PUNJAB TT',
+            'cngegstno *': '03AJYPK4522G1Z5',
+            'ewaybillno': '102564716297, 142564716299',
+            'ewaybilldt': '28-09-2026',
+            'invoiceno': 'INV-1',
+            'invoiedt': '28-09-2026',
+            'Valid Upto': '10-12-2026',
+            'valgoods': '10000',
+            'freight  *': '1200',
+          },
+          ewaybillEnrichment: {
+            'status': 'partial_success',
+            'message': '1 of 2 E-Way Bills updated (1 failed)',
+            'ewaybill_no': '102564716297, 142564716299',
+            'updated_fields': [
+              'orgrefcode',
+              'destrefcode',
+              'PickupPoint',
+              'DeliveryPoint',
+              'Vehicle No *',
+            ],
+            'api_field_values': {
+              'orgrefcode': 'Neemrana',
+              'destrefcode': 'Rajpura',
+              'PickupPoint': 'Neemrana',
+              'DeliveryPoint': 'Rajpura',
+              'Vehicle No *': 'NL01AF1465',
+            },
+            'ocr_field_values': {
+              'orgrefcode': 'OCR_ORIGIN',
+              'destrefcode': 'OCR_DEST',
+              'PickupPoint': 'OCR_PICKUP',
+              'DeliveryPoint': 'OCR_DELIV',
+              'Vehicle No *': 'OCR_VEH',
+            },
+            'ewaybill_items': [
+              {
+                'index': 1,
+                'ewaybill_no': '102564716297',
+                'invoice_no': 'INV-1',
+                'invoice_date': '28-09-2026',
+                'valid_upto': '10-12-2026',
+                'invoice_value': '10000',
+                'status': 'success',
+                'updated_fields': ['invoice_no', 'invoice_date', 'valid_upto', 'invoice_value'],
+                'api_field_values': {
+                  'ewaybill_no': '102564716297',
+                  'orgrefcode': 'Neemrana',
+                  'destrefcode': 'Rajpura',
+                  'PickupPoint': 'Neemrana',
+                  'DeliveryPoint': 'Rajpura',
+                  'Vehicle No *': 'NL01AF1465',
+                },
+              },
+              {
+                'index': 2,
+                'ewaybill_no': '142564716299',
+                'invoice_no': '',
+                'invoice_date': '',
+                'valid_upto': '',
+                'invoice_value': '',
+                'status': 'not_found',
+                'message': 'E-Way Bill not found',
+                'updated_fields': <String>[],
+                'api_field_values': <String, String>{},
+                'expanded': true,
+              },
+            ],
+          },
+        );
+        controller.addItemDirectly(partialItem);
+
+        // Step A: Open Tab 4 -> Retry Row 2 with server_error -> NO conflict triggered
+        await tester.pumpWidget(
+          MaterialApp(home: EditBiltyScreen(item: partialItem, controller: controller, initialTab: 3)),
+        );
+        await tester.pumpAndSettle();
+
+        await Scrollable.ensureVisible(tester.element(find.byKey(const Key('ewb_row_1_fetch_btn'))), alignment: 0.5);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ewb_row_1_fetch_btn')));
+        await tester.pumpAndSettle();
+        expect(scripted.recordedRequests.first['ocr_field_values']['orgrefcode'], equals('OCR_ORIGIN'));
+
+        await tester.tap(find.text('Basic Details'));
+        await tester.pumpAndSettle();
+        Color? borderColorFor(String key) {
+          final tf = tester.widget<TextField>(find.byKey(Key('field_$key')));
+          return tf.decoration?.enabledBorder?.borderSide.color;
+        }
+        expect(tester.widget<TextField>(find.byKey(const Key('field_orgrefcode'))).controller?.text, equals('Neemrana'));
+        expect(borderColorFor('orgrefcode'), equals(const Color(0xFF10B981)));
+        expect(borderColorFor('Vehicle No *'), equals(const Color(0xFF10B981)));
+
+        // Step B: Save & Reopen (Local + Cloud JSON round-trip) -> preserves ocr_field_values
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+        final savedPartial = controller.items.firstWhere((i) => i.id == partialItem.id);
+        final reopenedPartial = BatchItem.fromCloudDoc(
+          BatchItem.fromLocalJson(savedPartial.toLocalJson()).toCloudDoc(),
+        );
+        expect(
+          reopenedPartial.ewaybillEnrichment?['ocr_field_values']?['orgrefcode'],
+          equals('OCR_ORIGIN'),
+        );
+
+        // Sub-check B1: Retry on a fresh copy with MATCHING API values -> keeps API values & green borders
+        final matchingClone = BatchItem.fromCloudDoc(reopenedPartial.toCloudDoc());
+        controller.addItemDirectly(matchingClone.copyWith(id: 'multi-match-clone'));
+        final matchItem = controller.items.last;
+        await tester.pumpWidget(
+          MaterialApp(
+            key: const Key('match_retry_app'),
+            home: EditBiltyScreen(item: matchItem, controller: controller, initialTab: 3),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await Scrollable.ensureVisible(tester.element(find.byKey(const Key('ewb_row_1_fetch_btn'))), alignment: 0.5);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ewb_row_1_fetch_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Basic Details'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(find.byKey(const Key('field_orgrefcode'))).controller?.text, equals('Neemrana'));
+        expect(tester.widget<TextField>(find.byKey(const Key('field_Vehicle No *'))).controller?.text, equals('NL01AF1465'));
+        expect(borderColorFor('orgrefcode'), equals(const Color(0xFF10B981)));
+        expect(borderColorFor('Vehicle No *'), equals(const Color(0xFF10B981)));
+
+        // Step C: On reopened partial item, manually edit PickupPoint first, then Retry Row 2 with CONFLICTING org/Vehicle & matching Dest
+        await tester.pumpWidget(
+          MaterialApp(
+            key: const Key('conflict_reopen_app'),
+            home: EditBiltyScreen(item: reopenedPartial, controller: controller, initialTab: 0),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(const Key('field_PickupPoint')), 'MANUAL_PICKUP');
+        await tester.pumpAndSettle();
+        expect(borderColorFor('PickupPoint'), isNot(equals(const Color(0xFF10B981))));
+
+        await tester.tap(find.text('Other Details'));
+        await tester.pumpAndSettle();
+        await Scrollable.ensureVisible(tester.element(find.byKey(const Key('ewb_row_1_fetch_btn'))), alignment: 0.5);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ewb_row_1_fetch_btn')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Basic Details'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(find.byKey(const Key('field_orgrefcode'))).controller?.text, equals('OCR_ORIGIN'));
+        expect(tester.widget<TextField>(find.byKey(const Key('field_PickupPoint'))).controller?.text, equals('MANUAL_PICKUP'));
+        expect(tester.widget<TextField>(find.byKey(const Key('field_destrefcode'))).controller?.text, equals('Rajpura'));
+        expect(tester.widget<TextField>(find.byKey(const Key('field_DeliveryPoint'))).controller?.text, equals('Rajpura'));
+        expect(tester.widget<TextField>(find.byKey(const Key('field_Vehicle No *'))).controller?.text, equals('OCR_VEH'));
+        expect(borderColorFor('orgrefcode'), isNot(equals(const Color(0xFF10B981))));
+        expect(borderColorFor('PickupPoint'), isNot(equals(const Color(0xFF10B981))));
+        expect(borderColorFor('Vehicle No *'), isNot(equals(const Color(0xFF10B981))));
+        expect(borderColorFor('destrefcode'), equals(const Color(0xFF10B981)));
+        expect(borderColorFor('DeliveryPoint'), equals(const Color(0xFF10B981)));
+
+        // Step D: Save, Reopen, and verify actual 58-column Excel export contains restored OCR / manual / agreed values
+        await tester.tap(find.text('Next'));
+        await tester.pumpAndSettle();
+        final postConflictSaved = controller.items.firstWhere((i) => i.id == reopenedPartial.id);
+        expect(postConflictSaved.record['Origen'], equals('OCR_ORIGIN'));
+        expect(postConflictSaved.record['PickupPoint'], equals('MANUAL_PICKUP'));
+        expect(postConflictSaved.record['vehno'], equals('OCR_VEH'));
+
+        final postConflictReopened = BatchItem.fromCloudDoc(
+          BatchItem.fromLocalJson(postConflictSaved.toLocalJson()).toCloudDoc(),
+        );
+        final xlBytes = ExcelService().generateExcelBytes(
+          items: [postConflictReopened],
+          schema: DocumentSchema.grBnf,
+        );
+        final decoded = xl.Excel.decodeBytes(xlBytes);
+        final sheet = decoded.sheets['Sheet1']!;
+        expect(sheet.maxColumns, equals(58));
+        expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: 1)).value?.toString(), equals('OCR_ORIGIN'));
+        expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: 1)).value?.toString(), equals('Rajpura'));
+        expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: 1)).value?.toString(), equals('MANUAL_PICKUP'));
+        expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: 1)).value?.toString(), equals('Rajpura'));
+        expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 20, rowIndex: 1)).value?.toString(), equals('OCR_VEH'));
+
+        // Step E: Manual edit on non-green field ('orgrefcode' after conflict) is NEVER overwritten by later row fetch
+        await tester.pumpWidget(
+          MaterialApp(
+            key: const Key('post_conflict_manual_app'),
+            home: EditBiltyScreen(item: postConflictReopened, controller: controller, initialTab: 0),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(const Key('field_orgrefcode')), 'POST_CONFLICT_MANUAL');
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Other Details'));
+        await tester.pumpAndSettle();
+        await Scrollable.ensureVisible(tester.element(find.byKey(const Key('ewb_row_1_ewb'))), alignment: 0.5);
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(const Key('ewb_row_1_ewb')), '142564716300');
+        await tester.pumpAndSettle();
+        if (find.byKey(const Key('ewb_row_1_fetch_btn')).evaluate().isEmpty) {
+          await tester.tap(find.byKey(const Key('ewb_row_1_chevron')));
+          await tester.pumpAndSettle();
+        }
+        await Scrollable.ensureVisible(tester.element(find.byKey(const Key('ewb_row_1_fetch_btn'))), alignment: 0.5);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ewb_row_1_fetch_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Basic Details'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<TextField>(find.byKey(const Key('field_orgrefcode'))).controller?.text, equals('POST_CONFLICT_MANUAL'));
+        expect(borderColorFor('orgrefcode'), isNot(equals(const Color(0xFF10B981))));
+      },
+    );
   });
 }

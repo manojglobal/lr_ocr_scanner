@@ -332,6 +332,19 @@ class BatchItem {
         (row['invoice_value'] ?? row['valgoods'] ?? '').toString().trim().isNotEmpty;
   }
 
+  static const List<String> sharedEwbLrKeys = <String>[
+    'ewaybilldt',
+    'cngr *',
+    'cngrgstno *',
+    'cnge *',
+    'cngegstno *',
+    'orgrefcode',
+    'destrefcode',
+    'PickupPoint',
+    'DeliveryPoint',
+    'Vehicle No *',
+  ];
+
   static String _normalizeRowUpdatedFieldKey(String rawKey) {
     switch (rawKey.trim()) {
       case 'ewb_no':
@@ -510,6 +523,13 @@ class BatchItem {
           )
         : buildEwbItemsFallback(rec, rawMeta, ocrEngine: ocrEngine);
 
+    final ocrVals = <String, String>{};
+    if (rawMeta is Map && rawMeta['ocr_field_values'] is Map) {
+      (rawMeta['ocr_field_values'] as Map).forEach((k, v) {
+        if (k != null && v != null) ocrVals[k.toString().trim()] = v.toString().trim();
+      });
+    }
+
     if (rawMeta is Map && (rawMeta['status']?.toString().trim().isNotEmpty ?? false)) {
       final status = rawMeta['status'].toString().trim();
       final metaSpec = ewbStatusMeta[status];
@@ -533,6 +553,7 @@ class BatchItem {
         'ewaybill_no': ewbNo,
         'updated_fields': updated,
         'api_field_values': apiVals,
+        'ocr_field_values': ocrVals,
         'ewaybill_items': items,
         'checked_at': rawMeta['checked_at']?.toString(),
       };
@@ -544,6 +565,7 @@ class BatchItem {
         'ewaybill_no': ewbNo,
         'updated_fields': <String>[],
         'api_field_values': <String, String>{},
+        'ocr_field_values': ocrVals,
         'ewaybill_items': items,
         'checked_at': null,
       };
@@ -555,6 +577,7 @@ class BatchItem {
       'ewaybill_no': ewbNo,
       'updated_fields': <String>[],
       'api_field_values': <String, String>{},
+      'ocr_field_values': ocrVals,
       'ewaybill_items': items,
       'checked_at': null,
     };
@@ -1284,6 +1307,7 @@ class BatchItem {
       'status': status.name,
       'data': record,
       'ewaybill_enrichment': ewaybillEnrichment,
+      'ewaybill_manual_fields': ewaybillManualFields,
       'createdAt': createdAt.toIso8601String(),
     };
   }
@@ -1370,8 +1394,8 @@ class BatchItem {
           : (json['ewaybill_enrichment'] is Map
               ? Map<String, dynamic>.from(json['ewaybill_enrichment'] as Map)
               : null),
-      ewaybillManualFields: json['ewaybillManualFields'] is List
-          ? (json['ewaybillManualFields'] as List).map((e) => e.toString()).toList()
+      ewaybillManualFields: (json['ewaybillManualFields'] ?? json['ewaybill_manual_fields']) is List
+          ? ((json['ewaybillManualFields'] ?? json['ewaybill_manual_fields']) as List).map((e) => e.toString()).toList()
           : const [],
     );
   }
@@ -1488,6 +1512,9 @@ class BatchItem {
       ewaybillEnrichment: doc['ewaybill_enrichment'] is Map
           ? Map<String, dynamic>.from(doc['ewaybill_enrichment'] as Map)
           : null,
+      ewaybillManualFields: doc['ewaybill_manual_fields'] is List
+          ? (doc['ewaybill_manual_fields'] as List).map((e) => e.toString()).toList()
+          : const [],
     );
   }
 }

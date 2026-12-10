@@ -469,6 +469,21 @@ class ExcelService {
               normRecord[ck] = v.trim();
             }
           });
+          // Canonical keys always take precedence over colliding legacy/lowercase aliases in saved records
+          for (final canonicalKey in const [
+            'orgrefcode',
+            'Origen',
+            'destrefcode',
+            'Destination',
+            'PickupPoint',
+            'DeliveryPoint',
+            'Vehicle No *',
+          ]) {
+            final directVal = workingRec[canonicalKey];
+            if (directVal != null && directVal.trim().isNotEmpty) {
+              normRecord[cleanKey(canonicalKey)] = directVal.trim();
+            }
+          }
 
           final ewbValidRaw = workingRec['Valid Upto'] ??
               workingRec['ValidUpto'] ??

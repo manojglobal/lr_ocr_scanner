@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -557,8 +558,12 @@ class TestEasyWayBillService(unittest.TestCase):
         self.assertEqual(enriched["grdt *"], "07-10-2026")
         self.assertEqual(enriched["Valid Up to *"], "31-12-2030")
         self.assertEqual(enriched["Customer Name *"], "Global Marketing")
-        self.assertEqual(enriched["orgrefcode"], "BHIWANDI")
-        self.assertEqual(enriched["destrefcode"], "BENGALURU HUB")
+        self.assertEqual(enriched["orgrefcode"], "NAVI MUMBAI")
+        self.assertEqual(enriched["Origen"], "NAVI MUMBAI")
+        self.assertEqual(enriched["destrefcode"], "BENGALURU")
+        self.assertEqual(enriched["Destination"], "BENGALURU")
+        self.assertEqual(enriched["PickupPoint"], "NAVI MUMBAI")
+        self.assertEqual(enriched["DeliveryPoint"], "BENGALURU")
         # Direct overwrite uses ONLY fromTrdName / toTrdName (no street/khasra addresses)
         # Even when OCR already had same value (`ewaybilldt`), updated_fields includes it
         self.assertEqual(enriched["cngr *"], "ACME LOGISTICS PVT LTD")
@@ -569,6 +574,10 @@ class TestEasyWayBillService(unittest.TestCase):
         self.assertIn("cngr *", meta["updated_fields"])
         self.assertIn("cnge *", meta["updated_fields"])
         self.assertIn("cngrgstno *", meta["updated_fields"])
+        self.assertIn("orgrefcode", meta["updated_fields"])
+        self.assertIn("destrefcode", meta["updated_fields"])
+        self.assertIn("PickupPoint", meta["updated_fields"])
+        self.assertIn("DeliveryPoint", meta["updated_fields"])
         self.assertIn("Valid Upto", meta["updated_fields"])
         self.assertIn("invoiceno", meta["updated_fields"])
         self.assertIn("invoiedt", meta["updated_fields"])
@@ -2134,6 +2143,1041 @@ assert.strictEqual(domStore.edit_valgoods.value, '');
         out_hdrs = [ws_out.cell(1, c).value for c in range(1, ws_out.max_column + 1)]
         self.assertEqual(len(out_hdrs), 58)
         self.assertEqual(ws_out.cell(2, out_hdrs.index("ValueOfGoods") + 1).value, "651591, 261274")
+
+    def test_live_ewb_751674273688_locations_vehicle_and_excel_export(self):
+        jwt_tok = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=5))
+        sample_751674273688 = _sample_ewb_response(
+            "751674273688",
+            ewbNo="751674273688",
+            docNo="12608I26-001645",
+            docDate="28-09-2026",
+            fromGstin="08AABCU0113A1Z7",
+            fromTrdName="Unicharm India Pvt Ltd.",
+            fromPlace="Neemrana",
+            fromPincode="301706",
+            toGstin="03AJYPK4522G1Z5",
+            toTrdName="GLOBAL MARKETING-PUNJAB TT",
+            toPlace="Rajpura",
+            toPincode="140417",
+            totalValue=1271898.0,
+            totInvValue=1335493.0,
+            transMode="5",
+            vehicleNo="",
+            ewbDate="28/09/2026 05:14:00 AM",
+            validUpto="10/12/2026 11:59:00 PM",
+            vehicleDetails=[
+                {
+                    "ewbNo": "751674273688",
+                    "vehicleNo": "",
+                    "transMode": "5",
+                    "reasonCode": "4",
+                    "reasonRem": "In Transit",
+                    "enteredDate": "03/12/2026 04:15:00 PM",
+                    "canceled": False,
+                },
+                {
+                    "ewbNo": "751674273688",
+                    "vehicleNo": "",
+                    "transMode": "5",
+                    "reasonCode": "4",
+                    "reasonRem": "In Transit",
+                    "enteredDate": "06/12/2026 04:27:00 PM",
+                    "canceled": False,
+                },
+                {
+                    "ewbNo": "751674273688",
+                    "vehicleNo": "NL01AF1465",
+                    "transMode": "1",
+                    "transDocNo": "32549",
+                    "transDocDate": "28/09/2026",
+                    "enteredDate": "28/09/2026 05:14:00 AM",
+                    "canceled": False,
+                },
+            ],
+        )
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            p = request.url.path
+            if p.endswith("/auth/initlogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "630"}]}})
+            if p.endswith("/auth/completelogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": jwt_tok}})
+            if p.endswith("/org/getbusiness"):
+                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAKCB8385Q1ZM"}]})
+            return httpx.Response(200, json={"status": 1, "response": sample_751674273688})
+
+        ocr_in = {
+            "grno": "32549",
+            "grdt": "28-09-2026",
+            "Customer Name *": "Global Marketing",
+            "orgrefcode": "OLD OCR ORIGIN",
+            "destrefcode": "OLD OCR DEST",
+            "PickupPoint": "OLD OCR PICKUP",
+            "DeliveryPoint": "OLD OCR DELIVERY",
+            "Vehicle No *": "OLD1234",
+            "ewaybillno": "751674273688",
+        }
+
+        async def _run():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await easywaybill_service.enrich_ocr_result(
+                    ocr_in, config=cfg, session_manager=mgr, client=client
+                )
+
+        enriched, meta = asyncio.run(_run())
+        self.assertEqual(meta["status"], "success")
+        self.assertEqual(enriched["orgrefcode"], "Neemrana")
+        self.assertEqual(enriched["Origen"], "Neemrana")
+        self.assertEqual(enriched["destrefcode"], "Rajpura")
+        self.assertEqual(enriched["Destination"], "Rajpura")
+        self.assertEqual(enriched["PickupPoint"], "Neemrana")
+        self.assertEqual(enriched["DeliveryPoint"], "Rajpura")
+        self.assertEqual(enriched["Vehicle No *"], "NL01AF1465")
+        self.assertEqual(enriched["vehno"], "NL01AF1465")
+        self.assertEqual(enriched["Customer Name *"], "Global Marketing")
+        for expected_key in ("orgrefcode", "destrefcode", "PickupPoint", "DeliveryPoint", "Vehicle No *"):
+            self.assertIn(expected_key, meta["updated_fields"])
+            self.assertIn(expected_key, meta["api_field_values"])
+
+        # Manual overrides preserved & excluded from updated_fields
+        async def _run_manual():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await easywaybill_service.enrich_ocr_result(
+                    {
+                        **ocr_in,
+                        "orgrefcode": "MANUAL ORIGIN",
+                        "Vehicle No *": "RJ09ZZ9999",
+                    },
+                    manual_fields={"orgrefcode", "Vehicle No *"},
+                    config=cfg,
+                    session_manager=mgr,
+                    client=client,
+                )
+
+        m_enriched, m_meta = asyncio.run(_run_manual())
+        self.assertEqual(m_meta["status"], "partial_success")
+        self.assertEqual(m_enriched["orgrefcode"], "MANUAL ORIGIN")
+        self.assertEqual(m_enriched["Vehicle No *"], "RJ09ZZ9999")
+        self.assertNotIn("orgrefcode", m_meta["updated_fields"])
+        self.assertNotIn("Vehicle No *", m_meta["updated_fields"])
+        self.assertEqual(m_enriched["destrefcode"], "Rajpura")
+        self.assertEqual(m_enriched["DeliveryPoint"], "Rajpura")
+        self.assertIn("destrefcode", m_meta["updated_fields"])
+
+        # Actual 58-column Excel workbook export preserves structure & strips state codes only in Excel
+        _, xls_bytes, _, _ = main._build_workbook_for_docs(
+            [
+                main.SingleDocumentExport(
+                    filename="751674273688.pdf",
+                    document_title="751674273688",
+                    data={**enriched, "freight  *": "1200"},
+                ),
+                main.SingleDocumentExport(
+                    filename="state_suffix.pdf",
+                    document_title="Suffix",
+                    data={
+                        **enriched,
+                        "freight  *": "1200",
+                        "orgrefcode": "NEEMRANA-(RJ)",
+                        "destrefcode": "RAJPURA - (PB)",
+                        "PickupPoint": "NEEMRANA-(RJ)",
+                        "DeliveryPoint": "RAJPURA - (PB)",
+                    },
+                ),
+            ],
+            format_type="gr_bnf_58",
+            include_audit_meta=False,
+        )
+        ws = main.openpyxl.load_workbook(BytesIO(xls_bytes)).active
+        hdrs = [ws.cell(1, c).value for c in range(1, ws.max_column + 1)]
+        self.assertEqual(len(hdrs), 58)
+        self.assertEqual(ws.cell(2, hdrs.index("Origen") + 1).value, "Neemrana")
+        self.assertEqual(ws.cell(2, hdrs.index("Destination") + 1).value, "Rajpura")
+        self.assertEqual(ws.cell(2, hdrs.index("PickupPoint") + 1).value, "Neemrana")
+        self.assertEqual(ws.cell(2, hdrs.index("DeliveryPoint") + 1).value, "Rajpura")
+        self.assertEqual(ws.cell(2, hdrs.index("VehicleNo") + 1).value, "NL01AF1465")
+        self.assertEqual(ws.cell(3, hdrs.index("Origen") + 1).value, "NEEMRANA")
+        self.assertEqual(ws.cell(3, hdrs.index("Destination") + 1).value, "RAJPURA")
+        self.assertEqual(ws.cell(3, hdrs.index("PickupPoint") + 1).value, "NEEMRANA")
+        self.assertEqual(ws.cell(3, hdrs.index("DeliveryPoint") + 1).value, "RAJPURA")
+
+    def test_vehicle_and_location_edge_cases_and_multi_ewb_agreement(self):
+        extract_veh = easywaybill_service._extract_current_vehicle_no
+        # 1. Newer non-cancelled Rail mode after older Road entry -> never fall back to old truck
+        self.assertEqual(
+            extract_veh(
+                {
+                    "transMode": "5",
+                    "vehicleNo": "",
+                    "vehicleDetails": [
+                        {"vehicleNo": "MH12AB1234", "transMode": "1", "enteredDate": "01/10/2026 09:00:00 AM", "canceled": False},
+                        {"vehicleNo": "", "transMode": "2", "enteredDate": "02/10/2026 10:00:00 AM", "canceled": False},
+                        {"vehicleNo": "", "transMode": "5", "reasonCode": "4", "reasonRem": "In Transit", "enteredDate": "03/10/2026 11:00:00 AM", "canceled": False},
+                    ],
+                }
+            ),
+            "",
+        )
+        # 2. Newer Road move cleared vehicle -> do not revert to older truck
+        self.assertEqual(
+            extract_veh(
+                {
+                    "transMode": "5",
+                    "vehicleNo": "",
+                    "vehicleDetails": [
+                        {"vehicleNo": "MH12OLD1111", "transMode": "1", "enteredDate": "01/10/2026 09:00:00 AM", "canceled": False},
+                        {"vehicleNo": "", "transMode": "1", "enteredDate": "02/10/2026 10:00:00 AM", "canceled": False},
+                        {"vehicleNo": "", "transMode": "5", "reasonCode": "4", "enteredDate": "03/10/2026 11:00:00 AM", "canceled": False},
+                    ],
+                }
+            ),
+            "",
+        )
+        # 3. Cancelled newer road move ignored in favor of latest valid non-cancelled road entry
+        self.assertEqual(
+            extract_veh(
+                {
+                    "transMode": "5",
+                    "vehicleNo": "",
+                    "vehicleDetails": [
+                        {"vehicleNo": "KA01AA1111", "transMode": "1", "enteredDate": "01/10/2026 09:00:00 AM", "canceled": False},
+                        {"vehicleNo": "KA02BB2222", "transMode": "1", "enteredDate": "02/10/2026 10:00:00 AM", "canceled": False},
+                        {"vehicleNo": "KA99XX9999", "transMode": "1", "enteredDate": "03/10/2026 10:00:00 AM", "canceled": True},
+                        {"vehicleNo": "", "transMode": "5", "reasonCode": "4", "enteredDate": "04/10/2026 11:00:00 AM", "canceled": False},
+                    ],
+                }
+            ),
+            "KA02BB2222",
+        )
+        # 4. Road entry (transMode=1) with reasonCode=4 (First Time per EasyWayBill API Annexure)
+        # must NEVER be misclassified as In Transit:
+        #   - Road + reasonCode=4 + empty vehicleNo after older truck -> cleared, returns ""
+        #   - Road + reasonCode=4 + valid vehicleNo -> returns that valid vehicleNo
+        self.assertEqual(
+            extract_veh(
+                {
+                    "transMode": "1",
+                    "vehicleNo": "",
+                    "vehicleDetails": [
+                        {"vehicleNo": "MH12OLD1111", "transMode": "1", "enteredDate": "01/10/2026 09:00:00 AM", "canceled": False},
+                        {"vehicleNo": "", "transMode": "1", "reasonCode": "4", "enteredDate": "02/10/2026 10:00:00 AM", "canceled": False},
+                    ],
+                }
+            ),
+            "",
+        )
+        self.assertEqual(
+            extract_veh(
+                {
+                    "transMode": "1",
+                    "vehicleNo": "",
+                    "vehicleDetails": [
+                        {"vehicleNo": "NL01AF1465", "transMode": "1", "reasonCode": "4", "enteredDate": "28/09/2026 05:14:00 AM", "canceled": False},
+                    ],
+                }
+            ),
+            "NL01AF1465",
+        )
+        # 5. Outdated top-level vehicleNo must NEVER override a newer valid vehicle or cleared vehicle in vehicleDetails
+        self.assertEqual(
+            extract_veh(
+                {
+                    "transMode": "1",
+                    "vehicleNo": "MH12OLD1111",
+                    "vehicleDetails": [
+                        {"vehicleNo": "MH12OLD1111", "transMode": "1", "enteredDate": "01/10/2026 09:00:00 AM", "canceled": False},
+                        {"vehicleNo": "MH14NEW2222", "transMode": "1", "enteredDate": "02/10/2026 10:00:00 AM", "canceled": False},
+                    ],
+                }
+            ),
+            "MH14NEW2222",
+        )
+        self.assertEqual(
+            extract_veh(
+                {
+                    "transMode": "5",
+                    "vehicleNo": "MH12OLD1111",
+                    "vehicleDetails": [
+                        {"vehicleNo": "MH12OLD1111", "transMode": "1", "enteredDate": "01/10/2026 09:00:00 AM", "canceled": False},
+                        {"vehicleNo": "MH14NEW2222", "transMode": "1", "enteredDate": "02/10/2026 10:00:00 AM", "canceled": False},
+                        {"vehicleNo": "", "transMode": "5", "reasonCode": "4", "reasonRem": "In Transit", "enteredDate": "03/10/2026 11:00:00 AM", "canceled": False},
+                    ],
+                }
+            ),
+            "MH14NEW2222",
+        )
+        self.assertEqual(
+            extract_veh(
+                {
+                    "transMode": "1",
+                    "vehicleNo": "MH12OLD1111",
+                    "vehicleDetails": [
+                        {"vehicleNo": "MH12OLD1111", "transMode": "1", "enteredDate": "01/10/2026 09:00:00 AM", "canceled": False},
+                        {"vehicleNo": "", "transMode": "1", "reasonCode": "2", "enteredDate": "02/10/2026 10:00:00 AM", "canceled": False},
+                    ],
+                }
+            ),
+            "",
+        )
+        # 6. Top-level Rail/Air/Ship, In Transit with no road history, or All-Cancelled -> empty
+        self.assertEqual(
+            extract_veh(
+                {
+                    "transMode": "2",
+                    "vehicleNo": "",
+                    "vehicleDetails": [{"vehicleNo": "KA01AA1111", "transMode": "1", "enteredDate": "01/10/2026 09:00:00 AM", "canceled": False}],
+                }
+            ),
+            "",
+        )
+        self.assertEqual(
+            extract_veh(
+                {
+                    "transMode": "5",
+                    "vehicleNo": "KA01STALE11",
+                    "vehicleDetails": [{"vehicleNo": "", "transMode": "5", "reasonRem": "In Transit", "enteredDate": "01/10/2026 09:00:00 AM", "canceled": False}],
+                }
+            ),
+            "",
+        )
+        self.assertEqual(
+            extract_veh(
+                {
+                    "transMode": "5",
+                    "vehicleNo": "",
+                    "vehicleDetails": [{"vehicleNo": "KA01AA1111", "transMode": "1", "enteredDate": "01/10/2026 09:00:00 AM", "canceled": True}],
+                }
+            ),
+            "",
+        )
+
+        # 5. Empty/invalid API locations preserve OCR & Multi-EWB agrees only on non-conflicting fields
+        jwt_tok = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=5))
+        ewb_map = {
+            "102564716297": _sample_ewb_response(
+                "102564716297", fromPlace="  ", toPlace="Rajpura", transMode="5", vehicleNo="",
+                vehicleDetails=[{"vehicleNo": "NL01AF1465", "transMode": "1", "enteredDate": "28/09/2026 05:14:00 AM", "canceled": False}],
+            ),
+            "142564716299": _sample_ewb_response(
+                "142564716299", fromPlace="301706", toPlace="Rajpura", transMode="1", vehicleNo="RJ32GE4379",
+                vehicleDetails=[{"vehicleNo": "RJ32GE4379", "transMode": "1", "enteredDate": "29/09/2026 05:14:00 AM", "canceled": False}],
+            ),
+        }
+
+        def handler_multi(request: httpx.Request) -> httpx.Response:
+            p = request.url.path
+            if p.endswith("/auth/initlogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "630"}]}})
+            if p.endswith("/auth/completelogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": jwt_tok}})
+            if p.endswith("/org/getbusiness"):
+                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAKCB8385Q1ZM"}]})
+            ewb_q = request.url.params.get("ewbNo", "")
+            return httpx.Response(200, json={"status": 1, "response": ewb_map[ewb_q]})
+
+        async def _run_multi():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler_multi)) as client:
+                return await easywaybill_service.enrich_ocr_result(
+                    {
+                        "grno": "5001",
+                        "grdt": "29-09-2026",
+                        "Customer Name *": "Global Marketing",
+                        "orgrefcode": "OCR_KEEP_ORG",
+                        "destrefcode": "OCR_OLD_DEST",
+                        "PickupPoint": "OCR_KEEP_PICKUP",
+                        "DeliveryPoint": "OCR_OLD_DELIV",
+                        "Vehicle No *": "OCR_KEEP_VEH",
+                        "ewaybillno": "102564716297, 142564716299",
+                    },
+                    config=cfg,
+                    session_manager=mgr,
+                    client=client,
+                )
+
+        multi_enriched, multi_meta = asyncio.run(_run_multi())
+        # fromPlace invalid ("  ", "301706") & Vehicle No * conflicting ("NL01AF1465" vs "RJ32GE4379") -> OCR kept
+        self.assertEqual(multi_enriched["orgrefcode"], "OCR_KEEP_ORG")
+        self.assertEqual(multi_enriched["PickupPoint"], "OCR_KEEP_PICKUP")
+        self.assertEqual(multi_enriched["Vehicle No *"], "OCR_KEEP_VEH")
+        self.assertNotIn("orgrefcode", multi_meta["updated_fields"])
+        self.assertNotIn("PickupPoint", multi_meta["updated_fields"])
+        self.assertNotIn("Vehicle No *", multi_meta["updated_fields"])
+        # toPlace agreed across both EWBs ("Rajpura") -> updated + highlighted
+        self.assertEqual(multi_enriched["destrefcode"], "Rajpura")
+        self.assertEqual(multi_enriched["DeliveryPoint"], "Rajpura")
+        self.assertIn("destrefcode", multi_meta["updated_fields"])
+        self.assertIn("DeliveryPoint", multi_meta["updated_fields"])
+
+        # 6. Original business logic preserved on /api/ewaybill/lookup (no new Collection Station / Dept / Counter / Branch logic)
+        async def _mock_lookup_mumbai(data, **_kwargs):
+            updated = dict(data)
+            updated["orgrefcode"] = "Mumbai"
+            updated["Origen"] = "Mumbai"
+            updated["PickupPoint"] = "Mumbai"
+            updated["destrefcode"] = "Rajpura"
+            updated["Destination"] = "Rajpura"
+            updated["DeliveryPoint"] = "Rajpura"
+            updated["Vehicle No *"] = "NL01AF1465"
+            updated["Valid Upto"] = "02-10-2026"
+            return updated, easywaybill_service.build_enrichment_meta(
+                "success",
+                ewaybill_no="751674273688",
+                updated_fields=["orgrefcode", "PickupPoint", "destrefcode", "DeliveryPoint", "Vehicle No *", "Valid Upto"],
+                api_field_values={
+                    "orgrefcode": "Mumbai",
+                    "PickupPoint": "Mumbai",
+                    "destrefcode": "Rajpura",
+                    "DeliveryPoint": "Rajpura",
+                    "Vehicle No *": "NL01AF1465",
+                    "Valid Upto": "02-10-2026",
+                },
+            )
+
+        with patch.object(main.auth_service, "get_session_user", return_value={"mobile": "9999999999"}), \
+             patch.object(main.easywaybill_service, "enrich_ocr_result", side_effect=_mock_lookup_mumbai):
+            lookup_out = asyncio.run(
+                main.lookup_ewaybill_details(
+                    main.EwayBillLookupRequest(
+                        ewaybill_no="751674273688",
+                        current_data={
+                            "grdt": "28-09-2026",
+                            "Customer Name *": "Custom Client",
+                            "Depatment Name": "",
+                            "Counter": "",
+                            "Branch": "",
+                            "collectionstncode": "",
+                        },
+                        manual_fields=[],
+                        client_source="web",
+                    ),
+                    request=_FakeWebRequest(),
+                    authorization="Bearer valid_tok",
+                )
+            )
+            self.assertEqual(lookup_out["data"]["Depatment Name"], "")
+            self.assertEqual(lookup_out["data"]["Counter"], "")
+            self.assertEqual(lookup_out["data"]["Branch"], "")
+            self.assertEqual(lookup_out["data"]["collectionstncode"], "")
+            self.assertEqual(lookup_out["data"]["Customer Name *"], "Custom Client")
+            self.assertEqual(lookup_out["data"]["Transit Days"], "4")
+            self.assertEqual(lookup_out["data"]["ExpectedDeliveryDate"], "02-10-2026")
+
+        # 7. Canonical values never overwritten by stale legacy aliases in Excel normalization or _sync_alias_if_present
+        canonical_only = {"orgrefcode": "Neemrana", "PickupPoint": "Neemrana", "Vehicle No *": "NL01AF1465"}
+        easywaybill_service._apply_field_aliases(canonical_only, "orgrefcode", "Jaipur")
+        easywaybill_service._apply_field_aliases(canonical_only, "PickupPoint", "Jaipur")
+        easywaybill_service._apply_field_aliases(canonical_only, "Vehicle No *", "RJ32GE4379")
+        for unexpected in ("org", "from", "origin", "pickup_point", "pickuppoint", "Vehicle No", "vehicle_no", "truckno"):
+            self.assertNotIn(unexpected, canonical_only)
+
+        stale_saved = {
+            "grno": "5009",
+            "grdt": "29-09-2026",
+            "Customer Name *": "Global Marketing",
+            "orgrefcode": "NEEMRANA-(RJ)",
+            "Origen": "STALE_ORG",
+            "from": "STALE_FROM",
+            "destrefcode": "RAJPURA - (PB)",
+            "Destination": "STALE_DEST",
+            "to": "STALE_TO",
+            "PickupPoint": "NEEMRANA-(RJ)",
+            "pickup_point": "STALE_PICKUP_SNAKE",
+            "pickuppoint": "STALE_PICKUP_LOWER",
+            "DeliveryPoint": "RAJPURA - (PB)",
+            "delivery_point": "STALE_DELIV_SNAKE",
+            "deliverypoint": "STALE_DELIV_LOWER",
+            "Vehicle No *": "NL01AF1465",
+            "Vehicle No": "STALE_VEH",
+            "freight  *": "1200",
+        }
+        _, xls_stale = main._build_workbook_for_docs(
+            [main.SingleDocumentExport(filename="stale.pdf", document_title="Stale", data=stale_saved)],
+            format_type="gr_bnf_58",
+            include_audit_meta=False,
+        )[:2]
+        ws_stale = main.openpyxl.load_workbook(BytesIO(xls_stale)).active
+        hdrs_stale = [ws_stale.cell(1, c).value for c in range(1, ws_stale.max_column + 1)]
+        self.assertEqual(ws_stale.cell(2, hdrs_stale.index("Origen") + 1).value, "NEEMRANA")
+        self.assertEqual(ws_stale.cell(2, hdrs_stale.index("Destination") + 1).value, "RAJPURA")
+        self.assertEqual(ws_stale.cell(2, hdrs_stale.index("PickupPoint") + 1).value, "NEEMRANA")
+        self.assertEqual(ws_stale.cell(2, hdrs_stale.index("DeliveryPoint") + 1).value, "RAJPURA")
+        self.assertEqual(ws_stale.cell(2, hdrs_stale.index("VehicleNo") + 1).value, "NL01AF1465")
+
+    def test_conflicting_multi_ewb_retry_restores_ocr_preserves_manual_and_roundtrips_excel(self):
+        """
+        Verifies end-to-end conflict handling on Backend & Web:
+          - Initial partial failure captures pre-API OCR values (including empty OCR fields) in `ocr_field_values`.
+          - Retrying a failed row that fails again never triggers a false conflict.
+          - When retried row succeeds with MATCHING values, API values and green borders remain active.
+          - When retried row succeeds with CONFLICTING values (even after save & reopen via cloud/normalize),
+            conflicting fields restore their original OCR values and lose green borders while matching fields
+            keep API values & green borders.
+          - Manually corrected fields (whether edited before or after conflict) are NEVER overwritten.
+          - Full 58-column backend openpyxl & Web getBnfFieldValue exports output restored OCR/manual/agreed values.
+        """
+        jwt_tok = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=5))
+        responses_step1 = {
+            "102564716297": (
+                200,
+                {
+                    "status": 1,
+                    "response": _sample_ewb_response(
+                        "102564716297",
+                        fromPlace="Neemrana",
+                        toPlace="Rajpura",
+                        transMode="1",
+                        vehicleNo="NL01AF1465",
+                        vehicleDetails=[
+                            {
+                                "vehicleNo": "NL01AF1465",
+                                "transMode": "1",
+                                "enteredDate": "08/10/2026 02:30:00 PM",
+                                "canceled": False,
+                            }
+                        ],
+                    ),
+                },
+            ),
+            "142564716299": (200, {"status": 0, "errorList": [], "message": "No data found", "response": None}),
+        }
+
+        def handler_step1(request: httpx.Request) -> httpx.Response:
+            p = request.url.path
+            if p.endswith("/auth/initlogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "630"}]}})
+            if p.endswith("/auth/completelogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": jwt_tok}})
+            if p.endswith("/org/getbusiness"):
+                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAKCB8385Q1ZM"}]})
+            ewb_q = request.url.params.get("ewbNo", "")
+            code, payload = responses_step1[ewb_q]
+            return httpx.Response(code, json=payload)
+
+        ocr_initial = {
+            "grno": "5010",
+            "grdt": "29-09-2026",
+            "Customer Name *": "Global Marketing",
+            "orgrefcode": "OCR_ORIGIN",
+            "destrefcode": "OCR_DEST",
+            "PickupPoint": "OCR_PICKUP",
+            "DeliveryPoint": "OCR_DELIV",
+            "Vehicle No *": "OCR_VEH",
+            "ewaybillno": "102564716297, 142564716299",
+            "freight  *": "1200",
+        }
+
+        async def _run_step1():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler_step1)) as client:
+                return await easywaybill_service.enrich_ocr_result(
+                    ocr_initial, config=cfg, session_manager=mgr, client=client
+                )
+
+        partial_data, partial_meta = asyncio.run(_run_step1())
+        self.assertEqual(partial_meta["status"], "partial_success")
+        self.assertEqual(partial_data["orgrefcode"], "Neemrana")
+        self.assertEqual(partial_data["destrefcode"], "Rajpura")
+        self.assertEqual(partial_data["PickupPoint"], "Neemrana")
+        self.assertEqual(partial_data["DeliveryPoint"], "Rajpura")
+        self.assertEqual(partial_data["Vehicle No *"], "NL01AF1465")
+        self.assertEqual(partial_meta["ocr_field_values"]["orgrefcode"], "OCR_ORIGIN")
+        self.assertEqual(partial_meta["ocr_field_values"]["destrefcode"], "OCR_DEST")
+        self.assertEqual(partial_meta["ocr_field_values"]["PickupPoint"], "OCR_PICKUP")
+        self.assertEqual(partial_meta["ocr_field_values"]["DeliveryPoint"], "OCR_DELIV")
+        self.assertEqual(partial_meta["ocr_field_values"]["Vehicle No *"], "OCR_VEH")
+        self.assertEqual(partial_meta["ewaybill_items"][0]["api_field_values"]["orgrefcode"], "Neemrana")
+        self.assertEqual(partial_meta["ewaybill_items"][1]["api_field_values"], {})
+
+        # Empty OCR baseline (Vehicle No * = "") is also preserved explicitly before API fill
+        empty_veh_ocr = {**ocr_initial, "Vehicle No *": ""}
+        async def _run_empty_veh():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler_step1)) as client:
+                return await easywaybill_service.enrich_ocr_result(
+                    empty_veh_ocr, config=cfg, session_manager=mgr, client=client
+                )
+        empty_veh_data, empty_veh_meta = asyncio.run(_run_empty_veh())
+        self.assertEqual(empty_veh_data["Vehicle No *"], "NL01AF1465")
+        self.assertIn("Vehicle No *", empty_veh_meta["ocr_field_values"])
+        self.assertEqual(empty_veh_meta["ocr_field_values"]["Vehicle No *"], "")
+
+        # Persist via cloud service & verify ocr_field_values survives save/reload
+        cloud_dir = os.path.join(self._tmp_dir.name, "cloud_db")
+        os.makedirs(cloud_dir, exist_ok=True)
+        with patch.object(main.user_cloud_service, "CLOUD_DB_DIR", cloud_dir):
+            saved_ok = main.user_cloud_service.save_user_active_batch(
+                "9999999999",
+                [{
+                    "id": "repro-1",
+                    "filename": "repro.pdf",
+                    "data": dict(partial_data),
+                    "ewaybill_enrichment": dict(partial_meta),
+                    "ewaybill_manual_fields": [],
+                }],
+            )
+            self.assertTrue(saved_ok)
+            reloaded_db = main.user_cloud_service.get_user_cloud_data("9999999999")
+            reloaded = reloaded_db["active_batch"]
+            self.assertEqual(reloaded[0]["ewaybill_enrichment"]["ocr_field_values"]["orgrefcode"], "OCR_ORIGIN")
+            self.assertEqual(reloaded[0]["ewaybill_enrichment"]["ocr_field_values"]["Vehicle No *"], "OCR_VEH")
+
+        # Single-row lookups for retry: matching and partial-conflict (dest agrees, org/veh conflict)
+        async def _run_row2_lookup(*, from_place: str, to_place: str, veh_no: str):
+            def handler_step2(request: httpx.Request) -> httpx.Response:
+                p = request.url.path
+                if p.endswith("/auth/initlogin"):
+                    return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "630"}]}})
+                if p.endswith("/auth/completelogin"):
+                    return httpx.Response(200, json={"status": 1, "response": {"token": jwt_tok}})
+                if p.endswith("/org/getbusiness"):
+                    return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAKCB8385Q1ZM"}]})
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": 1,
+                        "response": _sample_ewb_response(
+                            "142564716299",
+                            fromPlace=from_place,
+                            toPlace=to_place,
+                            transMode="1",
+                            vehicleNo=veh_no,
+                            vehicleDetails=[
+                                {
+                                    "vehicleNo": veh_no,
+                                    "transMode": "1",
+                                    "enteredDate": "08/10/2026 03:30:00 PM",
+                                    "canceled": False,
+                                }
+                            ],
+                        ),
+                    },
+                )
+
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler_step2)) as client:
+                row2_snapshot = {
+                    **partial_data,
+                    "ewaybillno": "142564716299",
+                    "invoiceno": "",
+                    "invoiedt": "",
+                    "Valid Upto": "",
+                    "valgoods": "",
+                }
+                return await easywaybill_service.enrich_ocr_result(
+                    row2_snapshot,
+                    requested_ewaybill_no="142564716299",
+                    config=cfg,
+                    session_manager=mgr,
+                    client=client,
+                    ocr_field_values=partial_meta["ocr_field_values"],
+                )
+
+        row2_match_data, row2_match_meta = asyncio.run(_run_row2_lookup(from_place="Neemrana", to_place="Rajpura", veh_no="NL01AF1465"))
+        row2_conflict_data, row2_conflict_meta = asyncio.run(_run_row2_lookup(from_place="Tada", to_place="Rajpura", veh_no="RJ32GE4379"))
+        self.assertEqual(row2_conflict_meta["ocr_field_values"]["orgrefcode"], "OCR_ORIGIN")
+
+        # Multi-EWB re-lookup on backend with preserved ocr_field_values restores OCR on conflict and protects manual
+        async def _run_multi_backend_conflict():
+            def handler_multi(request: httpx.Request) -> httpx.Response:
+                p = request.url.path
+                if p.endswith("/auth/initlogin"):
+                    return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "630"}]}})
+                if p.endswith("/auth/completelogin"):
+                    return httpx.Response(200, json={"status": 1, "response": {"token": jwt_tok}})
+                if p.endswith("/org/getbusiness"):
+                    return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAKCB8385Q1ZM"}]})
+                ewb_q = request.url.params.get("ewbNo", "")
+                if ewb_q == "102564716297":
+                    return handler_step1(request)
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": 1,
+                        "response": _sample_ewb_response(
+                            "142564716299",
+                            fromPlace="Tada",
+                            toPlace="Rajpura",
+                            transMode="1",
+                            vehicleNo="RJ32GE4379",
+                            vehicleDetails=[{"vehicleNo": "RJ32GE4379", "transMode": "1", "enteredDate": "08/10/2026 03:30:00 PM", "canceled": False}],
+                        ),
+                    },
+                )
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler_multi)) as client:
+                edited_snapshot = {**partial_data, "PickupPoint": "MANUAL_PICKUP"}
+                return await easywaybill_service.enrich_ocr_result(
+                    edited_snapshot,
+                    manual_fields={"PickupPoint"},
+                    ocr_field_values=partial_meta["ocr_field_values"],
+                    config=cfg,
+                    session_manager=mgr,
+                    client=client,
+                )
+
+        be_conflict_data, be_conflict_meta = asyncio.run(_run_multi_backend_conflict())
+        self.assertEqual(be_conflict_data["orgrefcode"], "OCR_ORIGIN")
+        self.assertEqual(be_conflict_data["Vehicle No *"], "OCR_VEH")
+        self.assertEqual(be_conflict_data["PickupPoint"], "MANUAL_PICKUP")
+        self.assertEqual(be_conflict_data["destrefcode"], "Rajpura")
+        self.assertIn("destrefcode", be_conflict_meta["updated_fields"])
+        self.assertNotIn("orgrefcode", be_conflict_meta["updated_fields"])
+        self.assertNotIn("Vehicle No *", be_conflict_meta["updated_fields"])
+
+        node_path = shutil.which("node")
+        if not node_path:
+            self.skipTest("node runtime unavailable")
+        html_path = os.path.join(os.path.dirname(__file__), "static", "index.html")
+        with open(html_path, "r", encoding="utf-8") as fh:
+            html_src = fh.read()
+
+        def _slice_fn(start_marker: str, end_marker: str) -> str:
+            s_idx = html_src.index(start_marker)
+            e_idx = html_src.index(end_marker, s_idx)
+            return html_src[s_idx:e_idx]
+
+        bnf_fn = _slice_fn("function cleanKeyStr(s)", "// --- Application State ---")
+        cfg_block = _slice_fn("const STEP2_INPUT_CONFIG = [", "const EWB_STATUS_META_WEB =")
+        key_fn = _slice_fn("function getStep2FieldKeyByIdWeb(inputId)", "function normalizeEwbCompareValueWeb")
+        ewb_meta_fn = _slice_fn("function normalizeRowUpdatedFieldKeyWeb(rawKey)", "function getStep2FieldKeyByIdWeb")
+        cmp_fn = _slice_fn("function normalizeEwbCompareValueWeb(val)", "function getActiveEwbItemsWeb()")
+        alias_fn = _slice_fn("function syncSharedFieldAliasesWeb(dataObj, canonicalKey, val)", "async function fetchSingleEwbRowWeb(idx)")
+        fetch_row_fn = _slice_fn("async function fetchSingleEwbRowWeb(idx)", "function getActiveEwbProtectedSetWeb()")
+        manual_fn = _slice_fn("function handleEwbManualFieldChangeWeb(inputId, newVal)", "async function refreshEwaybillDetailsWeb()")
+
+        retry_js = f"""
+const assert = require('assert');
+let currentEditTab = 'other';
+let isPopulatingEditFormWeb = false;
+let masterParties = [];
+let masterCounters = [];
+let masterBookingCounterRecords = [];
+const _ewbRowInFlightKeysWeb = new Set();
+const EWB_MAX_RETRY_ATTEMPTS_WEB = 3;
+const EWB_STATUS_META_WEB = {{
+  success: {{ message: 'OK' }},
+  partial_success: {{ message: 'Partial' }},
+  server_error: {{ message: 'Err' }},
+  refresh_required: {{ message: 'Refresh required' }},
+  missing_number: {{ message: 'Missing' }},
+  offline: {{ message: 'Offline' }}
+}};
+const currentUser = {{ token: 'tok' }};
+const elements = new Map();
+function makeEl(id, extra = {{}}) {{
+  const el = Object.assign({{ id, value: '', dataset: {{}}, classList: {{ contains: () => false, add() {{}}, remove() {{}} }} }}, extra);
+  elements.set(id, el);
+  return el;
+}}
+const document = {{ getElementById: id => elements.get(id) || null }};
+const window = globalThis;
+globalThis.requestAnimationFrame = cb => cb();
+function getEwbRowRetryCountWeb(row) {{ return row.retry_count || 0; }}
+function formatEwbRetryStatusMsgWeb(m) {{ return m; }}
+function recordEwbRowFailedAttemptWeb(r, ewb, cnt, st, msg) {{ r.retry_count = cnt; r.status = st; r.message = msg; }}
+function renderEwbItemsTableWeb() {{}}
+function renderEwaybillStatusWeb() {{}}
+function applyEwbHighlightsWeb() {{}}
+function syncEditFormToActiveItem() {{}}
+function normalizeRetryCountsMapWeb(m) {{ return Object.assign({{}}, m || {{}}); }}
+function formatDdMmYyyyWeb(v) {{ return String(v || '').trim(); }}
+function sanitizeEwbValidUptoWeb(v) {{ return String(v || '').trim(); }}
+function formatDateOrListDdMmYyyyWeb(v) {{ return String(v || '').trim(); }}
+function sanitizeEwbValidUptoOrListWeb(v) {{ return String(v || '').trim(); }}
+function splitValgoodsListWeb(v) {{ return String(v || '').split(',').map(s => s.trim()).filter(Boolean); }}
+function recomputeAggregateEwbStatusWeb() {{ return {{ status: 'partial_success', message: 'Updated' }}; }}
+function syncEwbRowsToSummaryWeb() {{}}
+function populateEditForm() {{}}
+function switchTab() {{}}
+function saveUserBatches() {{}}
+{bnf_fn}
+{cfg_block}
+{key_fn}
+{ewb_meta_fn}
+{cmp_fn}
+{alias_fn}
+{fetch_row_fn}
+{manual_fn}
+let activeItem = null;
+let verifiedBatch = [];
+function getActiveEwbItemsWeb() {{ return activeItem.ewaybill_enrichment.ewaybill_items; }}
+
+(async () => {{
+  // 1. Failed retry alone does NOT treat partial failure as conflict
+  activeItem = JSON.parse(JSON.stringify({{
+    id: 'repro-1',
+    ocrEngine: 'surya_ocr',
+    data: {json.dumps(partial_data)},
+    record: {json.dumps(partial_data)},
+    ewaybill_enrichment: {json.dumps(partial_meta)},
+    ewaybill_manual_fields: [],
+  }}));
+  verifiedBatch = [activeItem];
+  globalThis.fetch = async () => ({{ ok: false, status: 500, json: async () => ({{}}) }});
+  await fetchSingleEwbRowWeb(1);
+  assert.strictEqual(activeItem.data['orgrefcode'], 'Neemrana');
+  assert.strictEqual(activeItem.data['Vehicle No *'], 'NL01AF1465');
+  assert(activeItem.ewaybill_enrichment.updated_fields.includes('orgrefcode'));
+
+  // 2. Save & Reopen via normalizeEwbEnrichmentMetaWeb preserves ocr_field_values; matching retry agrees & stays green
+  activeItem.ewaybill_enrichment = normalizeEwbEnrichmentMetaWeb(activeItem.ewaybill_enrichment, activeItem.data, 'surya_ocr');
+  assert.strictEqual(activeItem.ewaybill_enrichment.ocr_field_values['orgrefcode'], 'OCR_ORIGIN');
+  globalThis.fetch = async () => ({{
+    ok: true,
+    status: 200,
+    json: async () => ({{ success: true, data: {json.dumps(row2_match_data)}, ewaybill_enrichment: {json.dumps(row2_match_meta)} }}),
+  }});
+  await fetchSingleEwbRowWeb(1);
+  assert.strictEqual(activeItem.data['orgrefcode'], 'Neemrana');
+  assert.strictEqual(activeItem.data['Vehicle No *'], 'NL01AF1465');
+  assert(activeItem.ewaybill_enrichment.updated_fields.includes('orgrefcode'));
+  assert(activeItem.ewaybill_enrichment.updated_fields.includes('Vehicle No *'));
+
+  // 3. After Save & Reopen of partial state, conflicting retry restores OCR values on conflicting fields,
+  //    clears green borders, keeps agreed field ('destrefcode'/'DeliveryPoint'), and NEVER overwrites manual edits
+  activeItem = JSON.parse(JSON.stringify({json.dumps(reloaded[0])}));
+  activeItem.record = activeItem.data;
+  activeItem.ocrEngine = 'surya_ocr';
+  activeItem.ewaybill_enrichment = normalizeEwbEnrichmentMetaWeb(activeItem.ewaybill_enrichment, activeItem.data, 'surya_ocr');
+  verifiedBatch = [activeItem];
+  makeEl('edit_pickup_point', {{ value: 'MANUAL_PICKUP' }});
+  handleEwbManualFieldChangeWeb('edit_pickup_point', 'MANUAL_PICKUP');
+  activeItem.data['PickupPoint'] = 'MANUAL_PICKUP';
+  globalThis.fetch = async () => ({{
+    ok: true,
+    status: 200,
+    json: async () => ({{ success: true, data: {json.dumps(row2_conflict_data)}, ewaybill_enrichment: {json.dumps(row2_conflict_meta)} }}),
+  }});
+  await fetchSingleEwbRowWeb(1);
+  assert.strictEqual(activeItem.data['orgrefcode'], 'OCR_ORIGIN');
+  assert.strictEqual(activeItem.data['Origen'], 'OCR_ORIGIN');
+  assert.strictEqual(activeItem.data['Vehicle No *'], 'OCR_VEH');
+  assert.strictEqual(activeItem.data['PickupPoint'], 'MANUAL_PICKUP');
+  assert.strictEqual(activeItem.data['destrefcode'], 'Rajpura');
+  assert.strictEqual(activeItem.data['DeliveryPoint'], 'Rajpura');
+  assert(!activeItem.ewaybill_enrichment.updated_fields.includes('orgrefcode'));
+  assert(!activeItem.ewaybill_enrichment.updated_fields.includes('Vehicle No *'));
+  assert(!activeItem.ewaybill_enrichment.updated_fields.includes('PickupPoint'));
+  assert(activeItem.ewaybill_enrichment.updated_fields.includes('destrefcode'));
+  assert(activeItem.ewaybill_enrichment.updated_fields.includes('DeliveryPoint'));
+  assert.strictEqual(getBnfFieldValue(activeItem.data, 'Origen'), 'OCR_ORIGIN');
+  assert.strictEqual(getBnfFieldValue(activeItem.data, 'PickupPoint'), 'MANUAL_PICKUP');
+  assert.strictEqual(getBnfFieldValue(activeItem.data, 'VehicleNo'), 'OCR_VEH');
+  assert.strictEqual(getBnfFieldValue(activeItem.data, 'Destination'), 'Rajpura');
+
+  // 4. User manually edits non-green field ('orgrefcode' after conflict) -> retrying row again NEVER overwrites it
+  makeEl('edit_org', {{ value: 'POST_CONFLICT_MANUAL' }});
+  handleEwbManualFieldChangeWeb('edit_org', 'POST_CONFLICT_MANUAL');
+  activeItem.data['orgrefcode'] = 'POST_CONFLICT_MANUAL';
+  assert(activeItem.ewaybill_manual_fields.includes('orgrefcode'));
+  await fetchSingleEwbRowWeb(1);
+  assert.strictEqual(activeItem.data['orgrefcode'], 'POST_CONFLICT_MANUAL');
+
+  // 5. Empty OCR vehicle baseline ('') restores '' (not EWB1's truck) on conflict
+  activeItem = JSON.parse(JSON.stringify({{
+    id: 'repro-empty-veh',
+    ocrEngine: 'surya_ocr',
+    data: {json.dumps(empty_veh_data)},
+    record: {json.dumps(empty_veh_data)},
+    ewaybill_enrichment: {json.dumps(empty_veh_meta)},
+    ewaybill_manual_fields: [],
+  }}));
+  verifiedBatch = [activeItem];
+  await fetchSingleEwbRowWeb(1);
+  assert.strictEqual(activeItem.data['Vehicle No *'], '');
+  assert(!activeItem.ewaybill_enrichment.updated_fields.includes('Vehicle No *'));
+  console.log('MULTI_EWB_RETRY_CONFLICT_OK');
+}})();
+"""
+        tmp_js = os.path.join(self._tmp_dir.name, "retry_conflict_repro.js")
+        with open(tmp_js, "w", encoding="utf-8") as fh:
+            fh.write(retry_js)
+        node_out = subprocess.run([node_path, tmp_js], capture_output=True, text=True)
+        self.assertEqual(node_out.returncode, 0, node_out.stderr + node_out.stdout)
+        self.assertIn("MULTI_EWB_RETRY_CONFLICT_OK", node_out.stdout)
+
+        # Actual 58-column Excel workbook export from restored conflict data
+        _, xls_conflict_bytes, _, _ = main._build_workbook_for_docs(
+            [main.SingleDocumentExport(filename="conflict.pdf", document_title="Conflict", data=be_conflict_data)],
+            format_type="gr_bnf_58",
+            include_audit_meta=False,
+        )
+        ws_c = main.openpyxl.load_workbook(BytesIO(xls_conflict_bytes)).active
+        hdrs_c = [ws_c.cell(1, c).value for c in range(1, ws_c.max_column + 1)]
+        self.assertEqual(len(hdrs_c), 58)
+        self.assertEqual(ws_c.cell(2, hdrs_c.index("Origen") + 1).value, "OCR_ORIGIN")
+        self.assertEqual(ws_c.cell(2, hdrs_c.index("PickupPoint") + 1).value, "MANUAL_PICKUP")
+        self.assertEqual(ws_c.cell(2, hdrs_c.index("Destination") + 1).value, "Rajpura")
+        self.assertEqual(ws_c.cell(2, hdrs_c.index("DeliveryPoint") + 1).value, "Rajpura")
+        self.assertEqual(ws_c.cell(2, hdrs_c.index("VehicleNo") + 1).value, "OCR_VEH")
+
+    def test_web_location_and_vehicle_green_borders_mirror_and_manual_persistence(self):
+        node_path = shutil.which("node")
+        if not node_path:
+            self.skipTest("node runtime unavailable")
+        html_path = os.path.join(os.path.dirname(__file__), "static", "index.html")
+        with open(html_path, "r", encoding="utf-8") as fh:
+            html_src = fh.read()
+
+        def _slice_fn(start_marker: str, end_marker: str) -> str:
+            s_idx = html_src.index(start_marker)
+            e_idx = html_src.index(end_marker, s_idx)
+            return html_src[s_idx:e_idx]
+
+        # Extract authentic helper definitions from index.html directly
+        bnf_fn = _slice_fn("function cleanKeyStr(s)", "// --- Application State ---")
+        cfg_block = _slice_fn("const STEP2_INPUT_CONFIG = [", "const EWB_STATUS_META_WEB =")
+        key_fn = _slice_fn("function getStep2FieldKeyByIdWeb(inputId)", "function normalizeEwbCompareValueWeb")
+        alias_fn = _slice_fn("function syncSharedFieldAliasesWeb(dataObj, canonicalKey, val)", "async function fetchSingleEwbRowWeb(idx)")
+        green_fn = _slice_fn("function getActiveEwbProtectedSetWeb()", "function renderEwaybillStatusWeb(rawMeta)")
+        manual_fn = _slice_fn("function handleEwbManualFieldChangeWeb(inputId, newVal)", "async function refreshEwaybillDetailsWeb()")
+        mirror_fn = _slice_fn("function bindMirrorDefaultWeb(sourceId, targetId)", "function attachStep2RealtimeValidation()")
+
+        js_harness = f"""
+const assert = require('assert');
+let isPopulatingEditFormWeb = false;
+const elements = new Map();
+function makeEl(id, extra = {{}}) {{
+  const classes = new Set();
+  const listeners = {{}};
+  const el = Object.assign({{
+    id,
+    value: '',
+    dataset: {{}},
+    classList: {{
+      add: (...cs) => cs.forEach(c => classes.add(c)),
+      remove: (...cs) => cs.forEach(c => classes.delete(c)),
+      contains: c => classes.has(c),
+    }},
+    addEventListener: (ev, cb) => {{ (listeners[ev] = listeners[ev] || []).push(cb); }},
+    dispatchEvent: (ev) => {{ (listeners[ev.type] || []).forEach(cb => cb(ev)); }},
+  }}, extra);
+  elements.set(id, el);
+  return el;
+}}
+const document = {{ getElementById: id => elements.get(id) || null }};
+function formatDdMmYyyyWeb(v) {{ return String(v || '').trim(); }}
+function sanitizeEwbValidUptoWeb(v) {{ return String(v || '').trim(); }}
+function normalizeEwbCompareValueWeb(val) {{ return String(val || '').trim().toUpperCase(); }}
+let activeItem = {{
+  id: 'lr1',
+  data: {{
+    'orgrefcode': 'Neemrana',
+    'Origen': 'Neemrana',
+    'destrefcode': 'Rajpura',
+    'Destination': 'Rajpura',
+    'PickupPoint': 'Neemrana',
+    'DeliveryPoint': 'Rajpura',
+    'Vehicle No *': 'NL01AF1465',
+  }},
+  ewaybill_enrichment: {{
+    status: 'success',
+    ewaybill_no: '751674273688',
+    updated_fields: ['orgrefcode', 'destrefcode', 'PickupPoint', 'DeliveryPoint', 'Vehicle No *'],
+    api_field_values: {{
+      'orgrefcode': 'Neemrana',
+      'destrefcode': 'Rajpura',
+      'PickupPoint': 'Neemrana',
+      'DeliveryPoint': 'Rajpura',
+      'Vehicle No *': 'NL01AF1465',
+    }},
+  }},
+  ewaybill_manual_fields: [],
+}};
+function renderEwaybillStatusWeb() {{}}
+{bnf_fn}
+{cfg_block}
+{key_fn}
+{alias_fn}
+{green_fn}
+{manual_fn}
+{mirror_fn}
+
+const orgEl = makeEl('edit_org', {{ value: 'Neemrana', dataset: {{ prevMirrorVal: 'Neemrana' }} }});
+const destEl = makeEl('edit_dest', {{ value: 'Rajpura', dataset: {{ prevMirrorVal: 'Rajpura' }} }});
+const pickEl = makeEl('edit_pickup_point', {{ value: 'Neemrana' }});
+const delivEl = makeEl('edit_delivery_point', {{ value: 'Rajpura' }});
+const vehEl = makeEl('edit_vehno', {{ value: 'NL01AF1465' }});
+makeEl('edit_grdt', {{ value: '28-09-2026', dataset: {{ prevMirrorVal: '28-09-2026' }} }});
+makeEl('edit_ewaybilldt', {{ value: '28-09-2026' }});
+makeEl('ewaybillHighlightHint');
+
+applyEwbHighlightsWeb();
+assert(orgEl.classList.contains('border-emerald-500'));
+assert(destEl.classList.contains('border-emerald-500'));
+assert(pickEl.classList.contains('border-emerald-500'));
+assert(delivEl.classList.contains('border-emerald-500'));
+assert(vehEl.classList.contains('border-emerald-500'));
+
+bindMirrorDefaultWeb('edit_org', 'edit_pickup_point');
+// User manually edits Origin Station -> removes green border on BOTH Origin Station and mirrored Pickup Point
+orgEl.value = 'JAIPUR';
+handleEwbManualFieldChangeWeb('edit_org', 'JAIPUR');
+orgEl.dispatchEvent({{ type: 'input' }});
+assert(!orgEl.classList.contains('border-emerald-500'));
+assert.strictEqual(pickEl.value, 'JAIPUR');
+assert(!pickEl.classList.contains('border-emerald-500'));
+assert(activeItem.ewaybill_manual_fields.includes('orgrefcode'));
+assert(activeItem.ewaybill_manual_fields.includes('PickupPoint'));
+assert(vehEl.classList.contains('border-emerald-500'));
+
+// syncSharedFieldAliasesWeb updates canonical keys without injecting unnecessary legacy keys
+const minimalObj = {{ 'orgrefcode': 'Neemrana', 'PickupPoint': 'Neemrana', 'Vehicle No *': 'NL01AF1465' }};
+syncSharedFieldAliasesWeb(minimalObj, 'orgrefcode', 'JAIPUR');
+syncSharedFieldAliasesWeb(minimalObj, 'PickupPoint', 'JAIPUR');
+syncSharedFieldAliasesWeb(minimalObj, 'Vehicle No *', 'RJ32GE4379');
+assert.strictEqual(minimalObj['Origen'], 'JAIPUR');
+assert.strictEqual(minimalObj['vehno'], 'RJ32GE4379');
+assert(!('from' in minimalObj) && !('origin' in minimalObj) && !('org' in minimalObj));
+assert(!('pickup_point' in minimalObj) && !('pickuppoint' in minimalObj));
+assert(!('Vehicle No' in minimalObj) && !('vehicle_no' in minimalObj));
+
+// Legacy object already containing optional alias DOES update it
+const legacyObj = {{ 'PickupPoint': 'Neemrana', 'pickup_point': 'Neemrana' }};
+syncSharedFieldAliasesWeb(legacyObj, 'PickupPoint', 'JAIPUR');
+assert.strictEqual(legacyObj['pickup_point'], 'JAIPUR');
+
+// getBnfFieldValue prefers canonical orgrefcode/destrefcode/PickupPoint/DeliveryPoint/Vehicle No * over stale aliases and strips state codes
+const staleWebRecord = {{
+  'orgrefcode': 'NEEMRANA-(RJ)',
+  'Origen': 'STALE_ORG',
+  'from': 'STALE_FROM',
+  'destrefcode': 'RAJPURA - (PB)',
+  'Destination': 'STALE_DEST',
+  'to': 'STALE_TO',
+  'PickupPoint': 'NEEMRANA-(RJ)',
+  'pickup_point': 'STALE_PP',
+  'pickuppoint': 'STALE_PP2',
+  'DeliveryPoint': 'RAJPURA - (PB)',
+  'delivery_point': 'STALE_DP',
+  'Vehicle No *': 'NL01AF1465',
+  'Vehicle No': 'STALE_VEH',
+  'ftl': 'FTL',
+}};
+assert.strictEqual(getBnfFieldValue(staleWebRecord, 'Origen'), 'NEEMRANA');
+assert.strictEqual(getBnfFieldValue(staleWebRecord, 'Destination'), 'RAJPURA');
+assert.strictEqual(getBnfFieldValue(staleWebRecord, 'PickupPoint'), 'NEEMRANA');
+assert.strictEqual(getBnfFieldValue(staleWebRecord, 'DeliveryPoint'), 'RAJPURA');
+assert.strictEqual(getBnfFieldValue(staleWebRecord, 'VehicleNo'), 'NL01AF1465');
+assert.strictEqual(getBnfFieldValue(staleWebRecord, 'FTL'), 'F');
+console.log('WEB_LOCATION_VEHICLE_OK');
+"""
+        tmp_js = os.path.join(self._tmp_dir.name, "web_loc_veh_test.js")
+        with open(tmp_js, "w", encoding="utf-8") as fh:
+            fh.write(js_harness)
+        node_run = subprocess.run([node_path, tmp_js], capture_output=True, text=True)
+        self.assertEqual(node_run.returncode, 0, node_run.stderr + node_run.stdout)
+        self.assertIn("WEB_LOCATION_VEHICLE_OK", node_run.stdout)
 
 
 if __name__ == "__main__":
