@@ -1840,6 +1840,269 @@ ctx.renderEwbItemsTableWeb = () => {
         self.assertEqual(enr_3["valgoods"], "1000000")
         self.assertEqual(enr_3["invoiceno"], "8604510293, INV-KEEP-999")
 
+    def test_excel_location_columns_strip_state_code_suffix_only_on_export(self):
+        from openpyxl import load_workbook
+
+        # Direct helper verification across required patterns and edge cases
+        cases = [
+            ("BENGALURU-(KA)", "BENGALURU"),
+            ("MUMBAI-(MH)", "MUMBAI"),
+            ("DELHI-(DL)", "DELHI"),
+            ("PUNE - (MH)", "PUNE"),
+            ("KANAGALACKA", "KANAGALACKA"),
+            ("NAVI-MUMBAI-(MH)", "NAVI-MUMBAI"),
+            ("HARIDWAR-PLANT", "HARIDWAR-PLANT"),
+            ("TEPLA (TT)", "TEPLA (TT)"),
+            ("  BENGALURU - (KA)  ", "BENGALURU"),
+            ("mumbai-(mh)", "mumbai"),
+            ("", ""),
+            ("   ", ""),
+            (None, ""),
+            ("null", ""),
+        ]
+        for raw, expected in cases:
+            self.assertEqual(main._strip_state_code_suffix(raw), expected, msg=f"raw={raw!r}")
+
+        # Internal canonicalized record must NOT be mutated
+        raw_input = {
+            "grno": "29356",
+            "grdt": "29-09-2026",
+            "Customer Name *": "Global Marketing",
+            "cngr *": "Unicharm India Pvt Ltd.",
+            "cnge *": "GLOBAL MARKETING-PUNJAB TT",
+            "Vehicle No *": "RJ32GE4379",
+            "freight  *": "1200",
+            "orgrefcode": "DELHI-(DL)",
+            "destrefcode": "BENGALURU-(KA)",
+            "PickupPoint": "PUNE - (MH)",
+            "DeliveryPoint": "NAVI-MUMBAI-(MH)",
+        }
+        canonical = main.canonicalize_extracted_data(dict(raw_input))
+        self.assertEqual(canonical["orgrefcode"], "DELHI-(DL)")
+        self.assertEqual(canonical["destrefcode"], "BENGALURU-(KA)")
+        self.assertEqual(canonical["PickupPoint"], "PUNE - (MH)")
+        self.assertEqual(canonical["DeliveryPoint"], "NAVI-MUMBAI-(MH)")
+
+        # Actual generated 58-column Excel file check
+        doc_row1 = {**raw_input}
+        doc_row2 = {
+            "grno": "29357",
+            "grdt": "29-09-2026",
+            "Customer Name *": "Global Marketing",
+            "cngr *": "Unicharm India Pvt Ltd.",
+            "cnge *": "GLOBAL MARKETING-PUNJAB TT",
+            "Vehicle No *": "RJ32GE4379",
+            "freight  *": "1500",
+            "orgrefcode": "MUMBAI-(MH)",
+            "destrefcode": "KANAGALACKA",
+            "PickupPoint": "TEPLA (TT)",
+            "DeliveryPoint": "",
+        }
+        _, file_bytes, _, _ = main._build_workbook_for_docs(
+            [
+                main.SingleDocumentExport(filename="r1.pdf", document_title="R1", data=doc_row1),
+                main.SingleDocumentExport(filename="r2.pdf", document_title="R2", data=doc_row2),
+            ],
+            format_type="gr_bnf_58",
+            include_audit_meta=False,
+        )
+        read_wb = load_workbook(BytesIO(file_bytes))
+        ws = read_wb.active
+        headers = [ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)]
+        self.assertEqual(len(headers), 58)
+        col_idx = {h: i + 1 for i, h in enumerate(headers)}
+
+        self.assertEqual(ws.cell(row=2, column=col_idx["Origen"]).value, "DELHI")
+        self.assertEqual(ws.cell(row=2, column=col_idx["Destination"]).value, "BENGALURU")
+        self.assertEqual(ws.cell(row=2, column=col_idx["PickupPoint"]).value, "PUNE")
+        self.assertEqual(ws.cell(row=2, column=col_idx["DeliveryPoint"]).value, "NAVI-MUMBAI")
+
+        self.assertEqual(ws.cell(row=3, column=col_idx["Origen"]).value, "MUMBAI")
+        self.assertEqual(ws.cell(row=3, column=col_idx["Destination"]).value, "KANAGALACKA")
+        self.assertEqual(ws.cell(row=3, column=col_idx["PickupPoint"]).value, "TEPLA (TT)")
+        # Explicit empty DeliveryPoint falls back to Destination ('KANAGALACKA') in get_val, or None if no dest
+        self.assertEqual(ws.cell(row=3, column=col_idx["DeliveryPoint"]).value, "KANAGALACKA")
+        # Consignee with internal hyphen remains untouched
+        self.assertEqual(ws.cell(row=2, column=col_idx["Consignee"]).value, "GLOBAL MARKETING-PUNJAB TT")
+
+    def test_cargo_details_duplicate_invoice_value_removed_and_web_saved_to_excel(self):
+        from openpyxl import load_workbook
+
+        html_path = os.path.join(CURRENT_DIR, "static", "index.html")
+        with open(html_path, "r", encoding="utf-8") as f:
+            html = f.read()
+
+        goods_start = html.index('id="tabContent_goods"')
+        other_start = html.index('id="tabContent_other"')
+        goods_html = html[goods_start:other_start]
+        other_html = html[other_start : html.index("</section>", other_start)]
+
+        # 1) Cargo Details must not render duplicate Invoice Value (₹) / edit_valgoods; pmark spans full width cleanly
+        self.assertNotIn('id="edit_valgoods"', goods_html)
+        self.assertNotIn("Invoice Value", goods_html)
+        self.assertIn('class="sm:col-span-2"', goods_html[goods_html.index("Description of Goods") : goods_html.index('id="edit_pmark"')])
+
+        # 2) Other Details keeps hidden compatibility bridge & dynamic table Invoice Value (₹)
+        self.assertIn('<input type="hidden" id="edit_valgoods" />', other_html)
+        self.assertIn("Invoice Value (₹)", html[html.index("function renderEwbItemsTableWeb") : html.index("function toggleEwbRowExpandWeb")])
+
+        # 3) All <script> blocks pass node --check
+        scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+        js_tmp = os.path.join(self._tmp_dir.name, "web_cargo_check.js")
+        with open(js_tmp, "w", encoding="utf-8") as wf:
+            wf.write("\n".join(scripts))
+        chk = subprocess.run(["node", "--check", js_tmp], capture_output=True, text=True)
+        self.assertEqual(chk.returncode, 0, chk.stderr)
+
+        # 4) Runtime Node VM check of EWB fallback + manual valgoods edit + single/multi EWB + Excel BNF row
+        fn_ewb_start = html.index("const EWB_STATUS_META_WEB =")
+        fn_ewb_end = html.index("function renderEwaybillStatusWeb", fn_ewb_start)
+        m_clean = re.search(r"function cleanKeyStr\([\s\S]*?^\s{4}\}", html, re.M).group(0)
+        m_strip = re.search(r"function stripStateCodeSuffixWeb\([\s\S]*?^\s{4}\}", html, re.M).group(0)
+        m_cols = re.search(r"const BNF_49_COLUMNS = \[[\s\S]*?\];", html).group(0)
+        m_get = re.search(r"function getBnfFieldValue\(data, fieldKey\) \{[\s\S]*?^\s{4}\}", html, re.M).group(0)
+        vm_js = os.path.join(self._tmp_dir.name, "web_valgoods_vm.js")
+        with open(vm_js, "w", encoding="utf-8") as rf:
+            rf.write(
+                """
+const assert = require('assert');
+const vm = require('vm');
+const mkEl = () => ({ value: '', classList: { add: () => {}, remove: () => {}, contains: () => false } });
+const domStore = {
+  edit_valgoods: mkEl(),
+  edit_eway: mkEl(),
+  edit_invno: mkEl(),
+  edit_invdt: mkEl(),
+  edit_validupto: mkEl(),
+  ewbCountBadgeWeb: { textContent: '' }
+};
+const ctx = {
+  console, setTimeout, clearTimeout,
+  window: {},
+  navigator: { onLine: true },
+  isPopulatingEditFormWeb: false,
+  document: {
+    getElementById: (id) => domStore[id] || null,
+    querySelector: () => null,
+    querySelectorAll: () => []
+  },
+  requestAnimationFrame: (cb) => cb(),
+  escapeHtmlStr: (s) => String(s ?? ''),
+  normalizeFieldTokenWeb: (s) => String(s ?? '').trim().toLowerCase(),
+  formatDdMmYyyyWeb: (s) => String(s ?? '').trim(),
+  formatDateOrListDdMmYyyyWeb: (s) => String(s ?? '').trim(),
+  formatEwbValidUptoWeb: (s) => String(s ?? '').trim(),
+  sanitizeEwbValidUptoWeb: (s) => String(s ?? '').trim(),
+  sanitizeEwbValidUptoOrListWeb: (s) => String(s ?? '').trim(),
+  getBranchNameForCounterWeb: () => '',
+  formatValidDdMmYyyyWeb: (v) => v || '',
+  computeTransitDaysFromGrAndEwbWeb: () => '',
+  resolveLoadingStartDateWeb: () => '',
+  computeExpectedDeliveryDateWeb: () => '',
+  parseStrictTime24hWeb: () => false,
+  formatTimeHhMmWeb: (v) => v || '',
+  parseValidDateObjWeb: () => null,
+  renderEwaybillStatusWeb: () => {},
+  renderEwbItemsTableWeb: () => {},
+  updateStep2FieldHighlightByIdWeb: () => {},
+  recomputeAutoFieldsOnEditFormWeb: () => {},
+  syncEwbStateAndSaveDebouncedWeb: () => {},
+  applyEwbLookupMetadataWeb: () => {},
+  saveUserBatches: () => {},
+  activeItem: null,
+  verifiedBatch: []
+};
+vm.createContext(ctx);
+vm.runInContext(
+  """
+                + repr(
+                    "\n".join(
+                        [
+                            html[fn_ewb_start:fn_ewb_end],
+                            m_clean,
+                            m_strip,
+                            m_cols,
+                            m_get,
+                            "this.STEP2_INPUT_CONFIG = " + re.search(r"const STEP2_INPUT_CONFIG = \[[\s\S]*?\];", html).group(0).replace("const STEP2_INPUT_CONFIG =", "") + ";",
+                        ]
+                    )
+                )
+                + """ + "\\nthis._buildFallback = buildEwbItemsFallbackFromDataWeb; this._sync = syncEwbRowsToSummaryWeb; this._onInput = onEwbRowFieldInputWeb; this._getBnf = getBnfFieldValue; this._cols = BNF_49_COLUMNS;",
+  ctx
+);
+
+// Case A: OCR-only valgoods with no EWB or invoice creates editable row in Other Details
+const rowsOcrOnly = ctx._buildFallback({ valgoods: '450000' }, '', null);
+assert.strictEqual(rowsOcrOnly.length, 1);
+assert.strictEqual(rowsOcrOnly[0].invoice_value, '450000');
+
+// Case B: Multi-EWB with failed API row allows manual Invoice Value entry and preserves green API row + ValueOfGoods
+ctx.activeItem = {
+  id: 'item-multi',
+  data: { ewaybillno: '102564716297, 142564716299', invoiceno: 'INV-1, INV-2', valgoods: '651591' },
+  ewaybill_enrichment: {
+    status: 'partial_success',
+    updated_fields: ['invoiceno', 'valgoods'],
+    ewaybill_items: [
+      { index: 1, ewaybill_no: '102564716297', invoice_no: 'INV-1', invoice_value: '651591', status: 'success', updated_fields: ['invoice_value'] },
+      { index: 2, ewaybill_no: '142564716299', invoice_no: 'INV-2', invoice_value: '', status: 'not_found', updated_fields: [] }
+    ]
+  }
+};
+const dummyEl = { value: '261274', classList: { add: () => {}, remove: () => {} } };
+ctx._onInput(1, 'invoice_value', dummyEl);
+assert.strictEqual(ctx.activeItem.data.valgoods, '651591, 261274');
+assert.strictEqual(domStore.edit_valgoods.value, '651591, 261274');
+const xlRow = ctx._cols.map((c) => ctx._getBnf(ctx.activeItem.data, c));
+assert.strictEqual(xlRow[ctx._cols.indexOf('ValueOfGoods')], '651591, 261274');
+
+// Case C: Single row cleared explicitly updates hidden edit_valgoods & d['valgoods'] cleanly
+ctx.activeItem = {
+  id: 'item-single',
+  data: { ewaybillno: '731674153876', valgoods: '50000' },
+  ewaybill_enrichment: {
+    status: 'not_found',
+    updated_fields: [],
+    ewaybill_items: [{ index: 1, ewaybill_no: '731674153876', invoice_value: '50000', status: 'not_found', updated_fields: [] }]
+  }
+};
+domStore.edit_valgoods.value = '50000';
+ctx._onInput(0, 'invoice_value', { value: '75000', classList: { add: () => {}, remove: () => {} } });
+assert.strictEqual(domStore.edit_valgoods.value, '75000');
+ctx._onInput(0, 'invoice_value', { value: '', classList: { add: () => {}, remove: () => {} } });
+assert.strictEqual(ctx.activeItem.data.valgoods, '');
+assert.strictEqual(domStore.edit_valgoods.value, '');
+"""
+            )
+        vm_chk = subprocess.run(["node", vm_js], capture_output=True, text=True)
+        self.assertEqual(vm_chk.returncode, 0, vm_chk.stderr + vm_chk.stdout)
+
+        # 5) Actual 58-column Excel workbook output check with updated multi-row & single manual ValueOfGoods
+        _, xls_bytes, _, _ = main._build_workbook_for_docs(
+            [
+                main.SingleDocumentExport(
+                    filename="web_manual.pdf",
+                    document_title="Manual",
+                    data={
+                        "grno": "29356",
+                        "grdt": "29-09-2026",
+                        "Customer Name *": "Global Marketing",
+                        "cngr *": "Unicharm India Pvt Ltd.",
+                        "cnge *": "GLOBAL MARKETING-PUNJAB TT",
+                        "Vehicle No *": "RJ32GE4379",
+                        "freight  *": "1200",
+                        "valgoods": "651591, 261274",
+                    },
+                )
+            ],
+            format_type="gr_bnf_58",
+            include_audit_meta=False,
+        )
+        ws_out = load_workbook(BytesIO(xls_bytes)).active
+        out_hdrs = [ws_out.cell(1, c).value for c in range(1, ws_out.max_column + 1)]
+        self.assertEqual(len(out_hdrs), 58)
+        self.assertEqual(ws_out.cell(2, out_hdrs.index("ValueOfGoods") + 1).value, "651591, 261274")
+
 
 if __name__ == "__main__":
     unittest.main()

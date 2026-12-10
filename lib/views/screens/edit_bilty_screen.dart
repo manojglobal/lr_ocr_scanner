@@ -93,7 +93,6 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     'bookedaweight',
     'bookedcweight',
     'pmark',
-    'valgoods',
     'Loading Start date *',
     'LoadingTime',
     'OrderNo',
@@ -106,6 +105,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     'Valid Upto',
     'invoiceno',
     'invoiedt',
+    'valgoods',
     'grtype',
     'oamount',
     'ExpectedDeliveryDate',
@@ -253,17 +253,17 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       );
       final existingVal = (_fieldControllers['valgoods']?.text ?? '').trim();
       final computedTotal = BatchItem.computeItemsTotalValgoods(nonEmpty);
+      final shouldClearSingle = forceValgoods && computedTotal.isEmpty && (!hasFailedRow || _ewbItems.length <= 1);
       if (!_valgoodsManual &&
-          computedTotal.isNotEmpty &&
-          (!hasFailedRow || existingVal.isEmpty || forceValgoods)) {
+          ((computedTotal.isNotEmpty && (!hasFailedRow || existingVal.isEmpty || forceValgoods)) || shouldClearSingle)) {
         _setControllerTextSilently('valgoods', computedTotal);
         final anyVgApi = nonEmpty.any((r) {
           final uf = r['updated_fields'];
           return uf is List && uf.contains('invoice_value');
         });
-        if (anyVgApi && !hasFailedRow) {
+        if (computedTotal.isNotEmpty && anyVgApi && !hasFailedRow) {
           aggUpdated.add('valgoods');
-        } else if (!anyVgApi) {
+        } else if (!anyVgApi || computedTotal.isEmpty) {
           aggUpdated.remove('valgoods');
         }
       }
@@ -2486,7 +2486,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       if (skipKeys.contains(key)) continue;
       if (key == 'ewaybillno') {
         rows.add(_buildEwbDetailsSection());
-      } else if (key == 'Valid Upto' || key == 'invoiceno' || key == 'invoiedt') {
+      } else if (key == 'Valid Upto' || key == 'invoiceno' || key == 'invoiedt' || key == 'valgoods') {
         continue;
       } else if (key == 'ewaybilldt') {
         rows.add(

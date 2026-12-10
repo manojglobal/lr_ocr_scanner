@@ -431,6 +431,7 @@ class BatchItem {
     if (invNos.length > count) count = invNos.length;
     if (invDts.length > count) count = invDts.length;
     if (validUptos.length > count) count = validUptos.length;
+    if (count == 0 && valGoodsList.isNotEmpty) count = valGoodsList.length;
     if (count == 0) return <Map<String, dynamic>>[];
 
     final metaMap = rawMeta is Map ? rawMeta : null;

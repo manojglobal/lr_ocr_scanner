@@ -87,6 +87,17 @@ class ExcelService {
     return ftlVal;
   }
 
+  /// Strips a trailing hyphenated state-code suffix (e.g. '-(KA)', ' - (MH)')
+  /// for the four location columns at final Excel export time.
+  static String stripStateCodeSuffix(String? value) {
+    if (value == null) return '';
+    final text = value.trim();
+    if (text.isEmpty) return '';
+    final lower = text.toLowerCase();
+    if (lower == 'none' || lower == 'null' || lower == 'nan') return '';
+    return text.replaceFirst(RegExp(r'\s*-\s*\(\s*[A-Za-z]{2,3}\s*\)\s*$'), '').trim();
+  }
+
   static const Set<String> dateColumnKeys = {
     'grdate', 'drivingvalidupto', 'loadingstartdate', 'validupto', 'invoiedate',
     'ewaybilldate', 'ewaybilldt', 'stockdt', 'grdt', 'invoiedt', 'exportdate', 'date',
@@ -516,17 +527,15 @@ class ExcelService {
               case 'TransitDays':
                 return BatchItem.resolveTransitDays(workingRec);
               case 'Origen':
-                return normRecord['orgrefcode'] ?? normRecord['from'] ?? normRecord['origin'] ?? normRecord['origen'] ?? '';
+                return stripStateCodeSuffix(normRecord['orgrefcode'] ?? normRecord['from'] ?? normRecord['origin'] ?? normRecord['origen'] ?? '');
               case 'Destination':
-                return normRecord['destrefcode'] ?? normRecord['to'] ?? normRecord['destination'] ?? '';
+                return stripStateCodeSuffix(normRecord['destrefcode'] ?? normRecord['to'] ?? normRecord['destination'] ?? '');
               case 'PickupPoint':
                 final pp = normRecord['pickuppoint'] ?? '';
-                if (pp.isNotEmpty) return pp;
-                return normRecord['orgrefcode'] ?? normRecord['from'] ?? normRecord['origin'] ?? normRecord['origen'] ?? '';
+                return stripStateCodeSuffix(pp.isNotEmpty ? pp : (normRecord['orgrefcode'] ?? normRecord['from'] ?? normRecord['origin'] ?? normRecord['origen'] ?? ''));
               case 'DeliveryPoint':
                 final dp = normRecord['deliverypoint'] ?? '';
-                if (dp.isNotEmpty) return dp;
-                return normRecord['destrefcode'] ?? normRecord['to'] ?? normRecord['destination'] ?? '';
+                return stripStateCodeSuffix(dp.isNotEmpty ? dp : (normRecord['destrefcode'] ?? normRecord['to'] ?? normRecord['destination'] ?? ''));
               case 'Consignor':
                 return normRecord['cngr'] ?? normRecord['consignor'] ?? normRecord['sender'] ?? '';
               case 'ConsignorGST':

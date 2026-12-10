@@ -1200,19 +1200,11 @@
 
               </div>
 
-              <div>
+              <div class="sm:col-span-2">
 
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Seal No / Private Mark</label>
 
                 <input type="text" id="edit_pmark" placeholder="Leave blank" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-sky-500 focus:bg-white transition" />
-
-              </div>
-
-              <div>
-
-                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Invoice Value (₹)</label>
-
-                <input type="text" id="edit_valgoods" class="w-full px-2.5 py-1.5 text-xs font-bold text-emerald-700 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-sky-500 focus:bg-white transition" />
 
               </div>
 
@@ -1322,6 +1314,7 @@
                 <input type="hidden" id="edit_validupto" />
                 <input type="hidden" id="edit_invno" />
                 <input type="hidden" id="edit_invdt" />
+                <input type="hidden" id="edit_valgoods" />
               </div>
 
               <div class="sm:col-span-2 rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs" id="ewbDetailsCardWeb">
@@ -4102,6 +4095,15 @@
       return formatValidDdMmYyyyWeb(data['ExpectedDeliveryDate'] ?? data['Expected Delivery Date'] ?? data['expected_delivery_date'] ?? '');
     }
 
+    function stripStateCodeSuffixWeb(value) {
+      if (value === null || value === undefined) return '';
+      const text = String(value).trim();
+      if (!text) return '';
+      const lower = text.toLowerCase();
+      if (lower === 'none' || lower === 'null' || lower === 'nan') return '';
+      return text.replace(/\s*-\s*\(\s*[A-Za-z]{2,3}\s*\)\s*$/, '').trim();
+    }
+
     function getBnfFieldValue(data, fieldKey) {
 
       if (!data) return '';
@@ -4132,13 +4134,13 @@
         case 'TransitDays':
           return computeTransitDaysFromGrAndEwbWeb(data);
         case 'Origen':
-          return data['Origen'] || data['orgrefcode'] || data['from'] || data['origin'] || '';
+          return stripStateCodeSuffixWeb(data['Origen'] || data['orgrefcode'] || data['from'] || data['origin'] || '');
         case 'Destination':
-          return data['Destination'] || data['destrefcode'] || data['to'] || data['destination'] || '';
+          return stripStateCodeSuffixWeb(data['Destination'] || data['destrefcode'] || data['to'] || data['destination'] || '');
         case 'PickupPoint':
-          return data['PickupPoint'] || data['pickup_point'] || data['pickuppoint'] || data['Origen'] || data['orgrefcode'] || data['from'] || data['origin'] || '';
+          return stripStateCodeSuffixWeb(data['PickupPoint'] || data['pickup_point'] || data['pickuppoint'] || data['Origen'] || data['orgrefcode'] || data['from'] || data['origin'] || '');
         case 'DeliveryPoint':
-          return data['DeliveryPoint'] || data['delivery_point'] || data['deliverypoint'] || data['Destination'] || data['destrefcode'] || data['to'] || data['destination'] || '';
+          return stripStateCodeSuffixWeb(data['DeliveryPoint'] || data['delivery_point'] || data['deliverypoint'] || data['Destination'] || data['destrefcode'] || data['to'] || data['destination'] || '');
         case 'Consignor':
           fieldKey = 'cngr *';
           break;
@@ -11860,8 +11862,6 @@
 
       { id: 'edit_pmark', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'pmark', label: 'Private Mark', required: false },
 
-      { id: 'edit_valgoods', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'valgoods', label: 'Declared Value', required: false },
-
       { id: 'edit_loading_date', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'Loading Start date *', label: 'Loading Date *', required: true },
 
       { id: 'edit_loading_time', tab: 'goods', tabLabel: 'Cargo Details', fieldKey: 'LoadingTime', label: 'Loading Time *', required: true },
@@ -11881,6 +11881,8 @@
       { id: 'edit_invno', tab: 'other', tabLabel: 'Other Details', fieldKey: 'invoiceno', label: 'Invoice No', required: false },
 
       { id: 'edit_invdt', tab: 'other', tabLabel: 'Other Details', fieldKey: 'invoiedt', label: 'Invoice Date', required: false },
+
+      { id: 'edit_valgoods', tab: 'other', tabLabel: 'Other Details', fieldKey: 'valgoods', label: 'Invoice Value', required: false },
 
       { id: 'edit_grtype', tab: 'other', tabLabel: 'Other Details', fieldKey: 'grtype(Don’t know)', label: 'GR Type', required: false },
 
@@ -12186,7 +12188,8 @@
         sanitizeEwbValidUptoOrListWeb(d['Valid Upto'] || d['ValidUpto'] || d['validupto'] || '')
       );
       const valGoodsList = splitValgoodsListWeb(d['valgoods'] || '');
-      const count = Math.max(ewbs.length, invNos.length, invDts.length, validUptos.length);
+      const baseCount = Math.max(ewbs.length, invNos.length, invDts.length, validUptos.length);
+      const count = baseCount > 0 ? baseCount : valGoodsList.length;
       if (count === 0) return [];
       const fallbackStatus = (rawMeta && rawMeta.status)
         ? String(rawMeta.status)
@@ -12367,15 +12370,17 @@
         const existingVal = String(d['valgoods'] || '').trim();
         const isManualVal = String(d['_valgoods_manual'] || '') === 'true';
         const computedTotal = computeItemsTotalValgoodsWeb(nonEmpty);
-        if (!isManualVal && computedTotal && (!hasFailedRow || !existingVal || options.forceValgoods)) {
-          d['valgoods'] = computedTotal;
+        const shouldClearSingle = Boolean(options.forceValgoods && !computedTotal && (!hasFailedRow || items.length <= 1));
+        if (!isManualVal && ((computedTotal && (!hasFailedRow || !existingVal || options.forceValgoods)) || shouldClearSingle)) {
+          const nextVal = computedTotal || '';
+          d['valgoods'] = nextVal;
           const vgEl = document.getElementById('edit_valgoods');
-          if (vgEl) vgEl.value = computedTotal;
+          if (vgEl) vgEl.value = nextVal;
           if (activeItem.ewaybill_enrichment) {
             const anyVgApi = nonEmpty.some(r => Array.isArray(r.updated_fields) && r.updated_fields.includes('invoice_value'));
             const aggSet = new Set(activeItem.ewaybill_enrichment.updated_fields || []);
-            if (anyVgApi && !hasFailedRow) aggSet.add('valgoods');
-            else if (!anyVgApi) aggSet.delete('valgoods');
+            if (computedTotal && anyVgApi && !hasFailedRow) aggSet.add('valgoods');
+            else if (!anyVgApi || !computedTotal) aggSet.delete('valgoods');
             activeItem.ewaybill_enrichment.updated_fields = [...aggSet];
           }
           if (typeof updateStep2FieldHighlightByIdWeb === 'function') {

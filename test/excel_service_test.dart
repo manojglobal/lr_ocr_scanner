@@ -366,5 +366,107 @@ void main() {
       expect(grDateCell.value.toString(), contains('2026-10-31'));
       expect(grDateCell.cellStyle?.numberFormat?.formatCode, 'dd-mm-yyyy');
     });
+
+    test('strips state-code suffix on Excel export for Origen, Destination, PickupPoint, DeliveryPoint only', () {
+      expect(ExcelService.stripStateCodeSuffix('BENGALURU-(KA)'), 'BENGALURU');
+      expect(ExcelService.stripStateCodeSuffix('MUMBAI-(MH)'), 'MUMBAI');
+      expect(ExcelService.stripStateCodeSuffix('DELHI-(DL)'), 'DELHI');
+      expect(ExcelService.stripStateCodeSuffix('PUNE - (MH)'), 'PUNE');
+      expect(ExcelService.stripStateCodeSuffix('KANAGALACKA'), 'KANAGALACKA');
+      expect(ExcelService.stripStateCodeSuffix('NAVI-MUMBAI-(MH)'), 'NAVI-MUMBAI');
+      expect(ExcelService.stripStateCodeSuffix('HARIDWAR-PLANT'), 'HARIDWAR-PLANT');
+      expect(ExcelService.stripStateCodeSuffix('TEPLA (TT)'), 'TEPLA (TT)');
+      expect(ExcelService.stripStateCodeSuffix('  DELHI - (DL) '), 'DELHI');
+      expect(ExcelService.stripStateCodeSuffix(''), '');
+      expect(ExcelService.stripStateCodeSuffix(null), '');
+
+      final now = DateTime(2026, 9, 29, 12, 0, 0);
+      final items = [
+        BatchItem(
+          id: 'loc-1',
+          imagePath: '/path/to/1.jpg',
+          fileName: '1.jpg',
+          status: BatchItemStatus.completed,
+          createdAt: now,
+          record: {
+            'grno': '29356',
+            'cngr': 'Unicharm India Pvt Ltd.',
+            'cnge': 'GLOBAL MARKETING-PUNJAB TT',
+            'freight': '0',
+            'orgrefcode': 'KANAGALACKA',
+            'destrefcode': 'BENGALURU-(KA)',
+            'PickupPoint': 'PUNE - (MH)',
+            'DeliveryPoint': 'MUMBAI-(MH)',
+          },
+        ),
+        BatchItem(
+          id: 'loc-2',
+          imagePath: '/path/to/2.jpg',
+          fileName: '2.jpg',
+          status: BatchItemStatus.completed,
+          createdAt: now,
+          record: {
+            'grno': '29357',
+            'cngr': 'Unicharm India Pvt Ltd.',
+            'cnge': 'GLOBAL MARKETING-PUNJAB TT',
+            'freight': '0',
+            'orgrefcode': 'DELHI-(DL)',
+            'destrefcode': 'NAVI-MUMBAI-(MH)',
+          },
+        ),
+        BatchItem(
+          id: 'loc-3',
+          imagePath: '/path/to/3.jpg',
+          fileName: '3.jpg',
+          status: BatchItemStatus.completed,
+          createdAt: now,
+          record: {
+            'grno': '29358',
+            'cngr': 'Unicharm India Pvt Ltd.',
+            'cnge': 'GLOBAL MARKETING-PUNJAB TT',
+            'freight': '0',
+            'orgrefcode': 'TEPLA (TT)',
+            'destrefcode': '',
+          },
+        ),
+      ];
+
+      final bytes = excelService.generateExcelBytes(
+        items: items,
+        schema: DocumentSchema.grBnf,
+      );
+      final decoded = Excel.decodeBytes(bytes);
+      final sheet = decoded.sheets['Sheet1']!;
+
+      // Headers remain intact (58 columns, exact spelling)
+      expect(sheet.maxColumns, 58);
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: 0)).value?.toString(), 'Origen');
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: 0)).value?.toString(), 'Destination');
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: 0)).value?.toString(), 'PickupPoint');
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: 0)).value?.toString(), 'DeliveryPoint');
+
+      // Row 1
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: 1)).value?.toString(), 'KANAGALACKA');
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: 1)).value?.toString(), 'BENGALURU');
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: 1)).value?.toString(), 'PUNE');
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: 1)).value?.toString(), 'MUMBAI');
+
+      // Row 2 (fallback PickupPoint/DeliveryPoint also stripped)
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: 2)).value?.toString(), 'DELHI');
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: 2)).value?.toString(), 'NAVI-MUMBAI');
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: 2)).value?.toString(), 'DELHI');
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: 2)).value?.toString(), 'NAVI-MUMBAI');
+
+      // Row 3 (non-hyphenated bracket preserved; empty safe)
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: 3)).value?.toString(), 'TEPLA (TT)');
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: 3)).value?.toString() ?? '', '');
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 10, rowIndex: 3)).value?.toString(), 'TEPLA (TT)');
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 11, rowIndex: 3)).value?.toString() ?? '', '');
+
+      // Internal BatchItem.record values remain completely unchanged
+      expect(items[0].record['destrefcode'], 'BENGALURU-(KA)');
+      expect(items[0].record['PickupPoint'], 'PUNE - (MH)');
+      expect(items[0].record['DeliveryPoint'], 'MUMBAI-(MH)');
+    });
   });
 }

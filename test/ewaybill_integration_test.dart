@@ -565,7 +565,7 @@ void main() {
         },
       );
 
-      await tester.binding.setSurfaceSize(const Size(400, 820));
+      await tester.binding.setSurfaceSize(const Size(500, 900));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       await tester.pumpWidget(
@@ -725,6 +725,163 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.descendant(of: find.byKey(const Key('ewb_row_0_fetch_btn')), matching: find.text('Blocked')), findsOneWidget);
       expect(failGemini.lookupCalls, equals(3));
+    });
+
+    testWidgets('Cargo Details removes duplicate Declared/Invoice Value while Other Details edits persist, reopen, and export', (tester) async {
+      final controller = await createController();
+      addTearDown(controller.dispose);
+
+      // OCR-only valgoods with no EWB number or API data still creates an editable row in Other Details
+      final fallbackOcrOnly = BatchItem.buildEwbItemsFallback(
+        const {'grno (*)': 'LR-OCR-ONLY', 'valgoods': '450000'},
+        null,
+      );
+      expect(fallbackOcrOnly.length, equals(1));
+      expect(fallbackOcrOnly.first['invoice_value'], equals('450000'));
+
+      final multiItem = BatchItem(
+        id: 'cargo-dedup-1',
+        imagePath: '/tmp/dedup.jpg',
+        fileName: 'dedup.jpg',
+        createdAt: DateTime(2026, 9, 29),
+        record: const {
+          'grno (*)': '29356',
+          'grdt *': '29-09-2026',
+          'Customer Name *': 'Global Marketing',
+          'orgrefcode': 'TADA',
+          'destrefcode': 'TEPLA',
+          'Vehicle No *': 'RJ32GE4379',
+          'Vehicle Type *': 'Market',
+          'Driver Name *': 'Raju',
+          'Mobile no   *': '9999999999',
+          'Liscense No *': 'DL1234',
+          'Valid Up to *': '01-01-2030',
+          'Loading Start date *': '29-09-2026',
+          'LoadingTime': '12:00',
+          'cngr *': 'Unicharm India Pvt Ltd.',
+          'cnge *': 'GLOBAL MARKETING-PUNJAB TT',
+          'goods': 'MIX GOODS',
+          'freight  *': '1200',
+          'ewaybillno': '102564716297, 142564716299',
+          'invoiceno': 'INV-1, INV-2',
+          'valgoods': '651591',
+        },
+        ewaybillEnrichment: const {
+          'status': 'partial_success',
+          'message': 'Partial',
+          'ewaybill_no': '102564716297, 142564716299',
+          'updated_fields': ['invoiceno', 'valgoods'],
+          'ewaybill_items': [
+            {
+              'index': 1,
+              'ewaybill_no': '102564716297',
+              'invoice_no': 'INV-1',
+              'invoice_date': '29-09-2026',
+              'valid_upto': '13-10-2026',
+              'invoice_value': '651591',
+              'status': 'success',
+              'message': 'Details fetched successfully',
+              'updated_fields': ['invoice_no', 'invoice_value'],
+            },
+            {
+              'index': 2,
+              'ewaybill_no': '142564716299',
+              'invoice_no': 'INV-2',
+              'invoice_date': '29-09-2026',
+              'valid_upto': '10-12-2026',
+              'invoice_value': '',
+              'status': 'not_found',
+              'message': 'E-Way Bill not found',
+              'updated_fields': [],
+            },
+          ],
+        },
+      );
+      controller.addItemDirectly(multiItem);
+
+      await tester.binding.setSurfaceSize(const Size(500, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(home: EditBiltyScreen(item: multiItem, controller: controller, initialTab: 2)),
+      );
+      await tester.pumpAndSettle();
+
+      // Cargo Details must NOT display Declared Value / Invoice Value
+      expect(find.text('Cargo, Packaging & Seal Details'), findsOneWidget);
+      expect(find.text('Declared Value (₹)'), findsNothing);
+      expect(find.text('Invoice Value (₹)'), findsNothing);
+      expect(find.byKey(const Key('row_loading_date_time')), findsOneWidget);
+
+      // Switch to Other Details -> expand both rows -> verify green border on API row & manual edit on failed row
+      await tester.ensureVisible(find.text('Other Details'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Other Details'));
+      await tester.pumpAndSettle();
+      await Scrollable.ensureVisible(tester.element(find.byKey(const Key('ewb_row_0_chevron'))), alignment: 0.5);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ewb_row_0_chevron')));
+      await tester.pumpAndSettle();
+      final row0ValField = tester.widget<TextField>(find.byKey(const Key('ewb_row_0_valgoods')));
+      expect(row0ValField.decoration?.enabledBorder?.borderSide.color, equals(const Color(0xFF10B981)));
+
+      await Scrollable.ensureVisible(tester.element(find.byKey(const Key('ewb_row_1_chevron'))), alignment: 0.5);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ewb_row_1_chevron')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('ewb_row_1_valgoods')), '261274');
+      await tester.pumpAndSettle();
+
+      // Switch to Cargo Details and back to Other Details -> value preserved
+      await tester.ensureVisible(find.text('Cargo Details'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cargo Details'));
+      await tester.pumpAndSettle();
+      expect(find.text('Declared Value (₹)'), findsNothing);
+      await tester.ensureVisible(find.text('Other Details'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Other Details'));
+      await tester.pumpAndSettle();
+      final row1ValField = tester.widget<TextField>(find.byKey(const Key('ewb_row_1_valgoods')));
+      expect(row1ValField.controller?.text, equals('261274'));
+
+      // Next: Master Data saves updated item into controller
+      await tester.tap(find.text('Next: Master Data'));
+      await tester.pumpAndSettle();
+
+      final savedItem = controller.items.firstWhere((e) => e.id == 'cargo-dedup-1');
+      expect(savedItem.record['valgoods'], equals('651591, 261274'));
+
+      // Reopen LR in a fresh EditBiltyScreen (from serialized local JSON) -> preserved manual Invoice Value in Other Details
+      final restoredItem = BatchItem.fromLocalJson(savedItem.toLocalJson());
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const Key('reopened_app'),
+          home: EditBiltyScreen(
+            key: const Key('reopened_edit'),
+            item: restoredItem,
+            controller: controller,
+            initialTab: 3,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (find.byKey(const Key('ewb_row_1_valgoods')).evaluate().isEmpty) {
+        await Scrollable.ensureVisible(tester.element(find.byKey(const Key('ewb_row_1_chevron'))), alignment: 0.5);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ewb_row_1_chevron')));
+        await tester.pumpAndSettle();
+      }
+      final reopenedRow1Val = tester.widget<TextField>(find.byKey(const Key('ewb_row_1_valgoods')));
+      expect(reopenedRow1Val.controller?.text, equals('261274'));
+
+      // Export 58-column Excel and inspect ValueOfGoods
+      final xlBytes = ExcelService().generateExcelBytes(items: [savedItem], schema: DocumentSchema.grBnf);
+      final decoded = xl.Excel.decodeBytes(xlBytes);
+      final sheet = decoded.sheets['Sheet1']!;
+      expect(sheet.maxColumns, equals(58));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 50, rowIndex: 0)).value?.toString(), equals('ValueOfGoods'));
+      expect(sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: 50, rowIndex: 1)).value?.toString(), equals('651591, 261274'));
     });
   });
 }

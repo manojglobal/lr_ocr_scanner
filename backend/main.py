@@ -1307,6 +1307,16 @@ def _calculate_transit_days(start_val, end_val) -> int | str:
     return ""
 
 
+def _strip_state_code_suffix(value: Any) -> str:
+    """Strip trailing hyphenated state-code suffix (e.g. '-(KA)', ' - (MH)') for Excel location export."""
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text or text.lower() in ("none", "null", "nan"):
+        return ""
+    return re.sub(r"\s*-\s*\(\s*[A-Za-z]{2,3}\s*\)\s*$", "", text).strip()
+
+
 def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = False) -> list:
     """
     Intelligently maps extracted OCR key-values into the target GR template columns.
@@ -1694,10 +1704,10 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
         "CustomerDepartment": dept,
         "Countername": counter_name,
         "TransitDays": transit_days,
-        "Origen": org,
-        "Destination": dest,
-        "PickupPoint": pickup_point,
-        "DeliveryPoint": delivery_point,
+        "Origen": _strip_state_code_suffix(org),
+        "Destination": _strip_state_code_suffix(dest),
+        "PickupPoint": _strip_state_code_suffix(pickup_point),
+        "DeliveryPoint": _strip_state_code_suffix(delivery_point),
         "Consignor": cngr,
         "ConsignorGST": cngrgst,
         "Consignee": cnge,
