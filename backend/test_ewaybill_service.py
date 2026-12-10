@@ -164,7 +164,7 @@ class TestEasyWayBillService(unittest.TestCase):
                         "response": [{"gstn": "27AAICB1234F1Z2", "role": 0, "name": "Box N Freight"}],
                     },
                 )
-            if path.endswith("/ewb/data"):
+            if path.endswith("/ewb/refreshEwb"):
                 self.assertEqual(request.headers.get("Authorization"), f"Bearer {final_jwt}")
                 self.assertEqual(request.url.params.get("ewbNo"), "181234567890")
                 self.assertEqual(request.url.params.get("gstin"), "27AAICB1234F1Z2")
@@ -189,11 +189,13 @@ class TestEasyWayBillService(unittest.TestCase):
         r1, r2 = asyncio.run(_run())
         self.assertTrue(r1["ok"])
         self.assertTrue(r2["ok"])
-        # Only 1 initlogin, 1 completelogin, 1 getbusiness across 2 EWB lookups
+        self.assertEqual(r1["data_source"], "live_nic")
+        self.assertFalse(r1["fallback_used"])
+        # Only 1 initlogin, 1 completelogin, 1 getbusiness across 2 EWB lookups; zero /ewb/data fallback calls
         paths = [c[1].split("/ezewb/v1")[-1] for c in calls]
         self.assertEqual(
             paths,
-            ["/auth/initlogin", "/auth/completelogin", "/org/getbusiness", "/ewb/data", "/ewb/data"],
+            ["/auth/initlogin", "/auth/completelogin", "/org/getbusiness", "/ewb/refreshEwb", "/ewb/refreshEwb"],
         )
         # Ensure raw qrCode/barcode blobs are stripped
         self.assertNotIn("qrCode", r1["ewb_data"])
@@ -219,7 +221,7 @@ class TestEasyWayBillService(unittest.TestCase):
                 return httpx.Response(200, json={"status": 1, "response": {"token": tok}})
             if path.endswith("/org/getbusiness"):
                 return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
-            if path.endswith("/ewb/data"):
+            if path.endswith("/ewb/refreshEwb"):
                 return httpx.Response(200, json={"status": 1, "response": _sample_ewb_response("181234567890")})
             return httpx.Response(404)
 
@@ -253,7 +255,7 @@ class TestEasyWayBillService(unittest.TestCase):
                 return httpx.Response(200, json={"status": 1, "response": {"token": jwt_v1 if login_round == 1 else jwt_v2}})
             if path.endswith("/org/getbusiness"):
                 return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
-            if path.endswith("/ewb/data"):
+            if path.endswith("/ewb/refreshEwb"):
                 auth_hdr = request.headers.get("Authorization", "")
                 ewb_tokens_seen.append(auth_hdr)
                 if jwt_v1 in auth_hdr:
@@ -286,7 +288,7 @@ class TestEasyWayBillService(unittest.TestCase):
                 return httpx.Response(200, json={"status": 1, "response": {"token": jwt_v2}})
             if path.endswith("/org/getbusiness"):
                 return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
-            if path.endswith("/ewb/data"):
+            if path.endswith("/ewb/refreshEwb"):
                 ewb_calls_always_401 += 1
                 return httpx.Response(401, json={"status": 0, "message": "Invalid authentication token"})
             return httpx.Response(404)
@@ -319,7 +321,7 @@ class TestEasyWayBillService(unittest.TestCase):
                 return httpx.Response(200, json={"status": 1, "response": {"token": jwt_tok}})
             if path.endswith("/org/getbusiness"):
                 return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
-            if path.endswith("/ewb/data"):
+            if path.endswith("/ewb/refreshEwb"):
                 return httpx.Response(200, json={"status": 1, "response": _sample_ewb_response(request.url.params["ewbNo"])})
             return httpx.Response(404)
 
@@ -418,6 +420,12 @@ class TestEasyWayBillService(unittest.TestCase):
             (httpx.Response(500, text="Internal Server Error"), "server_error"),
             (httpx.Response(403, json={"status": 0, "message": "Access denied"}), "access_denied"),
             (httpx.Response(429, json={"status": 0, "message": "Rate limit exceeded"}), "rate_limited"),
+            (httpx.Response(200, json={"status": 0, "message": "Rate limit", "errorList": [{"field": "658"}]}), "rate_limited"),
+            (httpx.Response(200, json={"status": 0, "message": "NIC down", "errorList": [{"field": "357"}]}), "nic_error"),
+            (httpx.Response(200, json={"status": 0, "message": "Cancelled", "errorList": [{"field": "343"}]}), "cancelled_ewb"),
+            (httpx.Response(200, json={"status": 0, "message": "Invalid", "errorList": [{"field": "301"}]}), "invalid_number"),
+            (httpx.Response(200, json={"status": 0, "message": "Invalid", "errorList": [{"field": "344"}]}), "invalid_number"),
+            (httpx.Response(200, json={"status": 0, "message": "Numeric", "errorList": [{"field": "395"}]}), "invalid_number"),
             (httpx.Response(200, json={"status": 0, "message": "No record found", "errorList": [{"field": "604"}]}), "not_found"),
             (httpx.Response(200, json={"status": 0, "message": "Unexpected gateway error"}), "server_error"),
             (httpx.Response(200, json={"status": 1, "response": _sample_ewb_response("999999999999")}), "server_error"),
@@ -433,7 +441,7 @@ class TestEasyWayBillService(unittest.TestCase):
                     return httpx.Response(200, json={"status": 1, "response": {"token": jwt_tok}})
                 if p.endswith("/org/getbusiness"):
                     return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
-                if p.endswith("/ewb/data"):
+                if p.endswith("/ewb/refreshEwb") or p.endswith("/ewb/data"):
                     return resp_to_send
                 return httpx.Response(404)
 
@@ -573,7 +581,7 @@ class TestEasyWayBillService(unittest.TestCase):
         self.assertNotIn("mismatch", easywaybill_service.STATUS_MESSAGES)
         self.assertNotIn("review_required", easywaybill_service.STATUS_MESSAGES)
 
-    def test_missing_or_multiple_ewaybill_numbers_skip_all_http_calls(self):
+    def test_missing_or_invalid_ewaybill_numbers_skip_all_http_calls(self):
         called = False
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -596,8 +604,8 @@ class TestEasyWayBillService(unittest.TestCase):
         self.assertEqual(meta_missing["status"], "missing_number")
         self.assertFalse(called)
 
-        _, meta_multi = asyncio.run(_run("181234567890, 181234567891"))
-        self.assertEqual(meta_multi["status"], "invalid_number")
+        _, meta_glued = asyncio.run(_run("102564716297142564716299"))
+        self.assertEqual(meta_glued["status"], "invalid_number")
         self.assertFalse(called)
 
         _, meta_short = asyncio.run(_run("1290685346"))
@@ -607,6 +615,196 @@ class TestEasyWayBillService(unittest.TestCase):
         _, meta_alpha = asyncio.run(_run("ABC-123"))
         self.assertEqual(meta_alpha["status"], "invalid_number")
         self.assertFalse(called)
+
+    def test_multi_ewb_prompt_normalization_and_idempotence(self):
+        self.assertIn("Consolidated E-Way Bill", main.MULTI_DOCUMENT_CONSIGNMENT_RULE)
+        self.assertIn("Item Details", main.MULTI_DOCUMENT_CONSIGNMENT_RULE)
+        self.assertEqual(
+            easywaybill_service.extract_ewaybill_numbers(
+                "102564716297, 142564716299, 172564716298, 102564716297, 1290685346"
+            ),
+            ["102564716297", "142564716299", "172564716298"],
+        )
+        # Never split glued 24-digit string into guessed 12-digit numbers
+        self.assertEqual(
+            easywaybill_service.extract_ewaybill_numbers("102564716297142564716299"),
+            [],
+        )
+
+        raw_doc = {
+            "grno": "LR-29356",
+            "grdt": "29-09-2026",
+            "ewaybillno": "102564716297, 142564716299, 172564716298",
+            "Valid Upto": "13-10-2026, 10-12-2026, 13-10-2026",
+            "invoiedt": "29-09-2026, 29-09-2026, 29-09-2026",
+        }
+        once = main.canonicalize_extracted_data(raw_doc)
+        twice = main.canonicalize_extracted_data(once)
+        self.assertEqual(once["ewaybillno"], "102564716297, 142564716299, 172564716298")
+        self.assertEqual(twice["ewaybillno"], "102564716297, 142564716299, 172564716298")
+        self.assertEqual(twice["Valid Upto"], "13-10-2026, 10-12-2026, 13-10-2026")
+        self.assertEqual(twice["invoiedt"], "29-09-2026, 29-09-2026, 29-09-2026")
+
+    def test_concurrent_multi_ewb_semaphore_limit_and_order_preservation(self):
+        final_jwt = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=4))
+        ewb_list = [
+            "102564716291",
+            "102564716292",
+            "102564716293",
+            "102564716294",
+            "102564716295",
+            "102564716296",
+        ]
+        in_flight = 0
+        max_concurrent = 0
+        auth_calls = []
+        cewb_called = False
+
+        async def async_handler(request: httpx.Request) -> httpx.Response:
+            nonlocal in_flight, max_concurrent, cewb_called
+            p = request.url.path
+            if "/cewb/" in p:
+                cewb_called = True
+            if p.endswith("/auth/initlogin"):
+                auth_calls.append("init")
+                return httpx.Response(200, json={"status": 1, "response": {"token": "init-t", "orgs": [{"orgId": "1"}]}})
+            if p.endswith("/auth/completelogin"):
+                auth_calls.append("complete")
+                return httpx.Response(200, json={"status": 1, "response": {"token": final_jwt}})
+            if p.endswith("/org/getbusiness"):
+                auth_calls.append("biz")
+                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
+            if p.endswith("/ewb/refreshEwb"):
+                in_flight += 1
+                max_concurrent = max(max_concurrent, in_flight)
+                try:
+                    ewb_no = request.url.params.get("ewbNo", "")
+                    idx = ewb_list.index(ewb_no)
+                    # Vary delays so completion finishes out of order
+                    await asyncio.sleep(0.03 * (6 - idx))
+                    return httpx.Response(
+                        200,
+                        json={
+                            "status": 1,
+                            "response": _sample_ewb_response(
+                                ewb_no,
+                                docNo=f"INV-{idx + 1}",
+                                docDate="29-09-2026",
+                                validUpto="13/10/2026 11:59:00 PM" if idx % 2 == 0 else "10/12/2026 11:59:00 PM",
+                                totalValue=100000.0 + idx,
+                                totInvValue=None,
+                            ),
+                        },
+                    )
+                finally:
+                    in_flight -= 1
+            return httpx.Response(404)
+
+        async def _run():
+            cfg = _make_config()
+            cfg = easywaybill_service.EasyWayBillConfig(
+                enabled=cfg.enabled,
+                base_url=cfg.base_url,
+                userid=cfg.userid,
+                password=cfg.password,
+                timeout_seconds=cfg.timeout_seconds,
+                refresh_margin_seconds=cfg.refresh_margin_seconds,
+                auth_cooldown_seconds=cfg.auth_cooldown_seconds,
+                max_auth_failures_before_cooldown=cfg.max_auth_failures_before_cooldown,
+                org_id_hint=cfg.org_id_hint,
+                gstin_hint=cfg.gstin_hint,
+                max_concurrent_requests=3,
+            )
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(async_handler)) as client:
+                return await easywaybill_service.enrich_ocr_result(
+                    {"grno": "LR-6", "grdt": "29-09-2026", "ewaybillno": ", ".join(ewb_list)},
+                    config=cfg,
+                    session_manager=mgr,
+                    client=client,
+                )
+
+        enriched, meta = asyncio.run(_run())
+        self.assertFalse(cewb_called)
+        self.assertEqual(len(auth_calls), 3)  # single login for all 6 EWBs
+        self.assertLessEqual(max_concurrent, 3)
+        self.assertGreaterEqual(max_concurrent, 2)
+        self.assertEqual(meta["status"], "success")
+        self.assertEqual([it["ewaybill_no"] for it in meta["ewaybill_items"]], ewb_list)
+        self.assertEqual([it["invoice_no"] for it in meta["ewaybill_items"]], [f"INV-{i}" for i in range(1, 7)])
+        self.assertEqual(
+            enriched["invoiceno"],
+            "INV-1, INV-2, INV-3, INV-4, INV-5, INV-6",
+        )
+        self.assertEqual(
+            enriched["Valid Upto"],
+            "13-10-2026, 10-12-2026, 13-10-2026, 10-12-2026, 13-10-2026, 10-12-2026",
+        )
+
+    def test_multi_ewb_partial_failure_isolation_and_decimal_valgoods_guard(self):
+        final_jwt = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=4))
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            p = request.url.path
+            if p.endswith("/auth/initlogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": "init-t", "orgs": [{"orgId": "1"}]}})
+            if p.endswith("/auth/completelogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": final_jwt}})
+            if p.endswith("/org/getbusiness"):
+                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
+            ewb_no = request.url.params.get("ewbNo", "")
+            if ewb_no == "102564716297":
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": 1,
+                        "response": _sample_ewb_response(
+                            ewb_no, docNo="15037I26-001007", docDate="29-09-2026",
+                            validUpto="13/10/2026 11:59:00 PM", totalValue=651591.0, totInvValue=None,
+                        ),
+                    },
+                )
+            if ewb_no == "142564716299":
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": 1,
+                        "response": _sample_ewb_response(
+                            ewb_no, docNo="15037I26-001006", docDate="29-09-2026",
+                            validUpto="10/12/2026 11:59:00 PM", totalValue=261274.0, totInvValue=None,
+                        ),
+                    },
+                )
+            if ewb_no == "172564716298":
+                return httpx.Response(200, json={"status": 0, "errorList": [{"field": "604"}], "message": "No record found"})
+            return httpx.Response(404)
+
+        async def _run_partial():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                return await easywaybill_service.enrich_ocr_result(
+                    {
+                        "grno": "LR-PARTIAL",
+                        "grdt": "29-09-2026",
+                        "valgoods": "1255714",
+                        "ewaybillno": "102564716297, 142564716299, 172564716298",
+                    },
+                    config=cfg,
+                    session_manager=mgr,
+                    client=client,
+                )
+
+        enriched, meta = asyncio.run(_run_partial())
+        self.assertEqual(meta["status"], "partial_success")
+        # 2 succeeded, 1 failed -> complete OCR valgoods MUST be preserved rather than replaced by partial sum
+        self.assertEqual(enriched["valgoods"], "1255714")
+        self.assertEqual(len(meta["ewaybill_items"]), 3)
+        self.assertEqual(meta["ewaybill_items"][0]["status"], "success")
+        self.assertEqual(meta["ewaybill_items"][1]["status"], "success")
+        self.assertEqual(meta["ewaybill_items"][2]["status"], "not_found")
+        self.assertEqual(enriched["Valid Upto"], "13-10-2026, 10-12-2026")
+        self.assertEqual(enriched["invoiedt"], "29-09-2026, 29-09-2026")
 
     def test_disabled_and_missing_credentials_return_safe_meta(self):
         async def _run_cases():
@@ -664,7 +862,7 @@ class TestEasyWayBillService(unittest.TestCase):
         with contextlib.redirect_stdout(buf):
             asyncio.run(_run())
         out = buf.getvalue()
-        self.assertIn("[EasyWayBill] Starting lookup for E-Way Bill No: 181234567890", out)
+        self.assertIn("[EasyWayBill] Starting lookup for 1 E-Way Bill(s): 181234567890", out)
         self.assertIn("Calling API 1: POST", out)
         self.assertIn("Calling API 4: GET", out)
         self.assertNotIn(secret_pwd, out)
@@ -821,6 +1019,94 @@ class TestEasyWayBillService(unittest.TestCase):
         self.assertEqual(row[idx["InvoieDate"]], "08-10-2026")
         self.assertEqual(float(row[idx["ValueOfGoods"]]), 118000.5)
 
+    def test_excel_workbook_multi_ewb_comma_separated_and_single_date_preservation(self):
+        from openpyxl import load_workbook
+
+        single_doc = {
+            "grno": "LR-SINGLE",
+            "grdt": "29-09-2026",
+            "Customer Name *": "Global Marketing",
+            "cngr *": "Unicharm India Pvt Ltd.",
+            "cnge *": "GLOBAL MARKETING-PUNJAB TT",
+            "Vehicle No *": "RJ32GE4379",
+            "freight  *": "2200",
+            "ewaybillno": "102564716297",
+            "ewaybilldt": "29-09-2026",
+            "Valid Upto": "13-10-2026",
+            "invoiceno": "15037I26-001007",
+            "invoiedt": "29-09-2026",
+            "valgoods": "651591",
+        }
+        multi_doc = {
+            "grno": "LR-MULTI",
+            "grdt": "29-09-2026",
+            "Customer Name *": "Global Marketing",
+            "cngr *": "Unicharm India Pvt Ltd.",
+            "cnge *": "GLOBAL MARKETING-PUNJAB TT",
+            "Vehicle No *": "RJ32GE4379",
+            "freight  *": "2200",
+            "ewaybillno": "102564716297, 142564716299, 172564716298",
+            "ewaybilldt": "29-09-2026",
+            "Valid Upto": "13-10-2026, 10-12-2026, 13-10-2026",
+            "invoiceno": "15037I26-001007, 15037I26-001006, 15037I26-001008",
+            "invoiedt": "29-09-2026, 29-09-2026, 29-09-2026",
+            "valgoods": "651591, 261274, 342849",
+            "ftl": "FTL",
+        }
+
+        wb, file_bytes, _, _ = main._build_workbook_for_docs(
+            [
+                main.SingleDocumentExport(filename="single.pdf", document_title="Single", data=single_doc),
+                main.SingleDocumentExport(filename="multi.pdf", document_title="Multi", data=multi_doc),
+            ],
+            format_type="gr_bnf_58",
+            include_audit_meta=False,
+        )
+        read_wb = load_workbook(BytesIO(file_bytes))
+        ws = read_wb.active
+        headers = [ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)]
+        self.assertEqual(len(headers), 58)
+        self.assertEqual(ws.max_row, 3)
+
+        col_idx = {h: i + 1 for i, h in enumerate(headers)}
+        # Single row preserves Excel datetime cell for single dates
+        single_vu = ws.cell(row=2, column=col_idx["ValidUpto"]).value
+        single_id = ws.cell(row=2, column=col_idx["InvoieDate"]).value
+        self.assertIsInstance(single_vu, datetime)
+        self.assertIsInstance(single_id, datetime)
+
+        # Multi row exports comma-separated strings preserving order & repeated dates
+        self.assertEqual(
+            ws.cell(row=3, column=col_idx["EwayBillNo"]).value,
+            "102564716297, 142564716299, 172564716298",
+        )
+        self.assertEqual(
+            ws.cell(row=3, column=col_idx["InvoiceNo"]).value,
+            "15037I26-001007, 15037I26-001006, 15037I26-001008",
+        )
+        self.assertEqual(
+            ws.cell(row=3, column=col_idx["ValidUpto"]).value,
+            "13-10-2026, 10-12-2026, 13-10-2026",
+        )
+        self.assertEqual(
+            ws.cell(row=3, column=col_idx["InvoieDate"]).value,
+            "29-09-2026, 29-09-2026, 29-09-2026",
+        )
+        self.assertEqual(float(ws.cell(row=2, column=col_idx["ValueOfGoods"]).value), 651591.0)
+        self.assertEqual(
+            ws.cell(row=3, column=col_idx["ValueOfGoods"]).value,
+            "651591, 261274, 342849",
+        )
+        # Thousands-grouped single value vs comma-separated multi-row values in canonicalize_extracted_data
+        self.assertEqual(main._format_valgoods_or_list("12,55,714.00"), "1255714.00")
+        self.assertEqual(main._format_valgoods_or_list("651591, 261274, 342849"), "651591, 261274, 342849")
+        # Actual .xlsx keeps header FTL and outputs F in cells below FTL (without changing internal data or ProductName)
+        self.assertEqual(headers[col_idx["FTL"] - 1], "FTL")
+        self.assertEqual(ws.cell(row=2, column=col_idx["FTL"]).value, "N")
+        self.assertEqual(ws.cell(row=3, column=col_idx["FTL"]).value, "F")
+        self.assertEqual(ws.cell(row=3, column=col_idx["ProductName"]).value, "Surface-FTL")
+        self.assertEqual(main.canonicalize_extracted_data({"ftl": "FTL"})["ftl"], "FTL")
+
     def test_web_html_dynamic_highlight_and_syntax(self):
         html_path = os.path.join(CURRENT_DIR, "static", "index.html")
         with open(html_path, "r", encoding="utf-8") as f:
@@ -830,17 +1116,29 @@ class TestEasyWayBillService(unittest.TestCase):
             'id="ewaybillStatusBox"',
             'id="ewaybillStatusText"',
             'id="ewaybillHighlightHint"',
+            'id="ewbDetailsCardWeb"',
             "Green border indicates information updated from E-Way Bill.",
             "ewb-field-highlight:not(.border-red-500)",
             "STEP2_INPUT_CONFIG",
             "fieldKey:",
             "/api/ewaybill/lookup",
+            "onEwbRowDatePickerChangeWeb",
+            "openHybridDatePickerWeb",
+            "ewb-clay-blocked",
+            "EWB_MAX_RETRY_ATTEMPTS_WEB = 3",
+            "ewb-spin",
+            "splitValgoodsListWeb",
         ):
             self.assertIn(marker, html)
 
-        # Refresh buttons are removed per UI requirement
+        # Refresh, +Add, row-delete buttons, and removed EWB table summary footer are absent per UI requirement
         self.assertNotIn('id="btnRefreshEwaybillWeb"', html)
         self.assertNotIn('id="btnRefreshEwaybillOtherWeb"', html)
+        self.assertNotIn('id="btnAddEwbRowWeb"', html)
+        self.assertNotIn("addEwbItemRowWeb", html)
+        self.assertNotIn("removeEwbItemRowWeb", html)
+        self.assertNotIn('id="ewbTableSummaryWeb"', html)
+        self.assertNotIn("records populated from API", html)
 
         # No separate frontend EWB allowlist and no removed mismatch/review_required statuses
         self.assertNotIn("EWB_FIELD_TO_WEB_ID", html)
@@ -855,6 +1153,692 @@ class TestEasyWayBillService(unittest.TestCase):
             wf.write("\n".join(scripts))
         chk = subprocess.run(["node", "--check", js_tmp], capture_output=True, text=True)
         self.assertEqual(chk.returncode, 0, chk.stderr)
+
+        # Runtime check in Node VM: 3-try Retry/Fetch block + no error loops + separated valgoods
+        ewb_start = html.index("const EWB_STATUS_META_WEB =")
+        fetch_start = html.index("async function fetchSingleEwbRowWeb", ewb_start)
+        body_start = html.index("{", fetch_start)
+        depth = 0
+        fetch_end = body_start
+        for i in range(body_start, len(html)):
+            if html[i] == "{":
+                depth += 1
+            elif html[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    fetch_end = i + 1
+                    break
+        slice_js = html[ewb_start:fetch_end]
+        vm_runner = os.path.join(self._tmp_dir.name, "web_ewb_vm_test.js")
+        with open(vm_runner, "w", encoding="utf-8") as rf:
+            rf.write(
+                """
+const assert = require('assert');
+const vm = require('vm');
+let fetchCalls = 0;
+let rendered = [];
+const ctx = {
+  console, setTimeout, clearTimeout,
+  window: {},
+  navigator: { onLine: true },
+  document: { getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] },
+  requestAnimationFrame: (cb) => setTimeout(cb, 0),
+  escapeHtmlStr: (s) => String(s ?? ''),
+  normalizeFieldTokenWeb: (s) => String(s ?? '').trim().toLowerCase(),
+  formatDdMmYyyyWeb: (s) => String(s ?? ''),
+  formatEwbValidUptoWeb: (s) => String(s ?? ''),
+  sanitizeEwbValidUptoWeb: (s) => String(s ?? ''),
+  renderEwaybillStatusWeb: () => {},
+  syncEwbStateAndSaveDebouncedWeb: () => {},
+  setFieldValueAndRefresh: () => {},
+  updateModalUiFromItem: () => {},
+  showToast: () => {},
+  currentUser: null,
+  verifiedBatch: [],
+  currentEditTab: 'other',
+  populateEditForm: () => {},
+  switchTab: () => {},
+  syncEditFormToActiveItem: () => {
+    ctx.activeItem.ewaybill_enrichment.ewaybill_items =
+      ctx.activeItem.ewaybill_enrichment.ewaybill_items.map((r) => ({ ...r }));
+  },
+  applyEwbLookupMetadataWeb: () => {},
+  saveUserBatches: () => {},
+  saveCurrentBatch: async () => {},
+  fetch: async () => {
+    fetchCalls += 1;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        status: 1,
+        data: {},
+        ewaybill_enrichment: {
+          status: 'not_found',
+          ewaybill_items: [{ ewb_no: '731674153876', status: 'not_found', message: 'E-Way Bill not found' }]
+        }
+      })
+    };
+  },
+  activeItem: {
+    id: 'item-1',
+    data: { ewaybillno: '731674153876' },
+    ewaybill_enrichment: {
+      ewaybill_items: [{ ewb_no: '731674153876', status: 'not_found', message: 'E-Way Bill not found' }]
+    }
+  }
+};
+ctx.verifiedBatch = [ctx.activeItem];
+vm.createContext(ctx);
+vm.runInContext(
+  """
+                + repr(slice_js)
+                + """ + "\\nthis._fetch = fetchSingleEwbRowWeb; this._renderStatus = renderEwbRowStatusInnerHtmlWeb; this._mode = getEwbRowActionModeWeb; this._calcVal = computeItemsTotalValgoodsWeb; this._onInput = onEwbRowFieldInputWeb;",
+  ctx
+);
+ctx.renderEwbItemsTableWeb = () => {
+  const r = ctx.activeItem.ewaybill_enrichment.ewaybill_items[0];
+  rendered.push(ctx._renderStatus(r, 0, false));
+};
+(async () => {
+  assert.strictEqual(
+    ctx._calcVal([
+      { ewaybill_no: '102564716297', invoice_value: '651591' },
+      { ewaybill_no: '142564716299', invoice_value: '261274' },
+      { ewaybill_no: '172564716298', invoice_value: '342849' }
+    ]),
+    '651591, 261274, 342849'
+  );
+  await ctx._fetch(0);
+  assert.strictEqual(fetchCalls, 1);
+  assert.strictEqual(ctx._mode(ctx.activeItem.ewaybill_enrichment.ewaybill_items[0], false), 'retry');
+  await ctx._fetch(0);
+  assert.strictEqual(fetchCalls, 2);
+  await ctx._fetch(0);
+  assert.strictEqual(fetchCalls, 3);
+  assert.strictEqual(ctx._mode(ctx.activeItem.ewaybill_enrichment.ewaybill_items[0], false), 'blocked');
+  assert.ok(rendered[rendered.length - 1].includes('data-ewb-action="blocked"'));
+  assert.ok(rendered[rendered.length - 1].includes('Blocked after 3 tries'));
+  // 4th attempt must be blocked without making any network call
+  await ctx._fetch(0);
+  assert.strictEqual(fetchCalls, 3);
+  // Editing back to the same blocked EWB keeps Fetch blocked too
+  ctx.isPopulatingEditFormWeb = false;
+  ctx._onInput(0, 'ewaybill_no', { value: '731674153876', classList: { add: () => {}, remove: () => {} } });
+  assert.strictEqual(ctx._mode(ctx.activeItem.ewaybill_enrichment.ewaybill_items[0], false), 'blocked');
+  await ctx._fetch(0);
+  assert.strictEqual(fetchCalls, 3);
+  // Changing to a new EWB unlocks Fetch cleanly
+  ctx._onInput(0, 'ewaybill_no', { value: '142564716299', classList: { add: () => {}, remove: () => {} } });
+  assert.strictEqual(ctx._mode(ctx.activeItem.ewaybill_enrichment.ewaybill_items[0], false), 'fetch');
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+            )
+        vm_chk = subprocess.run(["node", vm_runner], capture_output=True, text=True)
+        self.assertEqual(vm_chk.returncode, 0, vm_chk.stderr + vm_chk.stdout)
+
+    def test_primary_and_conditional_fallback_matrix(self):
+        final_jwt = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=4))
+
+        # 1) Primary /ewb/refreshEwb succeeds -> zero /ewb/data calls
+        called_paths_1 = []
+
+        def h_primary_ok(req: httpx.Request) -> httpx.Response:
+            called_paths_1.append(req.url.path)
+            if req.url.path.endswith("/auth/initlogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "1"}]}})
+            if req.url.path.endswith("/auth/completelogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": final_jwt}})
+            if req.url.path.endswith("/org/getbusiness"):
+                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
+            if req.url.path.endswith("/ewb/refreshEwb"):
+                return httpx.Response(200, json={"status": 1, "response": _sample_ewb_response("142564716299")})
+            return httpx.Response(404)
+
+        async def _run_1():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h_primary_ok)) as c:
+                return await easywaybill_service.fetch_ewaybill_details("142564716299", config=cfg, session_manager=mgr, client=c)
+
+        r_ok = asyncio.run(_run_1())
+        self.assertTrue(r_ok["ok"])
+        self.assertEqual(r_ok["data_source"], "live_nic")
+        self.assertFalse(r_ok["fallback_used"])
+        self.assertFalse(any(p.endswith("/ewb/data") for p in called_paths_1))
+
+        # 2) Primary returns NIC error 357 -> fallback /ewb/data executes once -> cached_db
+        called_paths_2 = []
+
+        def h_fallback_ok(req: httpx.Request) -> httpx.Response:
+            called_paths_2.append(req.url.path)
+            if req.url.path.endswith("/auth/initlogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "1"}]}})
+            if req.url.path.endswith("/auth/completelogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": final_jwt}})
+            if req.url.path.endswith("/org/getbusiness"):
+                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
+            if req.url.path.endswith("/ewb/refreshEwb"):
+                return httpx.Response(200, json={"status": 0, "errorList": [{"field": "357"}], "message": "Could not retrieve eway bill details"})
+            if req.url.path.endswith("/ewb/data"):
+                return httpx.Response(200, json={"status": 1, "response": _sample_ewb_response("142564716299")})
+            return httpx.Response(404)
+
+        async def _run_2():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h_fallback_ok)) as c:
+                return await easywaybill_service.fetch_ewaybill_details("142564716299", config=cfg, session_manager=mgr, client=c)
+
+        r_fb = asyncio.run(_run_2())
+        self.assertTrue(r_fb["ok"])
+        self.assertEqual(r_fb["data_source"], "cached_db")
+        self.assertTrue(r_fb["fallback_used"])
+        self.assertEqual(sum(1 for p in called_paths_2 if p.endswith("/ewb/refreshEwb")), 1)
+        self.assertEqual(sum(1 for p in called_paths_2 if p.endswith("/ewb/data")), 1)
+
+        # 3) Non-fallback failures (343 cancelled, 429 Retry-After, 301 invalid, 238 auth) NEVER call /ewb/data
+        for resp_obj, expected_st in [
+            (httpx.Response(200, json={"status": 0, "errorList": [{"field": "343"}], "message": "This e-way bill is cancelled"}), "cancelled_ewb"),
+            (httpx.Response(429, headers={"Retry-After": "45"}, json={"status": 0, "message": "Too many requests"}), "rate_limited"),
+            (httpx.Response(200, json={"status": 0, "errorList": [{"field": "301"}], "message": "Invalid eway bill number"}), "invalid_number"),
+        ]:
+            paths_no_fb = []
+
+            def h_no_fb(req: httpx.Request, target_resp=resp_obj) -> httpx.Response:
+                paths_no_fb.append(req.url.path)
+                if req.url.path.endswith("/auth/initlogin"):
+                    return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "1"}]}})
+                if req.url.path.endswith("/auth/completelogin"):
+                    return httpx.Response(200, json={"status": 1, "response": {"token": final_jwt}})
+                if req.url.path.endswith("/org/getbusiness"):
+                    return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
+                if req.url.path.endswith("/ewb/refreshEwb"):
+                    return target_resp
+                return httpx.Response(200, json={"status": 1, "response": _sample_ewb_response("142564716299")})
+
+            async def _run_no_fb():
+                cfg = _make_config()
+                mgr = self._new_mgr()
+                async with httpx.AsyncClient(transport=httpx.MockTransport(h_no_fb)) as c:
+                    return await easywaybill_service.fetch_ewaybill_details("142564716299", config=cfg, session_manager=mgr, client=c)
+
+            res_no_fb = asyncio.run(_run_no_fb())
+            self.assertFalse(res_no_fb["ok"])
+            self.assertEqual(res_no_fb["status"], expected_st)
+            self.assertFalse(any(p.endswith("/ewb/data") for p in paths_no_fb))
+            if expected_st == "rate_limited":
+                self.assertEqual(res_no_fb["retry_after_seconds"], 45)
+
+        # 4) Token error 238 renews once and retries primary /ewb/refreshEwb
+        jwt_renewed = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=5))
+        ewb_238_attempts = 0
+
+        def h_238(req: httpx.Request) -> httpx.Response:
+            nonlocal ewb_238_attempts
+            if req.url.path.endswith("/auth/initlogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "1"}]}})
+            if req.url.path.endswith("/auth/completelogin"):
+                tok = final_jwt if ewb_238_attempts == 0 else jwt_renewed
+                return httpx.Response(200, json={"status": 1, "response": {"token": tok}})
+            if req.url.path.endswith("/org/getbusiness"):
+                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
+            if req.url.path.endswith("/ewb/refreshEwb"):
+                ewb_238_attempts += 1
+                if ewb_238_attempts == 1:
+                    return httpx.Response(200, json={"status": 0, "errorList": [{"field": "238"}], "message": "Invalid auth token"})
+                return httpx.Response(200, json={"status": 1, "response": _sample_ewb_response("142564716299")})
+            return httpx.Response(404)
+
+        async def _run_238():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h_238)) as c:
+                return await easywaybill_service.fetch_ewaybill_details("142564716299", config=cfg, session_manager=mgr, client=c)
+
+        res_238 = asyncio.run(_run_238())
+        self.assertTrue(res_238["ok"])
+        self.assertEqual(ewb_238_attempts, 2)
+
+    def test_ocr_preservation_verification_and_expired_cancelled_status(self):
+        final_jwt = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=4))
+
+        def h_scenarios(req: httpx.Request) -> httpx.Response:
+            if req.url.path.endswith("/auth/initlogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "1"}]}})
+            if req.url.path.endswith("/auth/completelogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": final_jwt}})
+            if req.url.path.endswith("/org/getbusiness"):
+                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
+            if req.url.path.endswith("/ewb/refreshEwb"):
+                ewb_no = req.url.params.get("ewbNo", "")
+                if ewb_no == "111111111111":
+                    # Expired + shipToTradeName + ewayBillDate fallback
+                    resp = _sample_ewb_response(ewb_no, docNo="INV-101", docDate="29-09-2026", validUpto="29/09/2026 11:59:00 PM", totInvValue=5000.0)
+                    resp.pop("ewbDate", None)
+                    resp["ewayBillDate"] = "28/09/2026 10:00:00 AM"
+                    resp["toTrdName"] = ""
+                    resp["shipToTradeName"] = "SHIP TO PARTY PVT LTD"
+                    return httpx.Response(200, json={"status": 1, "response": resp})
+                if ewb_no == "222222222222":
+                    # Cancelled doc (status="CANCEL"), should still preserve API fields and show warning without calling /ewb/data
+                    resp = _sample_ewb_response(ewb_no, docNo="", docDate="01-10-2026", validUpto="20/12/2099 11:59:00 PM", totInvValue=7500.0)
+                    resp["status"] = "CANCEL"
+                    return httpx.Response(200, json={"status": 1, "response": resp})
+                if ewb_no in ("333333333333", "444444444444"):
+                    return httpx.Response(200, json={"status": 0, "errorList": [{"field": "357"}], "message": "Could not retrieve eway bill details"})
+            if req.url.path.endswith("/ewb/data"):
+                return httpx.Response(200, json={"status": 0, "message": "No data found"})
+            return httpx.Response(404)
+
+        # Case A: Both APIs fail for 2 EWBs -> preserve aligned OCR invoice rows, NEVER copy combined valgoods to rows
+        async def _run_fail_preserve():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h_scenarios)) as c:
+                return await easywaybill_service.enrich_ocr_result(
+                    {
+                        "ewaybillno": "333333333333, 444444444444",
+                        "invoiceno": "OCR-INV-1, OCR-INV-2",
+                        "invoiedt": "27-09-2026, 28-09-2026",
+                        "Valid Upto": "29-09-2026, 30-09-2026",
+                        "valgoods": "2100451.00",
+                    },
+                    config=cfg,
+                    session_manager=mgr,
+                    client=c,
+                )
+
+        enr_fail, meta_fail = asyncio.run(_run_fail_preserve())
+        self.assertEqual(enr_fail["valgoods"], "2100451.00")
+        self.assertEqual(enr_fail["invoiceno"], "OCR-INV-1, OCR-INV-2")
+        self.assertEqual(meta_fail["status"], "server_error")
+        self.assertEqual(meta_fail["ewaybill_items"][0]["invoice_no"], "OCR-INV-1")
+        self.assertEqual(meta_fail["ewaybill_items"][1]["invoice_no"], "OCR-INV-2")
+        self.assertEqual(meta_fail["ewaybill_items"][0]["invoice_date"], "27-09-2026")
+        self.assertEqual(meta_fail["ewaybill_items"][0]["invoice_value"], "")
+        self.assertEqual(meta_fail["ewaybill_items"][1]["invoice_value"], "")
+        self.assertEqual(meta_fail["ewaybill_items"][0]["updated_fields"], [])
+
+        # Case B: Expired single EWB + shipToTradeName + ewayBillDate + Invoice verification (match vs mismatch)
+        async def _run_expired():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h_scenarios)) as c:
+                return await easywaybill_service.enrich_ocr_result(
+                    {
+                        "ewaybillno": "111111111111",
+                        "invoiceno": "INV-101",
+                        "invoiedt": "29-09-2026",
+                        "valgoods": "4900",
+                    },
+                    config=cfg,
+                    session_manager=mgr,
+                    client=c,
+                )
+
+        enr_exp, meta_exp = asyncio.run(_run_expired())
+        self.assertEqual(enr_exp["cnge *"], "SHIP TO PARTY PVT LTD")
+        self.assertEqual(enr_exp["ewaybilldt"], "28-09-2026")
+        self.assertEqual(enr_exp["valgoods"], "5000")
+        row0 = meta_exp["ewaybill_items"][0]
+        self.assertTrue(row0["is_expired"])
+        self.assertEqual(row0["message"], "This E-Way Bill has expired.")
+        self.assertEqual(row0["verification"]["invoice_no"], "verified")
+        self.assertEqual(row0["verification"]["invoice_date"], "verified")
+        self.assertEqual(row0["verification"]["invoice_value"], "mismatch_updated")
+        self.assertEqual(row0["ocr_field_values"]["invoice_value"], "4900")
+        self.assertIn("This E-Way Bill has expired.", meta_exp["message"])
+
+        # Case C: Cancelled EWB (status="CANCEL") preserves OCR missing docNo (ocr_preserved) without green border on invoice_no
+        async def _run_cancelled():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h_scenarios)) as c:
+                return await easywaybill_service.enrich_ocr_result(
+                    {
+                        "ewaybillno": "222222222222",
+                        "invoiceno": "OCR-KEEP-ME",
+                        "invoiedt": "",
+                        "valgoods": "",
+                    },
+                    config=cfg,
+                    session_manager=mgr,
+                    client=c,
+                )
+
+        enr_can, meta_can = asyncio.run(_run_cancelled())
+        row_can = meta_can["ewaybill_items"][0]
+        self.assertTrue(row_can["is_cancelled"])
+        self.assertEqual(row_can["message"], "This E-Way Bill is cancelled.")
+        self.assertEqual(row_can["invoice_no"], "OCR-KEEP-ME")
+        self.assertNotIn("invoice_no", row_can["updated_fields"])
+        self.assertNotIn("invoiceno", meta_can["updated_fields"])
+        self.assertEqual(enr_can["invoiceno"], "OCR-KEEP-ME")
+        self.assertEqual(row_can["verification"]["invoice_no"], "ocr_preserved")
+        self.assertEqual(row_can["verification"]["invoice_date"], "auto_filled")
+        self.assertEqual(row_can["verification"]["invoice_value"], "auto_filled")
+        self.assertIn("This E-Way Bill is cancelled.", meta_can["message"])
+
+        # Case D: Uncertain multi-EWB OCR invoice association -> verification_unavailable
+        async def _run_uncertain():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h_scenarios)) as c:
+                return await easywaybill_service.enrich_ocr_result(
+                    {
+                        "ewaybillno": "111111111111, 222222222222",
+                        "invoiceno": "ONLY-ONE-INV",
+                        "invoiedt": "29-09-2026",
+                        "valgoods": "12500",
+                    },
+                    config=cfg,
+                    session_manager=mgr,
+                    client=c,
+                )
+
+        _, meta_unc = asyncio.run(_run_uncertain())
+        self.assertEqual(meta_unc["ewaybill_items"][0]["verification"]["invoice_no"], "verification_unavailable")
+        self.assertEqual(meta_unc["ewaybill_items"][0]["verification"]["invoice_date"], "verification_unavailable")
+        self.assertEqual(meta_unc["ewaybill_items"][0]["verification"]["invoice_value"], "verification_unavailable")
+
+    def test_configurable_concurrency_6_and_semaphore_release_on_failure(self):
+        final_jwt = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=4))
+        ewb_list = [f"10256471629{i}" for i in range(1, 7)]
+        in_flight = 0
+        max_seen = 0
+
+        async def h_six(req: httpx.Request) -> httpx.Response:
+            nonlocal in_flight, max_seen
+            p = req.url.path
+            if p.endswith("/auth/initlogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "1"}]}})
+            if p.endswith("/auth/completelogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": final_jwt}})
+            if p.endswith("/org/getbusiness"):
+                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
+            if p.endswith("/ewb/refreshEwb"):
+                in_flight += 1
+                max_seen = max(max_seen, in_flight)
+                try:
+                    await asyncio.sleep(0.03)
+                    ewb_no = req.url.params.get("ewbNo", "")
+                    if ewb_no.endswith("3"):
+                        return httpx.Response(500, text="err")
+                    return httpx.Response(200, json={"status": 1, "response": _sample_ewb_response(ewb_no)})
+                finally:
+                    in_flight -= 1
+            if p.endswith("/ewb/data"):
+                in_flight += 1
+                max_seen = max(max_seen, in_flight)
+                try:
+                    return httpx.Response(500, text="fb-err")
+                finally:
+                    in_flight -= 1
+            return httpx.Response(404)
+
+        async def _run():
+            cfg = easywaybill_service.EasyWayBillConfig(
+                enabled=True,
+                base_url="https://api.easywaybill.in/ezewb/v1",
+                userid="u",
+                password="p",
+                timeout_seconds=5.0,
+                refresh_margin_seconds=300,
+                auth_cooldown_seconds=30,
+                max_concurrent_requests=6,
+            )
+            mgr = self._new_mgr()
+            sem = asyncio.Semaphore(6)
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h_six)) as c:
+                return await easywaybill_service.enrich_ocr_result(
+                    {"ewaybillno": ", ".join(ewb_list)},
+                    config=cfg,
+                    session_manager=mgr,
+                    client=c,
+                    semaphore=sem,
+                ), sem
+
+        (enriched, meta), sem = asyncio.run(_run())
+        self.assertEqual(max_seen, 6)
+        self.assertEqual(sem._value, 6)
+        self.assertEqual(easywaybill_service.load_ewaybill_config().max_concurrent_requests, 6)
+        self.assertEqual([it["ewaybill_no"] for it in meta["ewaybill_items"]], ewb_list)
+        self.assertEqual(meta["status"], "partial_success")
+
+    def test_type3_lr_bilty_ewaybill_prompts_extraction_and_manual_fallback(self):
+        # All prompts include/pair with Type 3 rules without conflicting "page-only" text
+        self.assertIn("Type 3", main.MULTI_DOCUMENT_CONSIGNMENT_RULE)
+        self.assertIn("NO-GUESSING RULE", main.MULTI_DOCUMENT_CONSIGNMENT_RULE)
+        self.assertIn("stamps", main.MULTI_DOCUMENT_CONSIGNMENT_RULE)
+        for prompt_text in (
+            main.DEFAULT_HANDWRITTEN_OCR_PROMPT,
+            main.DEFAULT_UNICHARM_OCR_PROMPT,
+            main.DEFAULT_PATANJALI_OCR_PROMPT,
+            main.DEFAULT_HIMALAYA_OCR_PROMPT,
+            main.DEFAULT_GOLD_PLUS_OCR_PROMPT,
+        ):
+            self.assertTrue(
+                ("bilty" in prompt_text.lower()) or ("lr" in prompt_text.lower()),
+                "Prompt must allow E-Way Bill extraction from LR/Bilty",
+            )
+        self.assertNotIn("from E-Way Bill page(s) (single", main.DEFAULT_UNICHARM_OCR_PROMPT)
+        self.assertNotIn("printed under 'Eway Bill No' (single", main.DEFAULT_PATANJALI_OCR_PROMPT)
+
+        # Handwritten/incomplete/stamp-obscured (like 33119.pdf: 21228044 + obscured last 4 digits)
+        self.assertEqual(easywaybill_service.extract_ewaybill_numbers("21228044"), [])
+        self.assertEqual(easywaybill_service.extract_ewaybill_numbers("21228044XXXX"), [])
+        self.assertEqual(easywaybill_service.extract_ewaybill_numbers("E-way Bill No. 21228044"), [])
+        canon_incomplete = main.canonicalize_extracted_data({
+            "grno": "33119",
+            "grdt": "04-09-2026",
+            "Customer Name *": "HIMALAYA WELLNESS COMPANY",
+            "invoiceno": "SM 2627/0811",
+            "invoiedt": "04-09-2026",
+            "valgoods": "1577070.00",
+            "ewaybillno": "21228044XXXX",
+        })
+        self.assertEqual(canon_incomplete["ewaybillno"], "")
+        self.assertEqual(canon_incomplete["invoiceno"], "SM 2627/0811")
+        self.assertEqual(canon_incomplete["valgoods"], "1577070.00")
+
+        # Prefixed/handwritten/printed on LR, multiple separators, and LR+page duplicates
+        self.assertEqual(
+            easywaybill_service.extract_ewaybill_numbers("E-way Bill No. 102564021724"),
+            ["102564021724"],
+        )
+        self.assertEqual(
+            easywaybill_service.extract_ewaybill_numbers("1025 6402 1724"),
+            ["102564021724"],
+        )
+        self.assertEqual(
+            easywaybill_service.extract_ewaybill_numbers("102564716297 / 142564716299, 102564716297"),
+            ["102564716297", "142564716299"],
+        )
+
+        # LR with no separate EWB page triggers /ewb/refreshEwb -> fallback /ewb/data cleanly
+        final_jwt = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=4))
+        paths_seen = []
+
+        def h_lr_only(req: httpx.Request) -> httpx.Response:
+            paths_seen.append(req.url.path)
+            if req.url.path.endswith("/auth/initlogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "1"}]}})
+            if req.url.path.endswith("/auth/completelogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": final_jwt}})
+            if req.url.path.endswith("/org/getbusiness"):
+                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
+            if req.url.path.endswith("/ewb/refreshEwb"):
+                return httpx.Response(200, json={"status": 1, "response": _sample_ewb_response(req.url.params["ewbNo"])})
+            return httpx.Response(404)
+
+        async def _run_lr_only():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h_lr_only)) as c:
+                return await easywaybill_service.enrich_ocr_result(
+                    main.canonicalize_extracted_data({
+                        "grno": "LR-ONLY",
+                        "grdt": "29-09-2026",
+                        "ewaybillno": "EWB No: 102564021724, 102564021724",
+                    }),
+                    config=cfg,
+                    session_manager=mgr,
+                    client=c,
+                )
+
+        enr_lr, meta_lr = asyncio.run(_run_lr_only())
+        self.assertEqual(meta_lr["status"], "success")
+        self.assertEqual(enr_lr["ewaybillno"], "102564021724")
+        self.assertEqual(len(meta_lr["ewaybill_items"]), 1)
+        self.assertEqual(sum(1 for p in paths_seen if p.endswith("/ewb/refreshEwb")), 1)
+        self.assertFalse(any(p.endswith("/ewb/data") for p in paths_seen))
+
+    def test_type4_invoice_details_table_and_all_four_cases(self):
+        # All 4 E-Way Bill extraction cases must coexist without contradiction in common & customer prompts
+        for marker in ("Type 1", "Type 2", "Type 3", "Type 4", "INVOICE DETAILS", "total / summary row"):
+            self.assertIn(marker, main.MULTI_DOCUMENT_CONSIGNMENT_RULE)
+        for prompt_text in (
+            main.DEFAULT_HANDWRITTEN_OCR_PROMPT,
+            main.DEFAULT_PATANJALI_OCR_PROMPT,
+            main.DEFAULT_UNICHARM_OCR_PROMPT,
+            main.DEFAULT_HIMALAYA_OCR_PROMPT,
+            main.DEFAULT_GOLD_PLUS_OCR_PROMPT,
+        ):
+            self.assertIn("Type 1/2/3/4", prompt_text)
+
+        final_jwt = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=4))
+
+        def h_tbl(req: httpx.Request) -> httpx.Response:
+            p = req.url.path
+            if p.endswith("/auth/initlogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": "I", "orgs": [{"orgId": "1"}]}})
+            if p.endswith("/auth/completelogin"):
+                return httpx.Response(200, json={"status": 1, "response": {"token": final_jwt}})
+            if p.endswith("/org/getbusiness"):
+                return httpx.Response(200, json={"status": 1, "response": [{"gstn": "27AAICB1234F1Z2"}]})
+            if p.endswith("/ewb/refreshEwb"):
+                ewb_no = req.url.params.get("ewbNo", "")
+                if ewb_no == "851750165914":
+                    return httpx.Response(
+                        200,
+                        json={
+                            "status": 1,
+                            "response": _sample_ewb_response(
+                                "851750165914",
+                                docNo="8604510293",
+                                docDate="06-10-2026",
+                                validUpto="20/12/2099 11:59:00 PM",
+                                totInvValue=725944.0,
+                                fromTrdName="PATANJALI FOODS LTD BIHAR",
+                                toTrdName="VIJAY ENTERPRISES",
+                            ),
+                        },
+                    )
+                if ewb_no == "851750165915":
+                    return httpx.Response(
+                        200,
+                        json={
+                            "status": 1,
+                            "response": _sample_ewb_response(
+                                "851750165915",
+                                docNo="8604510294",
+                                docDate="06-10-2026",
+                                validUpto="20/12/2099 11:59:00 PM",
+                                totInvValue=500000.0,
+                                fromTrdName="PATANJALI FOODS LTD BIHAR",
+                                toTrdName="VIJAY ENTERPRISES",
+                            ),
+                        },
+                    )
+                if ewb_no == "851750165999":
+                    return httpx.Response(200, json={"status": 0, "errorList": [{"field": "357"}], "message": "Could not retrieve eway bill details"})
+            if p.endswith("/ewb/data"):
+                return httpx.Response(200, json={"status": 0, "message": "No data found"})
+            return httpx.Response(404)
+
+        # Case 1: Patanjali INVOICE DETAILS table with 1 EWB (like sugauli4606.pdf) & no separate EWB page
+        async def _run_pat_single():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h_tbl)) as c:
+                return await easywaybill_service.enrich_ocr_result(
+                    main.canonicalize_extracted_data({
+                        "grno": "9421763",
+                        "grdt": "06-10-2026",
+                        "Customer Name *": "Patanjali Parivahan Private Limited",
+                        "invoiceno": "8604510293",
+                        "invoiedt": "06-10-2026",
+                        "valgoods": "725944",
+                        "ewaybillno": "851750165914",
+                    }),
+                    config=cfg,
+                    session_manager=mgr,
+                    client=c,
+                )
+
+        enr_1, meta_1 = asyncio.run(_run_pat_single())
+        self.assertEqual(meta_1["status"], "success")
+        self.assertEqual(enr_1["cngr *"], "PATANJALI FOODS LTD BIHAR")
+        self.assertEqual(enr_1["cnge *"], "VIJAY ENTERPRISES")
+        self.assertEqual(meta_1["ewaybill_items"][0]["verification"]["invoice_no"], "verified")
+        self.assertEqual(meta_1["ewaybill_items"][0]["verification"]["invoice_date"], "verified")
+        self.assertEqual(meta_1["ewaybill_items"][0]["verification"]["invoice_value"], "verified")
+
+        # Case 2: Multi-row INVOICE DETAILS table with duplicate EWB across pages -> deduplicated & aligned
+        async def _run_pat_multi():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h_tbl)) as c:
+                return await easywaybill_service.enrich_ocr_result(
+                    main.canonicalize_extracted_data({
+                        "grno": "9421764",
+                        "grdt": "06-10-2026",
+                        "Customer Name *": "Patanjali Parivahan Private Limited",
+                        "invoiceno": "8604510293, 8604510294",
+                        "invoiedt": "06-10-2026, 06-10-2026",
+                        "valgoods": "1225944",
+                        "ewaybillno": "851750165914, 851750165915, 851750165914",
+                    }),
+                    config=cfg,
+                    session_manager=mgr,
+                    client=c,
+                )
+
+        enr_2, meta_2 = asyncio.run(_run_pat_multi())
+        self.assertEqual(enr_2["ewaybillno"], "851750165914, 851750165915")
+        self.assertEqual(enr_2["valgoods"], "725944, 500000")
+        self.assertEqual(meta_2["ewaybill_items"][0]["verification"]["invoice_no"], "verified")
+        self.assertEqual(meta_2["ewaybill_items"][1]["verification"]["invoice_no"], "verified")
+
+        # Case 3: Multi-row INVOICE DETAILS table where one API lookup fails -> OCR invoice preserved
+        async def _run_pat_fail():
+            cfg = _make_config()
+            mgr = self._new_mgr()
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h_tbl)) as c:
+                return await easywaybill_service.enrich_ocr_result(
+                    main.canonicalize_extracted_data({
+                        "grno": "9421765",
+                        "grdt": "06-10-2026",
+                        "Customer Name *": "Patanjali Parivahan Private Limited",
+                        "invoiceno": "8604510293, INV-KEEP-999",
+                        "invoiedt": "06-10-2026, 07-10-2026",
+                        "valgoods": "1000000",
+                        "ewaybillno": "851750165914, 851750165999",
+                    }),
+                    config=cfg,
+                    session_manager=mgr,
+                    client=c,
+                )
+
+        enr_3, meta_3 = asyncio.run(_run_pat_fail())
+        self.assertEqual(meta_3["status"], "partial_success")
+        self.assertEqual(meta_3["ewaybill_items"][1]["invoice_no"], "INV-KEEP-999")
+        self.assertEqual(meta_3["ewaybill_items"][1]["invoice_date"], "07-10-2026")
+        self.assertEqual(meta_3["ewaybill_items"][1]["invoice_value"], "")
+        self.assertEqual(meta_3["ewaybill_items"][1]["updated_fields"], [])
+        self.assertEqual(enr_3["valgoods"], "1000000")
+        self.assertEqual(enr_3["invoiceno"], "8604510293, INV-KEEP-999")
 
 
 if __name__ == "__main__":

@@ -60,6 +60,33 @@ class ExcelService {
   /// Returns '' when missing, placeholder, unparseable, or calendar-invalid.
   static String sanitizeEwbValidUpto(String? val) => BatchItem.sanitizeEwbValidUpto(val);
 
+  /// Preserves single-date sanitation while supporting comma-separated
+  /// multi-EWB date lists in exact record order.
+  static String sanitizeEwbValidUptoOrList(String? val) => BatchItem.sanitizeEwbValidUptoOrList(val);
+
+  static String formatDateOrListToDdMmYyyy(String? val) {
+    if (val == null) return '';
+    final raw = val.trim();
+    if (raw.isEmpty) return '';
+    if (!raw.contains(',')) return formatToDdMmYyyy(raw);
+    return raw
+        .split(',')
+        .map((p) => formatToDdMmYyyy(p.trim()))
+        .where((s) => s.isNotEmpty)
+        .join(', ');
+  }
+
+  static String _normalizeFtlValue(String? raw) {
+    final ftlVal = (raw ?? '').trim();
+    if (ftlVal.isEmpty) return 'N';
+    final u = ftlVal.toUpperCase();
+    if (u == 'FTL' || u == 'LTL') return u;
+    if (u.contains('FTL') || u.contains('32 FT') || u.contains('7 MT')) return 'FTL';
+    if (u.startsWith('Y') || u.contains('FULL')) return 'Y';
+    if (u.startsWith('N') || u.contains('PART')) return 'N';
+    return ftlVal;
+  }
+
   static const Set<String> dateColumnKeys = {
     'grdate', 'drivingvalidupto', 'loadingstartdate', 'validupto', 'invoiedate',
     'ewaybilldate', 'ewaybilldt', 'stockdt', 'grdt', 'invoiedt', 'exportdate', 'date',
@@ -99,6 +126,11 @@ class ExcelService {
         cell.cellStyle = (rowStyle ?? CellStyle()).copyWith(
           numberFormat: CustomDateTimeNumFormat(formatCode: 'dd-mm-yyyy'),
         );
+      } else if (val.contains(',')) {
+        cell.value = TextCellValue(val.trim());
+        if (rowStyle != null) {
+          cell.cellStyle = rowStyle;
+        }
       } else {
         cell.value = TextCellValue(
           val.trim().isEmpty || ['none', 'null', 'nan'].contains(val.trim().toLowerCase()) ? '' : val,
@@ -434,7 +466,7 @@ class ExcelService {
               workingRec['ewb_valid_upto'] ??
               workingRec['e-way bill valid upto'] ??
               '';
-          final ewbValidUptoResolved = sanitizeEwbValidUpto(ewbValidRaw);
+          final ewbValidUptoResolved = sanitizeEwbValidUptoOrList(ewbValidRaw);
 
           final dlValidRaw = workingRec['DrivingValidUpto'] ??
               workingRec['Valid Up to *'] ??
@@ -580,16 +612,8 @@ class ExcelService {
                 }
                 return normRecord['destrefcode'] ?? normRecord['to'] ?? normRecord['destination'] ?? '';
               case 'FTL':
-                final ftlVal = normRecord['ftl'] ?? normRecord['fulltruckload'] ?? '';
-                if (ftlVal.isNotEmpty) {
-                  final u = ftlVal.toUpperCase();
-                  if (u == 'FTL' || u == 'LTL') return u;
-                  if (u.contains('FTL') || u.contains('32 FT') || u.contains('7 MT')) return 'FTL';
-                  if (u.startsWith('Y') || u.contains('FULL')) return 'Y';
-                  if (u.startsWith('N') || u.contains('PART')) return 'N';
-                  return ftlVal;
-                }
-                return 'N';
+                final ftlCell = _normalizeFtlValue(normRecord['ftl'] ?? normRecord['fulltruckload']);
+                return ftlCell.toUpperCase() == 'FTL' ? 'F' : ftlCell;
               case 'PCS':
                 return normRecord['pckgs'] ?? normRecord['packages'] ?? normRecord['pkgs'] ?? normRecord['pcs'] ?? normRecord['quantity'] ?? '';
               case 'OrderWeight':
@@ -619,7 +643,7 @@ class ExcelService {
                 return normRecord['invoiceno'] ?? normRecord['invoicenumber'] ?? '';
               case 'InvoieDate':
                 final idt = normRecord['invoiedt'] ?? normRecord['invoicedate'] ?? '';
-                return idt.isNotEmpty ? formatToDdMmYyyy(idt) : '';
+                return idt.isNotEmpty ? formatDateOrListToDdMmYyyy(idt) : '';
               case 'ValueOfGoods':
                 return normRecord['valgoods'] ?? normRecord['valueofgoods'] ?? normRecord['declaredvalue'] ?? '';
               case 'viaborder':
@@ -701,34 +725,24 @@ class ExcelService {
             if (f.key == 'Transit Days') {
               final startStr = normRecord['grdt'] ?? normRecord['stockdt'] ?? '';
               final endStr = ewbValidUptoResolved;
-              if (startStr.isNotEmpty && endStr.isNotEmpty) {
-                DateTime? parseD(String s) {
-                  final cleanS = s.trim().split(RegExp(r'[\sT]'))[0];
-                  final parts = cleanS.split(RegExp(r'[\/\-\.]'));
-                  if (parts.length == 3) {
-                    final d = int.tryParse(parts[0]);
-                    final m = int.tryParse(parts[1]);
-                    var y = int.tryParse(parts[2]);
-                    if (d != null && m != null && y != null) {
-                      if (y < 100) y += 2000;
-                      return DateTime(y, m, d);
-                    }
-                  }
-                  return DateTime.tryParse(cleanS);
-                }
-                final d1 = parseD(startStr);
-                final d2 = parseD(endStr);
-                if (d1 != null && d2 != null) {
+              final d1 = BatchItem.parseValidDate(startStr);
+              final validDates = BatchItem.parseValidDateList(endStr);
+              if (d1 != null && validDates.isNotEmpty) {
+                int? maxDiff;
+                for (final d2 in validDates) {
                   final diff = d2.difference(d1).inDays;
-                  if (diff >= 0) return diff.toString();
+                  if (diff >= 0 && (maxDiff == null || diff > maxDiff)) {
+                    maxDiff = diff;
+                  }
                 }
+                if (maxDiff != null) return maxDiff.toString();
               }
               return normRecord['transitdays'] ?? '';
             }
             if (f.key == 'stockdt' || f.key == 'stockdt ') return formatToDdMmYyyy(normRecord['stockdt'] ?? normRecord['grdt'] ?? '');
             if (f.key == 'grdt *' || f.key == 'grdt') return formatToDdMmYyyy(normRecord['grdt *'] ?? normRecord['grdt'] ?? normRecord['date'] ?? '');
             if (f.key == 'Valid Up to *') return dlValidUptoResolved;
-            if (f.key == 'invoiedt') return formatToDdMmYyyy(normRecord['invoiedt'] ?? normRecord['invoicedate'] ?? '');
+            if (f.key == 'invoiedt') return formatDateOrListToDdMmYyyy(normRecord['invoiedt'] ?? normRecord['invoicedate'] ?? '');
 
             // 15 Affected Fields Systematic Derivations & Fallbacks
             if (f.key == 'freight  *' || f.key == 'freight') {
@@ -780,16 +794,7 @@ class ExcelService {
               return normRecord['destrefcode'] ?? normRecord['to'] ?? normRecord['destination'] ?? '';
             }
             if (f.key == 'ftl') {
-              final ftlVal = normRecord['ftl'] ?? normRecord['fulltruckload'] ?? '';
-              if (ftlVal.isNotEmpty) {
-                final u = ftlVal.toUpperCase();
-                if (u == 'FTL' || u == 'LTL') return u;
-                if (u.contains('FTL') || u.contains('32 FT') || u.contains('7 MT')) return 'FTL';
-                if (u.startsWith('Y') || u.contains('FULL')) return 'Y';
-                if (u.startsWith('N') || u.contains('PART')) return 'N';
-                return ftlVal;
-              }
-              return 'N';
+              return _normalizeFtlValue(normRecord['ftl'] ?? normRecord['fulltruckload']);
             }
             if (f.key == 'custrefcode') {
               return '';
@@ -1616,16 +1621,7 @@ class ExcelService {
         return data['destrefcode'] ?? data['to'] ?? data['destination'] ?? '';
       }
       if (f.key == 'ftl') {
-        final ftlVal = data['ftl'] ?? data['FTL'] ?? data['full truck load'] ?? '';
-        if (ftlVal.isNotEmpty) {
-          final u = ftlVal.toUpperCase();
-          if (u == 'FTL' || u == 'LTL') return u;
-          if (u.contains('FTL') || u.contains('32 FT') || u.contains('7 MT')) return 'FTL';
-          if (u.startsWith('Y') || u.contains('FULL')) return 'Y';
-          if (u.startsWith('N') || u.contains('PART')) return 'N';
-          return ftlVal;
-        }
-        return 'N';
+        return _normalizeFtlValue(data['ftl'] ?? data['FTL'] ?? data['full truck load']);
       }
       if (f.key == 'custrefcode') {
         return '';

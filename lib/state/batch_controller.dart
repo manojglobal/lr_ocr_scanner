@@ -1680,7 +1680,7 @@ bool _duplicateNoticePending = false;
     }
     if (data.containsKey('Valid Upto') || data.containsKey('ValidUpto') || data.containsKey('validupto')) {
       final rawEwbValid = data['Valid Upto'] ?? data['ValidUpto'] ?? data['validupto'] ?? data['ewb valid upto'] ?? data['ewb_valid_upto'] ?? '';
-      final cleanEwbValid = ExcelService.sanitizeEwbValidUpto(rawEwbValid);
+      final cleanEwbValid = ExcelService.sanitizeEwbValidUptoOrList(rawEwbValid);
       data['Valid Upto'] = cleanEwbValid;
       if (data.containsKey('ValidUpto')) data['ValidUpto'] = cleanEwbValid;
       if (data.containsKey('validupto')) data['validupto'] = cleanEwbValid;

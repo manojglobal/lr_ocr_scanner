@@ -299,8 +299,8 @@ void main() {
       expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 33, rowIndex: 1)).value?.toString(), '0');
       // 8. collectionstncode -> HYDERABAD (origin station)
       expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 34, rowIndex: 1)).value?.toString(), 'HYDERABAD');
-      // 9. ftl -> FTL
-      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 35, rowIndex: 1)).value?.toString(), 'FTL');
+      // 9. ftl -> F
+      expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 35, rowIndex: 1)).value?.toString(), 'F');
       // 10-12. custrefcode, staxpaidby, dlvtype -> Web parity: always blank
       expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 42, rowIndex: 1)).value?.toString() ?? '', '');
       expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 43, rowIndex: 1)).value?.toString() ?? '', '');

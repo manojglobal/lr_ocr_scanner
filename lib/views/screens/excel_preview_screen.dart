@@ -291,7 +291,7 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
       res = (rec['VehicleTypeName'] ?? rec['Vehicle Type *'] ?? rec['Vehicle Type'] ?? rec['vehtype'] ?? '').trim();
     } else if (header == 'Valid Upto' || header == 'ValidUpto') {
       final ewbRaw = (rec['Valid Upto'] ?? rec['ValidUpto'] ?? rec['validupto'] ?? rec['ewb valid upto'] ?? rec['ewb_valid_upto'] ?? '').trim();
-      return ExcelService.sanitizeEwbValidUpto(ewbRaw);
+      return ExcelService.sanitizeEwbValidUptoOrList(ewbRaw);
     } else if (header == 'Valid Up to *' || header == 'DrivingValidUpto') {
       final dlRaw = (rec['DrivingValidUpto'] ?? rec['Valid Up to *'] ?? rec['Valid Up to'] ?? rec['valid_up_to'] ?? rec['dl_valid_till'] ?? rec['license_valid'] ?? rec['valid_upto'] ?? '').trim();
       return dlRaw.isNotEmpty ? ExcelService.formatToDdMmYyyy(dlRaw) : '';
@@ -337,6 +337,12 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
       'ExpectedDeliveryDate', 'Expected Delivery Date', 'OrderDate', 'Order Date', 'orderdt'
     };
     if (dateHeaders.contains(header) && res.isNotEmpty) {
+      if (header == 'invoiedt' || header == 'InvoieDate') {
+        return ExcelService.formatDateOrListToDdMmYyyy(res);
+      }
+      if (header == 'Valid Upto') {
+        return ExcelService.sanitizeEwbValidUptoOrList(res);
+      }
       return ExcelService.formatToDdMmYyyy(res);
     }
     return res;

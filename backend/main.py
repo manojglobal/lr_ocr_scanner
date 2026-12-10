@@ -368,7 +368,7 @@ A. UNICHARM (COMPANY NAME)
 - "invoiceno": Commercial invoice number from Tax Invoice (e.g., 10906I26-001898, 10906F26-001407, 3324726-000484).
 - "invoiedt": Commercial invoice date from Tax Invoice (DD/MM/YYYY).
 - "valgoods": Total declared invoice value of goods from Tax Invoice (numeric without commas, e.g. 2112307.00, 2817236.00).
-- "ewaybillno": 12-digit GST E-Way Bill number from E-Way Bill page (e.g., 362343603918).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from E-Way Bill page(s) or handwritten/printed on the bilty / LR or its INVOICE DETAILS table (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 362343603918).
 - "Valid Upto": E-Way Bill validity expiry date from the attached GST E-Way Bill (strictly DD/MM/YYYY, e.g., 28/09/2026); else "" if no E-Way Bill or validity date is clearly printed (never default, fabricate, or copy grdt / Driver DL validity).
 - "Transit Days": Calculated integer difference between grdt and Valid Upto.
 - "Vehicle No *": Indian motor vehicle registration plate from bilty 'Tempo/Truck No.', mParivahan RC status, or truck photo (e.g., HR55AX5490, RJ18GB7132, NL01AFS826).
@@ -426,7 +426,7 @@ B. PATANJALI (COMPANY NAME)
 - "invoiceno": Commercial invoice number from INVOICE DETAILS table (e.g., 8501817437, 8501817324, 8604510455).
 - "invoiedt": Commercial invoice date (strictly DD/MM/YYYY).
 - "valgoods": Declared invoice value of goods printed under 'Declared Value' without commas (e.g., 476204, 519158).
-- "ewaybillno": 12-digit GST E-Way Bill number printed under 'Eway Bill No' (e.g., 612053161654, 811752253963).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) printed or handwritten on the bilty / INVOICE DETAILS table under 'Eway Bill No' / 'E-Way Bill No.' or from attached E-Way Bill page(s) (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 612053161654, 811752253963).
 - "Vehicle No *": Indian motor vehicle registration plate printed in 'Vehicle Number' box or attached RC Form 23A (e.g., RJ32GC5386, UP21FT4643, BR03K4305).
 - "Vehicle Type *": Vehicle body type: "Market".
 - "Loading Start date *": Booking date (matches grdt).
@@ -485,7 +485,7 @@ C. HIMALAYA (COMPANY NAME)
 - "invoiceno": Commercial shipper invoice number (e.g., 5526701832, 5526701889, MPR 2627/BOS01035).
 - "invoiedt": Commercial invoice date (DD/MM/YYYY).
 - "valgoods": Declared invoice value of goods in INR (numeric without commas, e.g., 11488522.00, 7646623.00).
-- "ewaybillno": 12-digit GST E-Way Bill number from bilty or attached E-Way Bill (e.g., 102566549518).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from bilty, INVOICE DETAILS table, or attached E-Way Bill (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 102566549518).
 - "Valid Upto": E-Way Bill validity date from E-Way Bill header (DD/MM/YYYY); else "" if missing/absent (never fabricate or copy LR Date / Driver DL validity).
 - "Transit Days": Calculated integer difference between grdt and Valid Upto.
 - "Vehicle No *": Indian motor vehicle registration plate (e.g., GJ05BZ0237, RJ14GT3819, MP09HH0830).
@@ -542,7 +542,7 @@ D. GOLD PLUS (COMPANY NAME)
 - "invoiceno": Commercial invoice number from bilty or Tax Invoice (e.g., 26271010344 or 262710344).
 - "invoiedt": Commercial invoice date from Tax Invoice (DD/MM/YYYY, e.g., 01/10/2026).
 - "valgoods": Declared invoice value / Total invoice amount without commas (e.g., 1285094.81).
-- "ewaybillno": 12-digit GST E-Way Bill number from bilty or E-Way Bill page (e.g., 132567309121).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from bilty, INVOICE DETAILS table, or E-Way Bill page (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 132567309121).
 - "Valid Upto": E-Way Bill validity expiry date from E-Way Bill header (DD/MM/YYYY, e.g., 04/10/2026); else "" if absent (never fabricate or copy LR Date / Driver DL validity).
 - "Transit Days": Calculated integer difference between booking date (01/10/2026) and E-Way validity (04/10/2026) = 3.
 - "Vehicle No *": Indian motor vehicle registration plate from bilty, Gate Pass, or Weighment Slip (e.g., KA25AB2955, KA22D0257, KA23A5937).
@@ -602,7 +602,7 @@ When outputting `key_value_pairs`, every extracted field MUST use the standardiz
 - "invoiceno": Commercial invoice number.
 - "invoiedt": Commercial invoice date (DD/MM/YYYY).
 - "valgoods": Declared invoice goods value (numeric without commas).
-- "ewaybillno": 12-digit GST E-Way Bill number.
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from bilty / LR (handwritten, printed, or INVOICE DETAILS table) or attached E-Way Bill page(s) (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules).
 - "Valid Upto": E-Way Bill validity expiry date from the E-Way Bill document (DD/MM/YYYY); else "" if absent (never fabricate or copy grdt / Driver DL validity).
 - "Transit Days": Days difference between booking date and E-Way validity.
 - "grtype": Payment terms ('TBB', 'TO PAY', 'PAID').
@@ -657,7 +657,7 @@ Inspect ALL pages thoroughly and map the data strictly into the 49 target column
 - "invoiceno": Commercial shipper invoice number (e.g., 5526701832, 5526701889, MPR 2627/BOS01035).
 - "invoiedt": Commercial invoice date (DD/MM/YYYY).
 - "valgoods": Declared invoice value of goods in INR (numeric without commas, e.g., 11488522.00, 7646623.00).
-- "ewaybillno": 12-digit GST E-Way Bill number from bilty or attached E-Way Bill (e.g., 102566549518).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from bilty, INVOICE DETAILS table, or attached E-Way Bill (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 102566549518).
 - "Valid Upto": E-Way Bill validity date from E-Way Bill header (DD/MM/YYYY); else "" if missing/absent (never fabricate or copy LR Date / Driver DL validity).
 - "Transit Days": Calculated integer difference between grdt and Valid Upto.
 - "Vehicle No *": Indian motor vehicle registration plate (e.g., GJ05BZ0237, RJ14GT3819, MP09HH0830).
@@ -726,7 +726,7 @@ Inspect ALL pages thoroughly and map the data strictly into the 49 target column
 - "invoiceno": Commercial invoice number from bilty or Tax Invoice (e.g., 26271010344 or 262710344).
 - "invoiedt": Commercial invoice date from Tax Invoice (DD/MM/YYYY, e.g., 01/10/2026).
 - "valgoods": Declared invoice value / Total invoice amount without commas (e.g., 1285094.81).
-- "ewaybillno": 12-digit GST E-Way Bill number from bilty or E-Way Bill page (e.g., 132567309121).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from bilty, INVOICE DETAILS table, or E-Way Bill page (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 132567309121).
 - "Valid Upto": E-Way Bill validity expiry date from E-Way Bill header (DD/MM/YYYY, e.g., 04/10/2026); else "" if absent (never fabricate or copy LR Date / Driver DL validity).
 - "Transit Days": Calculated integer difference between booking date (01/10/2026) and E-Way validity (04/10/2026) = 3.
 - "Vehicle No *": Indian motor vehicle registration plate from bilty, Gate Pass, or Weighment Slip (e.g., KA25AB2955, KA22D0257, KA23A5937).
@@ -787,7 +787,7 @@ Inspect ALL pages thoroughly and map the data strictly into the 49 target column
 - "invoiceno": Commercial invoice number from INVOICE DETAILS table (e.g., 8501817437, 8501817324, 8604510455).
 - "invoiedt": Commercial invoice date (strictly DD/MM/YYYY).
 - "valgoods": Declared invoice value of goods printed under 'Declared Value' without commas (e.g., 476204, 519158).
-- "ewaybillno": 12-digit GST E-Way Bill number printed under 'Eway Bill No' (e.g., 612053161654, 811752253963).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) printed or handwritten on the bilty / INVOICE DETAILS table under 'Eway Bill No' / 'E-Way Bill No.' or from attached E-Way Bill page(s) (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 612053161654, 811752253963).
 - "Vehicle No *": Indian motor vehicle registration plate printed in 'Vehicle Number' box or attached RC Form 23A (e.g., RJ32GC5386, UP21FT4643, BR03K4305).
 - "Vehicle Type *": Vehicle body type: "Market".
 - "Loading Start date *": Booking date (matches grdt).
@@ -852,7 +852,7 @@ Inspect ALL pages thoroughly and map the data strictly into the 49 target column
 - "invoiceno": Commercial invoice number from Tax Invoice (e.g., 10906I26-001898, 10906F26-001407, 3324726-000484).
 - "invoiedt": Commercial invoice date from Tax Invoice (DD/MM/YYYY).
 - "valgoods": Total declared invoice value of goods from Tax Invoice (numeric without commas, e.g. 2112307.00, 2817236.00).
-- "ewaybillno": 12-digit GST E-Way Bill number from E-Way Bill page (e.g., 362343603918).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from E-Way Bill page(s) or handwritten/printed on the bilty / LR or its INVOICE DETAILS table (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 362343603918).
 - "Valid Upto": E-Way Bill validity expiry date from the attached GST E-Way Bill (strictly DD/MM/YYYY, e.g., 28/09/2026); else "" if no E-Way Bill or validity date is clearly printed (never default, fabricate, or copy grdt / Driver DL validity).
 - "Transit Days": Calculated integer difference between grdt and Valid Upto.
 - "Vehicle No *": Indian motor vehicle registration plate from bilty 'Tempo/Truck No.', mParivahan RC status, or truck photo (e.g., HR55AX5490, RJ18GB7132, NL01AFS826).
@@ -1113,6 +1113,56 @@ def _sanitize_ewb_valid_upto(raw) -> str:
     return dt.strftime("%d-%m-%Y")
 
 
+def _format_date_or_list_ddmmyyyy(raw) -> str:
+    """Formats either a single date or comma-separated dates preserving exact record order."""
+    if raw is None:
+        return ""
+    s = str(raw).strip()
+    if not s or s.lower() in ("none", "null", "nan"):
+        return ""
+    if "," not in s:
+        return _format_date_ddmmyyyy(s)
+    parts = [p.strip() for p in s.split(",") if p.strip()]
+    formatted = [_format_date_ddmmyyyy(p) for p in parts]
+    formatted = [p for p in formatted if p]
+    return ", ".join(formatted)
+
+
+def _sanitize_ewb_valid_upto_or_list(raw) -> str:
+    """Validates either a single E-Way Bill Valid Upto date or comma-separated valid dates in order."""
+    if raw is None:
+        return ""
+    s = str(raw).strip()
+    if not s:
+        return ""
+    if "," not in s:
+        return _sanitize_ewb_valid_upto(s)
+    parts = [p.strip() for p in s.split(",") if p.strip()]
+    cleaned = [_sanitize_ewb_valid_upto(p) for p in parts]
+    cleaned = [p for p in cleaned if p]
+    return ", ".join(cleaned)
+
+
+def _format_valgoods_or_list(raw) -> str:
+    """Normalizes single numeric valgoods or preserves comma-separated per-row invoice values."""
+    if raw is None:
+        return ""
+    s = str(raw).strip()
+    if not s or s.lower() in ("none", "null", "nan"):
+        return ""
+    if "," not in s:
+        return re.sub(r"[^0-9\.]", "", s)
+    if ", " in s:
+        parts = [p.strip() for p in re.split(r",\s+", s) if p.strip()]
+    elif re.fullmatch(r"\d{1,3}(?:,\d{2,3})+(?:\.\d+)?", s):
+        return re.sub(r"[^0-9\.]", "", s.replace(",", ""))
+    else:
+        parts = [p.strip() for p in s.split(",") if p.strip()]
+    cleaned = [re.sub(r"[^0-9\.]", "", p.replace(",", "")) for p in parts]
+    cleaned = [p for p in cleaned if p]
+    return ", ".join(cleaned)
+
+
 def _parse_to_datetime_obj(raw) -> datetime | None:
     """
     Parses any date string (e.g., '12-OCT-2026', '12-10-2026', '2026-10-12', '12/10/2026')
@@ -1246,6 +1296,10 @@ def _calculate_transit_days(start_val, end_val) -> int | str:
 
     d1 = _parse_d(start_val)
     d2 = _parse_d(end_val)
+    if d2 is None and "," in str(end_val):
+        parsed_multi = [dt for dt in (_parse_d(p) for p in str(end_val).split(",")) if dt is not None]
+        if parsed_multi:
+            d2 = max(parsed_multi)
     if d1 and d2:
         diff = (d2 - d1).days
         if diff >= 0:
@@ -1337,7 +1391,8 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
     freight_raw = clean_num(get_val("freight  *", "freight", "Freight", "freight charges", "freight charge", "freight amount"))
     freight = freight_raw if (freight_raw is not None and str(freight_raw).strip() != "") else ""
 
-    valgoods = clean_num(get_val("valgoods", "value of goods", "declared value", "goods value", "invoice value"))
+    raw_valgoods_str = _format_valgoods_or_list(get_val("valgoods", "value of goods", "declared value", "goods value", "invoice value"))
+    valgoods = raw_valgoods_str if "," in raw_valgoods_str else clean_num(raw_valgoods_str)
     oamount_raw = clean_num(get_val("oamount", "other amount", "other charges", "hamali", "loading charges", "unloading charges", "aoc", "labour", "st charge", "st. charge", "statistical charge", "misc charges", "misc", "ch post"))
     if oamount_raw is not None and oamount_raw != "":
         oamount = oamount_raw
@@ -1358,7 +1413,7 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
         get_val("EwayBillDate", "ewaybilldate", "ewaybilldt", "eway_bill_date", "E-Way Bill Date", "e-way bill date", "ewb date", default=grdt)
     )
     invno = get_val("invoiceno", "invoice no", "bill no", "invoice number")
-    invdt = _format_date_ddmmyyyy(get_val("invoiedt", "invoice date", "bill date", default=grdt))
+    invdt = _format_date_or_list_ddmmyyyy(get_val("invoiedt", "invoice date", "bill date", default=grdt))
 
     vehno = get_val("Vehicle No *", "Vehicle No", "vehicle no", "truck no", "lorry no", "veh no", "reg no", "registration no", "rc no")
     raw_vehcategory = data.get("Vehicle Category *") or data.get("Vehicle Category") or get_val("Vehicle Category *", "Vehicle Category", "vehicle category", default="Market")
@@ -1419,7 +1474,7 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
         elif clean(k_str) in ("validupto", "ewbvalidupto") and "*" not in k_str and "_" not in k_str and not any(w in k_str.lower() for w in ("dl", "license", "licence", "driver", "up to")):
             if raw_ewb_upto is None:
                 raw_ewb_upto = v
-    valid_upto = _sanitize_ewb_valid_upto(raw_ewb_upto) if raw_ewb_upto else ""
+    valid_upto = _sanitize_ewb_valid_upto_or_list(raw_ewb_upto) if raw_ewb_upto else ""
 
     # Calculate 'transit_days' by finding the integer difference in days between 'grdt' (booking date)
     # and 'Valid Upto' (E-Way Bill expiry date) formatted as DD/MM/YYYY.
@@ -1671,7 +1726,7 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
         "Received": received,
         "Advance": advance,
         "CollectionBranch": coll_stn,
-        "FTL": ftl,
+        "FTL": "F" if str(ftl).strip().upper() == "FTL" else ftl,
         "PCS": pkgs,
         "OrderWeight": order_wt,
         "ActualWeight": aweight,
@@ -1720,8 +1775,10 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
         if h in ("pmark", "PMark"):
             v = None
         if h in ("Valid Upto", "ValidUpto"):
-            v = _sanitize_ewb_valid_upto(v) or None
-        elif h in ("grdt", "grdt *", "stockdt", "stockdt ", "Loading Start date *", "invoiedt", "ewaybilldt", "Valid Up to *", "GrDate", "DrivingValidUpto", "LoadingStartDate", "EwayBillDate", "InvoieDate", "ExpectedDeliveryDate", "OrderDate"):
+            v = _sanitize_ewb_valid_upto_or_list(v) or None
+        elif h in ("invoiedt", "InvoieDate"):
+            v = _format_date_or_list_ddmmyyyy(v) or None
+        elif h in ("grdt", "grdt *", "stockdt", "stockdt ", "Loading Start date *", "ewaybilldt", "Valid Up to *", "GrDate", "DrivingValidUpto", "LoadingStartDate", "EwayBillDate", "ExpectedDeliveryDate", "OrderDate"):
             v = _format_date_ddmmyyyy(v) or None
         elif h in ("LoadingTime", "Loading Time", "Loading Time *"):
             v = _format_time_hhmm(v) or None
@@ -1732,6 +1789,8 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
                 v_str = v.strip()
             if not v_str or v_str.lower() in ("none", "null", "nan"):
                 v = None
+            elif h in ("ewaybillno", "EwayBillNo"):
+                v = v_str
             elif v_str.isdigit():
                 # Preserve leading zeros for seal numbers, codes, and identifiers (e.g. '00153', '00105')
                 if v_str.startswith("0") and len(v_str) > 1:
@@ -1766,6 +1825,38 @@ Before extracting fields, inspect EVERY labeled page from Page 1 through the FIN
    - If two or more Consignment Note / Bilty pages carry DIFFERENT LR tracking numbers (multiple shipments uploaded together) -> set `has_multiple_different_lrs: true` and `rejection_reason: 'Multiple LR documents detected. Please upload documents belonging to only one LR at a time.'`.
    - If all pages belong to ONE LR (even with multiple invoices, E-Way bills, RC, or DL) -> set `has_multiple_different_lrs: false` and list that single LR number in `detected_lr_numbers`.
 4. DRIVER LICENCE SCANNING: Inspect ALL attached pages through the end of the dossier (including back/trailing pages behind invoices) for any Driving Licence (DL) card. If a DL is attached, extract "Driver Name *", "Liscense No *", and "Valid Up to *" (preferring 'Validity(TR)' expiry date formatted DD/MM/YYYY); if no DL is attached, leave them strictly "".
+5. MANDATORY E-WAY BILL IDENTIFICATION AND EXTRACTION:
+   Inspect EVERY page associated with the current LR — including the LR / Consignment Note / Bilty itself AND any attached E-Way Bill or continuation pages — and classify by structure:
+   - Type 1 — Normal E-Way Bill (heading "e-Way Bill" or "E-Way Bill"):
+     * Locate the field labelled "E-Way Bill No:" and extract ONLY the individual 12-digit number printed beside that label (e.g., 102564021724).
+     * Do NOT include the E-Way Bill date, and do NOT confuse IRN, Ack No., GSTIN, invoice number, or transporter ID with the E-Way Bill number.
+     * If multiple normal E-Way Bill pages are attached for the same LR, extract EVERY individual 12-digit E-Way Bill number.
+   - Type 2 — Consolidated E-Way Bill (heading "Consolidated E-Way Bill"):
+     * 1. IGNORE the number printed beside "Consolidated E-Way Bill No." in Section 1 (e.g., NEVER output 1290685346 into ewaybillno).
+     * 2. Locate Section 2 ("Item Details") and the column labelled "E-WayBill No. & Date" (or equivalent).
+     * 3. Read EVERY row across this page and any continuation pages, extracting ONLY the individual 12-digit E-Way Bill number from each row (whether 2, 3, 5, 6, or more rows, e.g., 102564716297, 142564716299, 172564716298) without dates.
+     * 4. Do NOT extract from Consolidated E-Way Bill No., S.No., E-WayBill By, Document No., Value, Transporter ID, or Vehicle Number.
+   - Type 3 — E-Way Bill Number Written or Printed on LR / Bilty (no separate E-Way Bill page required):
+     * Inspect the LR / Consignment Note / Bilty itself (including handwritten notes inside 'Description (Said to Contain)', body fields, margins, headers, or tables) for E-Way Bill numbers even when NO separate E-Way Bill page is attached.
+     * Locate fields labelled "E-Way Bill No.", "E-way Bill No.", "Eway Bill No.", "EWB No.", or equivalent.
+     * Extract all clearly readable individual 12-digit E-Way Bill numbers (single or multiple) written beside/under those labels, and remove duplicates if the same number also appears on an attached E-Way Bill page.
+     * Carefully inspect handwritten numbers, including numbers partially overlapped by rubber stamps.
+     * STRICT NO-GUESSING RULE: Output a 12-digit E-Way Bill number ONLY when all 12 digits are clearly legible. If a stamp or cutoff obscures any digit (leaving fewer than 12 readable digits or illegible digits), DO NOT guess or fabricate missing digits — omit the incomplete number (return "" if no complete 12-digit number is readable so the user can enter it manually).
+     * Never confuse seal codes (e.g. top margin numbers), LR/C-Note numbers, GSTINs, invoice numbers, or phone numbers with E-Way Bill numbers.
+   - Type 4 — E-Way Bill Number Inside LR Invoice Details Table (across any LR / Consignment Note / Bilty):
+     * Inspect the LR, Bilty, or Consignment Note for any invoice table (e.g. labelled "INVOICE DETAILS" or equivalent).
+     * Locate the column labelled "Eway Bill No", "E-Way Bill No.", "EWB No.", or equivalent.
+     * Read EVERY invoice row under this column dynamically (whether 1, 2, 3, or more rows) without requiring a separate E-Way Bill page.
+     * Extract all clearly readable individual 12-digit E-Way Bill numbers while preserving the row-level order and correspondence with each row's Invoice No. (`invoiceno`), Invoice Date (`invoiedt`), and Declared Value (`valgoods`, comma-separated per row in exact order when multiple rows exist).
+     * IGNORE the bottom total / summary row (do NOT re-add or duplicate the summary Declared Value, Packages, or Weight, and do NOT extract numbers from Sr.No., Dimensions, CFT, Weight, or unrelated columns).
+     * Do NOT guess or fabricate faint/unreadable digits, and remove duplicate E-Way Bill numbers across rows/pages while preserving their original order.
+   - Common Output Format for "ewaybillno" in `key_value_pairs`:
+     * Return the "ewaybillno" key ONCE only (no duplicate keys).
+     * One valid 12-digit number -> string e.g. "102564021724".
+     * Multiple distinct 12-digit numbers -> comma-separated preserving table/page order and deduplicated, e.g. "102564716297, 142564716299, 172564716298" (never join numbers together without separators).
+     * When multiple E-Way Bills or Consolidated E-Way Bill rows are present, also output their corresponding invoice numbers ("invoiceno"), invoice dates ("invoiedt"), E-Way Bill validity dates ("Valid Upto"), and individual invoice values ("valgoods", e.g. "651591, 261274, 342849") as comma-separated lists in the EXACT same row order; never copy one row's partial value onto another row or guess missing numbers.
+     * Never guess missing/unreadable numbers and never fall back to the Consolidated E-Way Bill number; if no individual 12-digit number exists, return "".
+   - These instructions take priority over any single-number E-Way Bill instruction below.
 """
 
 
@@ -2628,7 +2719,7 @@ def canonicalize_extracted_data(data_dict: dict, web_mode: bool = False) -> dict
 
     raw_invdt = get_val("invoiedt", "invoice date", "bill date", "inv date", "tax invoice date", default=formatted_date)
     if raw_invdt:
-        data_dict["invoiedt"] = _format_date_ddmmyyyy(raw_invdt)
+        data_dict["invoiedt"] = _format_date_or_list_ddmmyyyy(raw_invdt)
 
     # 14. Declared Value of Goods
     raw_val = get_val(
@@ -2636,12 +2727,13 @@ def canonicalize_extracted_data(data_dict: dict, web_mode: bool = False) -> dict
         "goods value", "invoice value", "total invoice amount", "invoice amount", "total value"
     )
     if raw_val:
-        data_dict["valgoods"] = re.sub(r'[^0-9\.]', '', str(raw_val).replace(',', ''))
+        data_dict["valgoods"] = _format_valgoods_or_list(raw_val)
 
     # 15. E-Way Bill Number
     raw_ewb = get_val("ewaybillno", "e-way bill no", "e-way bill no.", "eway bill no", "e-way bill", "ewb no", "ewaybill")
-    if raw_ewb:
-        data_dict["ewaybillno"] = re.sub(r'[^0-9]', '', str(raw_ewb))
+    if raw_ewb is not None:
+        valid_ewbs = easywaybill_service.extract_ewaybill_numbers(raw_ewb)
+        data_dict["ewaybillno"] = ", ".join(valid_ewbs)
 
     # 16. E-Way Bill Validity (strictly decoupled from Driver DL Valid Up to * / valid_upto)
     raw_ewb_upto = ""
@@ -2658,7 +2750,7 @@ def canonicalize_extracted_data(data_dict: dict, web_mode: bool = False) -> dict
             if k_clean in ("validupto", "validuptoewb", "ewbvalidupto", "ewaybillvalidupto", "ewayvalidity"):
                 raw_ewb_upto = str(v).strip()
                 break
-    sanitized_ewb_upto = _sanitize_ewb_valid_upto(raw_ewb_upto) if raw_ewb_upto else _sanitize_ewb_valid_upto(data_dict.get("Valid Upto"))
+    sanitized_ewb_upto = _sanitize_ewb_valid_upto_or_list(raw_ewb_upto) if raw_ewb_upto else _sanitize_ewb_valid_upto_or_list(data_dict.get("Valid Upto"))
     data_dict["Valid Upto"] = sanitized_ewb_upto
     if "ValidUpto" in data_dict:
         data_dict["ValidUpto"] = sanitized_ewb_upto
@@ -2947,7 +3039,8 @@ def _select_gemini_pages_for_pdf(
 
     priority_kw = (
         "consign", "lorry", "bilty", "c note", "c-note", "cngr", "cnge",
-        "tax invoice", "invoice", "e-way", "ewb", "driving", "licen", "dl no",
+        "tax invoice", "invoice", "e-way", "e-waybill", "ewaybill", "ewb",
+        "consolidated", "item details", "valid till", "driving", "licen", "dl no",
         "form 23", "vehicle", "gstin", "weight", "packages", "freight",
     )
     boilerplate_kw = (
@@ -3905,10 +3998,12 @@ async def extract_handwriting(
         if not data_dict.get("sgst"):
             data_dict["sgst"] = "0"
 
-        for date_key in ("grdt", "grdt *", "stockdt", "stockdt ", "Loading Start date *", "invoiedt", "Valid Up to *"):
+        for date_key in ("grdt", "grdt *", "stockdt", "stockdt ", "Loading Start date *", "Valid Up to *"):
             if data_dict.get(date_key):
                 data_dict[date_key] = _format_date_ddmmyyyy(data_dict[date_key])
-        data_dict["Valid Upto"] = _sanitize_ewb_valid_upto(data_dict.get("Valid Upto"))
+        if data_dict.get("invoiedt"):
+            data_dict["invoiedt"] = _format_date_or_list_ddmmyyyy(data_dict["invoiedt"])
+        data_dict["Valid Upto"] = _sanitize_ewb_valid_upto_or_list(data_dict.get("Valid Upto"))
 
         data_dict = canonicalize_extracted_data(data_dict, web_mode=is_web)
 
@@ -3919,9 +4014,10 @@ async def extract_handwriting(
         except Exception as e_ewb:
             print(f"[EasyWayBill] Enrichment fallback notice: {e_ewb}")
             raw_ewb_fallback = str(data_dict.get("ewaybillno") or "").strip()
+            fb_ewbs = easywaybill_service.extract_ewaybill_numbers(raw_ewb_fallback)
             ewaybill_enrichment = easywaybill_service.build_enrichment_meta(
                 "server_error",
-                ewaybill_no=raw_ewb_fallback if raw_ewb_fallback.isdigit() and len(raw_ewb_fallback) == 12 else "",
+                ewaybill_no=", ".join(fb_ewbs),
             )
 
         data_dict = {k: ("" if v is None else str(v)) for k, v in data_dict.items()}
@@ -4120,8 +4216,9 @@ def _build_workbook_for_docs(
                         c.value = dt_val
                         c.number_format = 'dd-mm-yyyy'
                     else:
-                        c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
-                        c.number_format = 'dd-mm-yyyy'
+                        raw_txt = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else str(val).strip()
+                        c.value = raw_txt
+                        c.number_format = '@' if (raw_txt and "," in raw_txt) else 'dd-mm-yyyy'
                 elif clean_h in TIME_COLUMN_KEYS:
                     t_val = _parse_to_time_obj(val)
                     if t_val is not None:
@@ -4197,8 +4294,9 @@ def _build_workbook_for_docs(
                         c.value = dt_val
                         c.number_format = 'dd-mm-yyyy'
                     else:
-                        c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
-                        c.number_format = 'dd-mm-yyyy'
+                        raw_txt = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else str(val).strip()
+                        c.value = raw_txt
+                        c.number_format = '@' if (raw_txt and "," in raw_txt) else 'dd-mm-yyyy'
                 elif clean_h in TIME_COLUMN_KEYS:
                     t_val = _parse_to_time_obj(val)
                     if t_val is not None:
@@ -4290,8 +4388,9 @@ def _build_workbook_for_docs(
                         cell.value = dt_val
                         cell.number_format = 'dd-mm-yyyy'
                     else:
-                        cell.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
-                        cell.number_format = 'dd-mm-yyyy'
+                        raw_txt = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else str(val).strip()
+                        cell.value = raw_txt
+                        cell.number_format = '@' if (raw_txt and "," in raw_txt) else 'dd-mm-yyyy'
                 elif clean_h in TIME_COLUMN_KEYS:
                     t_val = _parse_to_time_obj(val)
                     if t_val is not None:
@@ -4416,8 +4515,9 @@ def _build_workbook_for_docs(
                         c.value = dt_val
                         c.number_format = 'dd-mm-yyyy'
                     else:
-                        c.value = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else val
-                        c.number_format = 'dd-mm-yyyy'
+                        raw_txt = None if str(val or '').strip().lower() in ("", "none", "null", "nan") else str(val).strip()
+                        c.value = raw_txt
+                        c.number_format = '@' if (raw_txt and "," in raw_txt) else 'dd-mm-yyyy'
                 elif clean_h in TIME_COLUMN_KEYS:
                     t_val = _parse_to_time_obj(val)
                     if t_val is not None:
@@ -4512,6 +4612,7 @@ class EwayBillLookupRequest(BaseModel):
     ewaybill_no: str
     current_data: dict[str, Any] = Field(default_factory=dict)
     manual_fields: list[str] = Field(default_factory=list)
+    ocr_field_values: dict[str, Any] = Field(default_factory=dict)
     client_source: str | None = None
 
 
@@ -4539,6 +4640,7 @@ async def lookup_ewaybill_details(
             working_data,
             manual_fields=manual_set,
             requested_ewaybill_no=req.ewaybill_no,
+            ocr_field_values=req.ocr_field_values,
         )
         if enrichment_meta.get("status") in ("success", "partial_success", "verified"):
             _post_ewb_recompute_delivery_fields(enriched_data, web_mode=is_web)
@@ -4548,6 +4650,10 @@ async def lookup_ewaybill_details(
         enriched_data = working_data
         enrichment_meta = easywaybill_service.build_enrichment_meta("server_error", ewaybill_no=norm_ewb)
 
+    print(
+        f"[EasyWayBill] Manual lookup completed: source={req.client_source or 'app'}, "
+        f"status={enrichment_meta.get('status')}, manual_fields={sorted(manual_set)}"
+    )
     enriched_data = {k: ("" if v is None else str(v)) for k, v in enriched_data.items()}
     return {
         "success": True,
@@ -6161,6 +6267,19 @@ async def save_user_cloud_batch(
 
     if not req_mobile:
         return {"success": False, "error": "User mobile is required"}
+
+    for doc in req.documents:
+        if isinstance(doc, dict):
+            doc_manual = {str(f).strip() for f in (doc.get("ewaybill_manual_fields") or []) if str(f).strip()}
+            meta = doc.get("ewaybill_enrichment")
+            if isinstance(meta, dict) and isinstance(meta.get("ewaybill_items"), list):
+                for row in meta["ewaybill_items"]:
+                    if isinstance(row, dict):
+                        for rf in (row.get("manual_fields") or []):
+                            if str(rf).strip():
+                                doc_manual.add(str(rf).strip())
+            if doc_manual:
+                print(f"[EasyWayBill] Manual override persisted doc_id={doc.get('id')} fields={sorted(doc_manual)}")
 
     res = user_cloud_service.save_user_active_batch(
         mobile=req_mobile,

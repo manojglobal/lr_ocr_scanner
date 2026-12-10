@@ -208,6 +208,60 @@
 
     }
 
+    .ewb-clay-btn {
+      border-radius: 9px;
+      padding: 3px 9px;
+      font-size: 10.5px;
+      line-height: 1.25;
+      font-weight: 700;
+      border: 1px solid transparent;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+
+    .ewb-clay-retry {
+      background: linear-gradient(145deg, #fffbeb, #fde68a);
+      color: #92400e;
+      border-color: rgba(252, 211, 77, 0.9);
+      box-shadow: 0 3px 6px -1px rgba(217, 119, 6, 0.24), inset 0 2px 3px rgba(255, 255, 255, 0.9), inset 0 -2px 3px rgba(217, 119, 6, 0.18);
+    }
+
+    .ewb-clay-fetch {
+      background: linear-gradient(145deg, #f0f9ff, #bae6fd);
+      color: #0369a1;
+      border-color: rgba(125, 211, 252, 0.9);
+      box-shadow: 0 3px 6px -1px rgba(2, 132, 199, 0.24), inset 0 2px 3px rgba(255, 255, 255, 0.9), inset 0 -2px 3px rgba(2, 132, 199, 0.18);
+    }
+
+    .ewb-clay-loading {
+      background: linear-gradient(145deg, #f0f9ff, #e0f2fe);
+      color: #0369a1;
+      border-color: rgba(186, 230, 253, 0.95);
+      box-shadow: 0 2px 4px -1px rgba(2, 132, 199, 0.16), inset 0 1px 2px rgba(255, 255, 255, 0.9);
+      opacity: 0.95;
+    }
+
+    .ewb-clay-blocked {
+      background: linear-gradient(145deg, #f1f5f9, #e2e8f0);
+      color: #64748b;
+      border-color: rgba(203, 213, 225, 0.95);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), inset 0 1px 2px rgba(255, 255, 255, 0.85);
+      opacity: 0.85;
+    }
+
+    @keyframes ewbSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .ewb-spin {
+      animation: ewbSpin 0.8s linear infinite;
+    }
+
+    .ewb-clay-btn:active {
+      transform: translateY(1px);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14), inset 0 1px 2px rgba(255, 255, 255, 0.75);
+    }
+
   </style>
 
 </head>
@@ -1256,66 +1310,36 @@
 
               <div>
 
-                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">E-Way Bill No.</label>
-
-                <input type="text" id="edit_eway" class="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-sky-500 focus:bg-white transition" />
-
-              </div>
-
-              <div>
-
-                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">E-Way Bill Valid Upto</label>
-
-                <div class="relative">
-
-                  <input type="text" id="edit_validupto" placeholder="DD-MM-YYYY" class="w-full px-2.5 py-1.5 pr-8 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
-
-                  <div class="absolute inset-y-0 right-0 pr-2.5 flex items-center cursor-pointer text-slate-400 hover:text-sky-600" onclick="openHybridDatePickerWeb('edit_validupto', 'edit_validupto_picker')">
-
-                    <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
-
-                    <input type="date" id="edit_validupto_picker" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer pointer-events-auto" />
-
-                  </div>
-
-                </div>
-
-              </div>
-
-              <div>
-
-                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Invoice No.</label>
-
-                <input type="text" id="edit_invno" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-sky-500 focus:bg-white transition" />
-
-              </div>
-
-              <div>
-
-                <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Invoice Date</label>
-
-                <div class="relative">
-
-                  <input type="text" id="edit_invdt" placeholder="DD-MM-YYYY" class="w-full px-2.5 py-1.5 pr-8 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800 focus:border-sky-500 focus:bg-white transition" />
-
-                  <div class="absolute inset-y-0 right-0 pr-2.5 flex items-center cursor-pointer text-slate-400 hover:text-sky-600" onclick="openHybridDatePickerWeb('edit_invdt', 'edit_invdt_picker')">
-
-                    <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
-
-                    <input type="date" id="edit_invdt_picker" class="opacity-0 absolute inset-0 w-full h-full cursor-pointer pointer-events-auto" />
-
-                  </div>
-
-                </div>
-
-              </div>
-
-              <div>
-
                 <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Freight Term</label>
 
                 <input type="text" id="edit_grtype" placeholder="TO PAY / TO B" class="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-sky-500 focus:bg-white transition" />
 
+              </div>
+
+              <!-- Compatibility bridge keeping legacy summary IDs synced with the dynamic EWB & Invoice table -->
+              <div class="hidden" aria-hidden="true">
+                <input type="hidden" id="edit_eway" />
+                <input type="hidden" id="edit_validupto" />
+                <input type="hidden" id="edit_invno" />
+                <input type="hidden" id="edit_invdt" />
+              </div>
+
+              <div class="sm:col-span-2 rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs" id="ewbDetailsCardWeb">
+                <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-200 bg-white">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="text-xs font-bold text-slate-800">E-Way Bill &amp; Invoice Details</span>
+                    <span id="ewbCountBadgeWeb" class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">0 E-Way Bills</span>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-[28px_1.05fr_1fr_50px] gap-2 px-3 py-1.5 bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-700 items-center">
+                  <div>No.</div>
+                  <div>E-Way Bill No.</div>
+                  <div>Invoice No.</div>
+                  <div class="text-center">Details</div>
+                </div>
+
+                <div id="ewbItemsTableBodyWeb" class="divide-y divide-slate-100 bg-white"></div>
               </div>
 
               <div>
@@ -3937,6 +3961,39 @@
       return sanitizeEwbValidUptoWeb(val);
     }
 
+    function formatDateOrListDdMmYyyyWeb(val) {
+      if (val === null || val === undefined) return '';
+      const raw = String(val).trim();
+      if (!raw) return '';
+      if (!raw.includes(',')) return formatDdMmYyyyWeb(raw);
+      return raw
+        .split(',')
+        .map(part => formatDdMmYyyyWeb(part.trim()))
+        .filter(Boolean)
+        .join(', ');
+    }
+
+    function sanitizeEwbValidUptoOrListWeb(val) {
+      if (val === null || val === undefined) return '';
+      const raw = String(val).trim();
+      if (!raw) return '';
+      if (!raw.includes(',')) return sanitizeEwbValidUptoWeb(raw);
+      return raw
+        .split(',')
+        .map(part => sanitizeEwbValidUptoWeb(part.trim()))
+        .filter(Boolean)
+        .join(', ');
+    }
+
+    function parseValidDateListWeb(val) {
+      const cleaned = sanitizeEwbValidUptoOrListWeb(val);
+      if (!cleaned) return [];
+      return cleaned
+        .split(',')
+        .map(part => parseValidDateObjWeb(part.trim()))
+        .filter(Boolean);
+    }
+
     function parseTimeHmWeb(val) {
       if (val === null || val === undefined) return null;
       const s = String(val).trim();
@@ -3989,12 +4046,14 @@
         return (exp !== undefined && exp !== null && String(exp).trim() !== '') ? String(exp).trim() : '';
       }
       const startStr = data['GrDate'] || data['grdt *'] || data['grdt'] || data['stockdt'] || data['stockdt '] || '';
-      const endStr = sanitizeEwbValidUptoWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
+      const rawValidUpto = data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '';
       const d1 = parseValidDateObjWeb(startStr);
-      const d2 = parseValidDateObjWeb(endStr);
-      if (d1 && d2) {
-        const diffDays = Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
-        if (diffDays >= 0) return String(diffDays);
+      const validDates = parseValidDateListWeb(rawValidUpto);
+      if (d1 && validDates.length > 0) {
+        const diffCandidates = validDates
+          .map(d2 => Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24)))
+          .filter(diff => diff >= 0);
+        if (diffCandidates.length > 0) return String(Math.max(...diffCandidates));
       }
       const exp = data['TransitDays'] ?? data['Transit Days'] ?? data['transit_days'] ?? data['transit days'] ?? '';
       return (exp !== undefined && exp !== null && String(exp).trim() !== '') ? String(exp).trim() : '';
@@ -4141,9 +4200,10 @@
         case 'CollectionBranch':
           fieldKey = 'collectionstncode';
           break;
-        case 'FTL':
-          fieldKey = 'ftl';
-          break;
+        case 'FTL': {
+          const ftlCell = getBnfFieldValue(data, 'ftl');
+          return String(ftlCell).trim().toUpperCase() === 'FTL' ? 'F' : ftlCell;
+        }
         case 'PCS':
           fieldKey = 'pckgs';
           break;
@@ -4174,7 +4234,7 @@
         }
         case 'ValidUpto': {
           const vuRaw = data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '';
-          return sanitizeEwbValidUptoWeb(vuRaw);
+          return sanitizeEwbValidUptoOrListWeb(vuRaw);
         }
         case 'InvoiceNo':
           fieldKey = 'invoiceno';
@@ -4210,13 +4270,13 @@
 
         const rawDate = data[fieldKey] || (fieldKey.includes('grdt') ? (data['grdt'] || data['grdt *'] || data['date']) : '');
 
-        if (rawDate) return formatDdMmYyyyWeb(rawDate);
+        if (rawDate) return fieldKey === 'invoiedt' ? formatDateOrListDdMmYyyyWeb(rawDate) : formatDdMmYyyyWeb(rawDate);
 
       }
 
       if (fieldKey === 'Valid Upto') {
 
-        return sanitizeEwbValidUptoWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
+        return sanitizeEwbValidUptoOrListWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
 
       }
 
@@ -4320,7 +4380,7 @@
 
       if (fieldKey === 'Loading Start date *') return resolveLoadingStartDateWeb(data);
 
-      if (fieldKey === 'Valid Upto') return sanitizeEwbValidUptoWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
+      if (fieldKey === 'Valid Upto') return sanitizeEwbValidUptoOrListWeb(data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '');
 
       if (fieldKey === 'stockdt ' || fieldKey === 'stockdt') return data['stockdt '] || data['stockdt'] || data['grdt'] || '';
 
@@ -10421,7 +10481,9 @@
 
       for (const dk of ['grdt', 'grdt *', 'stockdt', 'invoiedt', 'ewaybilldt', 'EwayBillDate', 'Valid Up to *', 'OrderDate', 'Order Date', 'ExpectedDeliveryDate', 'Expected Delivery Date']) {
         if (result.data[dk]) {
-          result.data[dk] = formatDdMmYyyyWeb(result.data[dk]);
+          result.data[dk] = (dk === 'invoiedt')
+            ? formatDateOrListDdMmYyyyWeb(result.data[dk])
+            : formatDdMmYyyyWeb(result.data[dk]);
         }
       }
       if ('Loading Start date *' in result.data || 'LoadingStartDate' in result.data || 'Loading Date' in result.data) {
@@ -10439,7 +10501,7 @@
         }
       }
       if ('Valid Upto' in result.data || 'validupto' in result.data || 'ewb valid upto' in result.data || 'ewb_valid_upto' in result.data || 'e-way bill valid upto' in result.data) {
-        const cleanEwbValid = sanitizeEwbValidUptoWeb(result.data['Valid Upto'] || result.data['validupto'] || result.data['ewb valid upto'] || result.data['ewb_valid_upto'] || result.data['e-way bill valid upto'] || '');
+        const cleanEwbValid = sanitizeEwbValidUptoOrListWeb(result.data['Valid Upto'] || result.data['validupto'] || result.data['ewb valid upto'] || result.data['ewb_valid_upto'] || result.data['e-way bill valid upto'] || '');
         result.data['Valid Upto'] = cleanEwbValid;
         if ('validupto' in result.data) result.data['validupto'] = cleanEwbValid;
       }
@@ -11607,8 +11669,6 @@
       const pairs = [
         { textId: 'edit_grdt', pickerId: 'edit_grdt_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
         { textId: 'edit_ewaybilldt', pickerId: 'edit_ewaybilldt_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
-        { textId: 'edit_validupto', pickerId: 'edit_validupto_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
-        { textId: 'edit_invdt', pickerId: 'edit_invdt_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
         { textId: 'edit_loading_date', pickerId: 'edit_loading_date_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
         { textId: 'edit_order_date', pickerId: 'edit_order_date_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
         { textId: 'edit_expected_delivery_date', pickerId: 'edit_expected_delivery_date_picker', onAfterChange: () => { if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem(); } },
@@ -11884,9 +11944,10 @@
 
     // --- E-Way Bill Dynamic Enrichment Helpers (Backend Single Source of Truth) ---
     const EWB_STATUS_META_WEB = {
-      loading: { message: 'Fetching E-Way Bill details...', tone: 'blue' },
-      success: { message: 'E-Way Bill details fetched successfully', tone: 'green' },
-      partial_success: { message: 'E-Way Bill details partially updated', tone: 'green' },
+      pending: { message: 'Pending', tone: 'grey' },
+      loading: { message: 'Fetching details...', tone: 'blue' },
+      success: { message: 'Details fetched successfully', tone: 'green' },
+      partial_success: { message: 'Details partially updated', tone: 'green' },
       verified: { message: 'E-Way Bill details verified', tone: 'green' },
       not_found: { message: 'E-Way Bill not found', tone: 'red' },
       missing_number: { message: 'E-Way Bill number not available', tone: 'grey' },
@@ -11903,6 +11964,260 @@
       disabled: { message: 'E-Way Bill lookup disabled', tone: 'grey' },
       refresh_required: { message: 'E-Way Bill details require refresh', tone: 'amber' }
     };
+
+    const EWB_ROW_RETRYABLE_STATUSES_WEB = new Set([
+      'not_found', 'server_error', 'network_error', 'timeout',
+      'auth_error', 'access_denied', 'rate_limited',
+      'organization_required', 'gstin_required'
+    ]);
+
+    const EWB_MAX_RETRY_ATTEMPTS_WEB = 3;
+    const _ewbRowInFlightKeysWeb = new Set();
+
+    function normalizeRetryCountsMapWeb(rawMap) {
+      const out = {};
+      if (rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap)) {
+        Object.entries(rawMap).forEach(([k, v]) => {
+          const ewb = String(k || '').trim();
+          const cnt = parseInt(v, 10);
+          if (ewb && Number.isFinite(cnt) && cnt > 0) out[ewb] = cnt;
+        });
+      }
+      return out;
+    }
+
+    function getEwbRowRetryCountWeb(row, overrideEwb = null) {
+      if (!row || typeof row !== 'object') return 0;
+      const ewb = String(overrideEwb !== null ? overrideEwb : (row.ewaybill_no || row.ewb_no || '')).trim();
+      const map = normalizeRetryCountsMapWeb(row.retry_counts_by_ewb);
+      if (ewb && Object.prototype.hasOwnProperty.call(map, ewb)) {
+        return map[ewb];
+      }
+      if (Object.keys(map).length > 0) {
+        return 0;
+      }
+      const fallback = parseInt(row.retry_count, 10);
+      return Number.isFinite(fallback) && fallback > 0 ? fallback : 0;
+    }
+
+    function stripEwbRetrySuffixWeb(msg) {
+      return String(msg || '')
+        .replace(/\s*\((?:Attempt\s+\d+\/\d+|Blocked\s+after\s+\d+\s+tries)\)\s*$/i, '')
+        .trim();
+    }
+
+    function formatEwbRetryStatusMsgWeb(baseMsg, attempts, status) {
+      const cleanBase = stripEwbRetrySuffixWeb(baseMsg) || (EWB_STATUS_META_WEB[status]?.message) || 'Pending';
+      if (status === 'success' || status === 'partial_success' || status === 'verified' || status === 'loading') {
+        return cleanBase;
+      }
+      if (attempts >= EWB_MAX_RETRY_ATTEMPTS_WEB) {
+        return `${cleanBase} (Blocked after ${EWB_MAX_RETRY_ATTEMPTS_WEB} tries)`;
+      }
+      if (attempts > 0) {
+        return `${cleanBase} (Attempt ${attempts}/${EWB_MAX_RETRY_ATTEMPTS_WEB})`;
+      }
+      return cleanBase;
+    }
+
+    function recordEwbRowFailedAttemptWeb(row, rawEwb, attempts, status, baseMsg) {
+      if (!row || typeof row !== 'object') return;
+      const safeAttempts = Math.max(0, parseInt(attempts, 10) || 0);
+      const map = normalizeRetryCountsMapWeb(row.retry_counts_by_ewb);
+      if (rawEwb) map[rawEwb] = safeAttempts;
+      row.retry_counts_by_ewb = map;
+      row.retry_count = safeAttempts;
+      row.status = status;
+      row.message = formatEwbRetryStatusMsgWeb(baseMsg, safeAttempts, status);
+    }
+
+    function parsePositivePaiseWeb(rawVal) {
+      if (rawVal === null || rawVal === undefined) return null;
+      let clean = String(rawVal).replace(/,/g, '').replace(/₹/g, '').trim();
+      if (!clean) return null;
+      const m = clean.match(/^(\d+)(?:\.(\d+))?$/);
+      if (!m) return null;
+      const whole = parseInt(m[1], 10);
+      if (!Number.isFinite(whole)) return null;
+      const fracRaw = (m[2] || '').padEnd(2, '0');
+      const fracTwo = parseInt(fracRaw.slice(0, 2) || '0', 10);
+      const fracRound = fracRaw.length > 2 && parseInt(fracRaw[2], 10) >= 5 ? 1 : 0;
+      const paise = whole * 100 + fracTwo + fracRound;
+      return paise > 0 ? paise : null;
+    }
+
+    function formatPaiseWeb(paise) {
+      if (!Number.isFinite(paise) || paise <= 0) return '';
+      const whole = Math.floor(paise / 100);
+      const rem = paise % 100;
+      if (rem === 0) return String(whole);
+      if (rem % 10 === 0) return `${whole}.${Math.floor(rem / 10)}`;
+      return `${whole}.${String(rem).padStart(2, '0')}`;
+    }
+
+    function splitValgoodsListWeb(raw) {
+      if (raw === null || raw === undefined) return [];
+      const s = String(raw).trim();
+      if (!s || ['none', 'null', 'nan'].includes(s.toLowerCase())) return [];
+      let rawParts = [];
+      if (!s.includes(',')) {
+        rawParts = [s];
+      } else if (s.includes(', ')) {
+        rawParts = s.split(/,\s+/).map(p => p.trim()).filter(Boolean);
+      } else if (/^\d{1,3}(?:,\d{2,3})+(?:\.\d+)?$/.test(s)) {
+        rawParts = [s.replace(/,/g, '')];
+      } else {
+        rawParts = s.split(',').map(p => p.trim()).filter(Boolean);
+      }
+      const out = [];
+      rawParts.forEach((p) => {
+        const paise = parsePositivePaiseWeb(p);
+        if (paise !== null) {
+          const formatted = formatPaiseWeb(paise);
+          if (formatted) out.push(formatted);
+        }
+      });
+      return out;
+    }
+
+    function computeItemsTotalValgoodsWeb(items) {
+      if (!Array.isArray(items) || items.length === 0) return '';
+      const vals = [];
+      items.forEach((row) => {
+        if (!row) return;
+        const paise = parsePositivePaiseWeb(row.invoice_value ?? row.valgoods);
+        if (paise === null) return;
+        const formatted = formatPaiseWeb(paise);
+        if (formatted) vals.push(formatted);
+      });
+      return vals.length > 0 ? vals.join(', ') : '';
+    }
+
+    function isEwbRowNonEmptyWeb(row) {
+      if (!row || typeof row !== 'object') return false;
+      return Boolean(
+        String(row.ewaybill_no || row.ewb_no || '').trim() ||
+        String(row.invoice_no || row.invoiceno || '').trim() ||
+        String(row.invoice_date || row.invoiedt || '').trim() ||
+        String(row.valid_upto || row.validUpto || '').trim() ||
+        String(row.invoice_value || row.valgoods || '').trim()
+      );
+    }
+
+    function normalizeRowUpdatedFieldKeyWeb(rawKey) {
+      switch (String(rawKey || '').trim()) {
+        case 'ewb_no':
+        case 'ewaybillno':
+          return 'ewaybill_no';
+        case 'invoiceno':
+          return 'invoice_no';
+        case 'invoiedt':
+          return 'invoice_date';
+        case 'Valid Upto':
+        case 'validupto':
+        case 'validUpto':
+          return 'valid_upto';
+        case 'valgoods':
+          return 'invoice_value';
+        default:
+          return String(rawKey || '').trim();
+      }
+    }
+
+    function splitCsvValuesWeb(raw) {
+      if (raw === null || raw === undefined) return [];
+      const s = String(raw).trim();
+      if (!s) return [];
+      return s.split(',').map(p => p.trim()).filter(Boolean);
+    }
+
+    function normalizeSingleEwbItemWeb(rawItem, indexNum, ocrEngine = '') {
+      const it = (rawItem && typeof rawItem === 'object') ? rawItem : {};
+      const ewbNo = String(it.ewaybill_no || it.ewb_no || it.ewaybillno || '').trim();
+      const rawStatus = String(it.status || '').trim();
+      const fallbackStatus = ocrEngine === 'ml_fallback' ? 'offline' : (ewbNo ? 'pending' : 'missing_number');
+      const status = rawStatus || fallbackStatus;
+      const specMsg = (EWB_STATUS_META_WEB[status] && EWB_STATUS_META_WEB[status].message) || 'Pending';
+      const apiVals = {};
+      if (it.api_field_values && typeof it.api_field_values === 'object') {
+        Object.entries(it.api_field_values).forEach(([k, v]) => {
+          if (k && v !== undefined && v !== null) {
+            apiVals[normalizeRowUpdatedFieldKeyWeb(k)] = String(v);
+          }
+        });
+      }
+      const retryMap = normalizeRetryCountsMapWeb(it.retry_counts_by_ewb);
+      const rawRetryCnt = parseInt(it.retry_count, 10);
+      const retryCount = ewbNo && Object.prototype.hasOwnProperty.call(retryMap, ewbNo)
+        ? retryMap[ewbNo]
+        : (Object.keys(retryMap).length > 0 ? 0 : (Number.isFinite(rawRetryCnt) && rawRetryCnt > 0 ? rawRetryCnt : 0));
+      if (ewbNo && retryCount > 0 && !Object.prototype.hasOwnProperty.call(retryMap, ewbNo)) {
+        retryMap[ewbNo] = retryCount;
+      }
+      return {
+        index: Number.isInteger(it.index) && it.index > 0 ? it.index : (indexNum + 1),
+        ewaybill_no: ewbNo,
+        invoice_no: String(it.invoice_no || it.invoiceno || '').trim(),
+        invoice_date: formatDdMmYyyyWeb(it.invoice_date || it.invoiedt || ''),
+        valid_upto: sanitizeEwbValidUptoWeb(it.valid_upto || it.validUpto || ''),
+        invoice_value: String(it.invoice_value || it.valgoods || '').trim(),
+        status,
+        message: formatEwbRetryStatusMsgWeb(String(it.message || specMsg), retryCount, status),
+        updated_fields: Array.isArray(it.updated_fields)
+          ? [...new Set(it.updated_fields.map(normalizeRowUpdatedFieldKeyWeb).filter(Boolean))]
+          : [],
+        api_field_values: apiVals,
+        manual_fields: Array.isArray(it.manual_fields)
+          ? [...new Set(it.manual_fields.map(k => String(k || '').trim()).filter(Boolean))]
+          : [],
+        retry_count: retryCount,
+        retry_counts_by_ewb: retryMap,
+        checked_at: it.checked_at || null,
+        expanded: Boolean(it.expanded)
+      };
+    }
+
+    function buildEwbItemsFallbackFromDataWeb(dataObj, ocrEngine = '', rawMeta = null) {
+      const d = dataObj && typeof dataObj === 'object' ? dataObj : {};
+      const ewbs = splitCsvValuesWeb(d['ewaybillno']);
+      const invNos = splitCsvValuesWeb(d['invoiceno']);
+      const invDts = splitCsvValuesWeb(formatDateOrListDdMmYyyyWeb(d['invoiedt'] || ''));
+      const validUptos = splitCsvValuesWeb(
+        sanitizeEwbValidUptoOrListWeb(d['Valid Upto'] || d['ValidUpto'] || d['validupto'] || '')
+      );
+      const valGoodsList = splitValgoodsListWeb(d['valgoods'] || '');
+      const count = Math.max(ewbs.length, invNos.length, invDts.length, validUptos.length);
+      if (count === 0) return [];
+      const fallbackStatus = (rawMeta && rawMeta.status)
+        ? String(rawMeta.status)
+        : (ocrEngine === 'ml_fallback' ? 'offline' : 'pending');
+      const metaUpdated = new Set(Array.isArray(rawMeta?.updated_fields) ? rawMeta.updated_fields : []);
+      const rowEligible = ['ewaybillno', 'invoiceno', 'invoiedt', 'Valid Upto', 'valgoods']
+        .filter(k => metaUpdated.has(k))
+        .map(normalizeRowUpdatedFieldKeyWeb);
+      const rows = [];
+      for (let i = 0; i < count; i++) {
+        const ewb = ewbs[i] || '';
+        const rowStatus = ewb ? (count === 1 ? fallbackStatus : 'pending') : 'missing_number';
+        const rowVal = count === 1
+          ? String(d['valgoods'] || '').trim()
+          : (valGoodsList.length > 1 ? (valGoodsList[i] || '') : '');
+        rows.push(normalizeSingleEwbItemWeb({
+          index: i + 1,
+          ewaybill_no: ewb,
+          invoice_no: invNos[i] || '',
+          invoice_date: invDts[i] || '',
+          valid_upto: validUptos[i] || '',
+          invoice_value: rowVal,
+          status: rowStatus,
+          message: (rowStatus === 'pending' ? 'Pending' : (EWB_STATUS_META_WEB[rowStatus]?.message || '')),
+          updated_fields: count === 1 ? rowEligible : [],
+          api_field_values: count === 1 && rawMeta?.api_field_values ? Object.assign({}, rawMeta.api_field_values) : {},
+          expanded: false
+        }, i, ocrEngine));
+      }
+      return rows;
+    }
 
     function getStep2FieldKeyByIdWeb(inputId) {
       if (!Array.isArray(STEP2_INPUT_CONFIG)) return '';
@@ -11922,6 +12237,11 @@
     function normalizeEwbEnrichmentMetaWeb(rawMeta, dataObj = null, ocrEngine = '') {
       const d = dataObj && typeof dataObj === 'object' ? dataObj : {};
       const ewbNo = String((rawMeta && rawMeta.ewaybill_no) || d['ewaybillno'] || '').trim();
+      const rawItems = (rawMeta && Array.isArray(rawMeta.ewaybill_items)) ? rawMeta.ewaybill_items : null;
+      const items = (rawItems && rawItems.length > 0)
+        ? rawItems.map((it, idx) => normalizeSingleEwbItemWeb(it, idx, ocrEngine))
+        : buildEwbItemsFallbackFromDataWeb(d, ocrEngine, rawMeta);
+
       if (rawMeta && typeof rawMeta === 'object' && rawMeta.status) {
         return {
           status: String(rawMeta.status),
@@ -11933,6 +12253,7 @@
           api_field_values: (rawMeta.api_field_values && typeof rawMeta.api_field_values === 'object')
             ? Object.assign({}, rawMeta.api_field_values)
             : {},
+          ewaybill_items: items,
           checked_at: rawMeta.checked_at || null
         };
       }
@@ -11943,6 +12264,7 @@
           ewaybill_no: ewbNo,
           updated_fields: [],
           api_field_values: {},
+          ewaybill_items: items,
           checked_at: null
         };
       }
@@ -11952,8 +12274,583 @@
         ewaybill_no: ewbNo,
         updated_fields: [],
         api_field_values: {},
+        ewaybill_items: items,
         checked_at: null
       };
+    }
+
+    function getActiveEwbItemsWeb() {
+      if (!activeItem) return [];
+      activeItem.ewaybill_enrichment = normalizeEwbEnrichmentMetaWeb(
+        activeItem.ewaybill_enrichment,
+        activeItem.data,
+        activeItem.ocrEngine
+      );
+      return activeItem.ewaybill_enrichment.ewaybill_items || [];
+    }
+
+    function getEwbRowActionModeWeb(row, isOffline) {
+      if (!row || isOffline) return 'none';
+      const st = String(row.status || '').trim();
+      if (st === 'loading') return 'loading';
+      if (st === 'success' || st === 'verified') return 'none';
+      if (getEwbRowRetryCountWeb(row) >= EWB_MAX_RETRY_ATTEMPTS_WEB && String(row.ewaybill_no || '').trim()) {
+        return 'blocked';
+      }
+      if (EWB_ROW_RETRYABLE_STATUSES_WEB.has(st)) return 'retry';
+      if (String(row.ewaybill_no || '').trim()) return 'fetch';
+      return 'none';
+    }
+
+    function getEwbRowStatusStyleWeb(row) {
+      const st = String((row && row.status) || 'pending').trim();
+      const tone = (EWB_STATUS_META_WEB[st] && EWB_STATUS_META_WEB[st].tone) || 'grey';
+      const msg = String((row && row.message) || (EWB_STATUS_META_WEB[st]?.message) || 'Pending');
+      if (tone === 'green') return { cls: 'text-emerald-700', dot: 'bg-emerald-500', msg };
+      if (tone === 'red') return { cls: 'text-red-700', dot: 'bg-red-500', msg };
+      if (tone === 'amber') return { cls: 'text-amber-700', dot: 'bg-amber-500', msg };
+      if (tone === 'blue') return { cls: 'text-sky-700', dot: 'bg-sky-500 animate-pulse', msg };
+      return { cls: 'text-slate-600', dot: 'bg-slate-400', msg };
+    }
+
+    function updateEwbTableFooterAndBadgeWeb() {
+      const total = getActiveEwbItemsWeb().length;
+      const badgeEl = document.getElementById('ewbCountBadgeWeb');
+      if (badgeEl) badgeEl.textContent = `${total} ${total === 1 ? 'E-Way Bill' : 'E-Way Bills'}`;
+    }
+
+    function syncEwbRowsToSummaryWeb(options = {}) {
+      if (!activeItem || !activeItem.data) return;
+      const d = activeItem.data;
+      const items = getActiveEwbItemsWeb();
+      const nonEmpty = items.filter(isEwbRowNonEmptyWeb);
+
+      const joinCol = (getter) => nonEmpty.map(getter).filter(Boolean).join(', ');
+      const ewbCsv = joinCol(r => String(r.ewaybill_no || '').trim());
+      const invNoCsv = joinCol(r => String(r.invoice_no || '').trim());
+      const invDtCsv = joinCol(r => formatDdMmYyyyWeb(r.invoice_date || ''));
+      const validUptoCsv = joinCol(r => sanitizeEwbValidUptoWeb(r.valid_upto || ''));
+
+      d['ewaybillno'] = ewbCsv;
+      d['invoiceno'] = invNoCsv;
+      d['invoiedt'] = invDtCsv;
+      d['Valid Upto'] = validUptoCsv;
+      d['validupto'] = validUptoCsv;
+
+      const setHiddenVal = (id, v) => {
+        const el = document.getElementById(id);
+        if (el) el.value = v || '';
+      };
+      setHiddenVal('edit_eway', ewbCsv);
+      setHiddenVal('edit_invno', invNoCsv);
+      setHiddenVal('edit_invdt', invDtCsv);
+      setHiddenVal('edit_validupto', validUptoCsv);
+
+      if (activeItem.ewaybill_enrichment) {
+        activeItem.ewaybill_enrichment.ewaybill_no = ewbCsv;
+        const aggUpdated = new Set(Array.isArray(activeItem.ewaybill_enrichment.updated_fields) ? activeItem.ewaybill_enrichment.updated_fields : []);
+        [
+          ['ewaybill_no', 'ewaybillno'],
+          ['invoice_no', 'invoiceno'],
+          ['invoice_date', 'invoiedt'],
+          ['valid_upto', 'Valid Upto']
+        ].forEach(([rk, fk]) => {
+          const anyRowHas = nonEmpty.some(r => Array.isArray(r.updated_fields) && r.updated_fields.includes(rk));
+          if (anyRowHas) aggUpdated.add(fk);
+          else aggUpdated.delete(fk);
+        });
+        activeItem.ewaybill_enrichment.updated_fields = [...aggUpdated];
+      }
+
+      if (options.recomputeValgoods) {
+        const hasFailedRow = nonEmpty.some(r => EWB_ROW_RETRYABLE_STATUSES_WEB.has(String(r.status || '').trim()));
+        const existingVal = String(d['valgoods'] || '').trim();
+        const isManualVal = String(d['_valgoods_manual'] || '') === 'true';
+        const computedTotal = computeItemsTotalValgoodsWeb(nonEmpty);
+        if (!isManualVal && computedTotal && (!hasFailedRow || !existingVal || options.forceValgoods)) {
+          d['valgoods'] = computedTotal;
+          const vgEl = document.getElementById('edit_valgoods');
+          if (vgEl) vgEl.value = computedTotal;
+          if (activeItem.ewaybill_enrichment) {
+            const anyVgApi = nonEmpty.some(r => Array.isArray(r.updated_fields) && r.updated_fields.includes('invoice_value'));
+            const aggSet = new Set(activeItem.ewaybill_enrichment.updated_fields || []);
+            if (anyVgApi && !hasFailedRow) aggSet.add('valgoods');
+            else if (!anyVgApi) aggSet.delete('valgoods');
+            activeItem.ewaybill_enrichment.updated_fields = [...aggSet];
+          }
+          if (typeof updateStep2FieldHighlightByIdWeb === 'function') {
+            updateStep2FieldHighlightByIdWeb('edit_valgoods');
+          }
+        }
+      }
+
+      if (typeof recomputeAutoFieldsOnEditFormWeb === 'function') {
+        recomputeAutoFieldsOnEditFormWeb('validupto');
+      }
+      if (typeof applyEwbHighlightsWeb === 'function') {
+        applyEwbHighlightsWeb();
+      }
+      updateEwbTableFooterAndBadgeWeb();
+    }
+
+    function renderEwbRowStatusInnerHtmlWeb(row, idx, isOffline) {
+      const stStyle = getEwbRowStatusStyleWeb(row);
+      const actionMode = getEwbRowActionModeWeb(row, isOffline);
+      const actionBtnHtml = actionMode === 'loading'
+        ? `<button type="button" disabled data-ewb-action="loading" data-row-idx="${idx}" class="ml-auto ewb-clay-btn ewb-clay-loading inline-flex items-center gap-1 cursor-not-allowed shrink-0"><svg class="w-3 h-3 ewb-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span>Loading...</span></button>`
+        : (actionMode === 'blocked'
+          ? `<button type="button" disabled data-ewb-action="blocked" data-row-idx="${idx}" title="Blocked after 3 failed tries" class="ml-auto ewb-clay-btn ewb-clay-blocked inline-flex items-center gap-1 cursor-not-allowed shrink-0"><svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg><span>Blocked</span></button>`
+          : (actionMode === 'retry' || actionMode === 'fetch'
+            ? `<button type="button" data-ewb-action="fetch" data-row-idx="${idx}" onclick="fetchSingleEwbRowWeb(${idx})" class="ml-auto ewb-clay-btn ${actionMode === 'retry' ? 'ewb-clay-retry' : 'ewb-clay-fetch'} cursor-pointer shrink-0">${actionMode === 'retry' ? 'Retry' : 'Fetch'}</button>`
+            : ''));
+      return `
+        <span class="w-2 h-2 rounded-full ${stStyle.dot} shrink-0"></span>
+        <span class="text-xs font-medium ${stStyle.cls} break-words leading-snug" data-ewb-row-status="${idx}">${escapeHtmlStr(stStyle.msg)}</span>
+        ${actionBtnHtml}
+      `;
+    }
+
+    function renderEwbItemsTableWeb() {
+      const container = document.getElementById('ewbItemsTableBodyWeb');
+      if (!container) return;
+      const items = getActiveEwbItemsWeb();
+      const isOffline = Boolean(activeItem && activeItem.ocrEngine === 'ml_fallback');
+      updateEwbTableFooterAndBadgeWeb();
+
+      if (items.length === 0) {
+        container.innerHTML = `<div class="px-3 py-4 text-center text-xs text-slate-400">No E-Way Bills extracted.</div>`;
+        if (window.lucide && lucide.createIcons) lucide.createIcons();
+        return;
+      }
+
+      const borderClsFor = (row, fk) => {
+        const isApi = Array.isArray(row.updated_fields) && row.updated_fields.includes(fk);
+        return isApi
+          ? 'border-emerald-500 ewb-field-highlight bg-white'
+          : 'border-slate-200 bg-white focus:border-sky-500';
+      };
+
+      const dateDrawerFieldHtml = (row, idx, rowKey, labelText) => {
+        const textId = `ewb_row_${idx}_${rowKey}`;
+        const pickerId = `${textId}_picker`;
+        const val = row[rowKey] || '';
+        const isoVal = typeof toIsoDateForPickerWeb === 'function' ? toIsoDateForPickerWeb(val) : '';
+        return `
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">${escapeHtmlStr(labelText)}</label>
+            <div class="relative">
+              <input
+                type="text"
+                id="${textId}"
+                value="${escapeHtmlStr(val)}"
+                placeholder="DD-MM-YYYY"
+                data-ewb-row="${idx}"
+                data-ewb-key="${rowKey}"
+                oninput="onEwbRowFieldInputWeb(${idx}, '${rowKey}', this)"
+                onchange="onEwbRowFieldChangeWeb(${idx}, '${rowKey}', this)"
+                class="w-full px-2.5 py-1.5 pr-8 text-xs rounded-full border outline-none transition ${borderClsFor(row, rowKey)}"
+              />
+              <div class="absolute inset-y-0 right-0 pr-2.5 flex items-center cursor-pointer text-slate-400 hover:text-sky-600" onclick="openHybridDatePickerWeb('${textId}', '${pickerId}')">
+                <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
+                <input
+                  type="date"
+                  id="${pickerId}"
+                  value="${escapeHtmlStr(isoVal)}"
+                  onchange="onEwbRowDatePickerChangeWeb(${idx}, '${rowKey}', '${textId}', this)"
+                  class="opacity-0 absolute inset-0 w-full h-full cursor-pointer pointer-events-auto"
+                />
+              </div>
+            </div>
+          </div>`;
+      };
+
+      container.innerHTML = items.map((row, idx) => {
+        const chevronIcon = row.expanded ? 'chevron-up' : 'chevron-down';
+        return `
+          <div class="bg-white" data-ewb-row-idx="${idx}">
+            <div class="grid grid-cols-[28px_1.05fr_1fr_50px] gap-2 px-3 py-2 items-center">
+              <div class="text-xs font-medium text-slate-500 tabular-nums">${idx + 1}</div>
+              <div>
+                <input
+                  type="text"
+                  value="${escapeHtmlStr(row.ewaybill_no)}"
+                  placeholder="12-digit EWB No."
+                  data-ewb-row="${idx}"
+                  data-ewb-key="ewaybill_no"
+                  oninput="onEwbRowFieldInputWeb(${idx}, 'ewaybill_no', this)"
+                  onchange="onEwbRowFieldChangeWeb(${idx}, 'ewaybill_no', this)"
+                  class="w-full px-2.5 py-1.5 text-xs font-mono rounded-full border outline-none transition ${borderClsFor(row, 'ewaybill_no')}"
+                />
+              </div>
+              <div>
+                <input
+                  type="text"
+                  value="${escapeHtmlStr(row.invoice_no)}"
+                  placeholder="Invoice No."
+                  data-ewb-row="${idx}"
+                  data-ewb-key="invoice_no"
+                  oninput="onEwbRowFieldInputWeb(${idx}, 'invoice_no', this)"
+                  onchange="onEwbRowFieldChangeWeb(${idx}, 'invoice_no', this)"
+                  class="w-full px-2.5 py-1.5 text-xs rounded-full border outline-none transition ${borderClsFor(row, 'invoice_no')}"
+                />
+              </div>
+              <div class="flex justify-center">
+                <button
+                  type="button"
+                  onclick="toggleEwbRowExpandWeb(${idx})"
+                  title="${row.expanded ? 'Hide details' : 'Show details'}"
+                  aria-expanded="${row.expanded ? 'true' : 'false'}"
+                  class="w-7 h-7 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600 transition cursor-pointer"
+                >
+                  <i data-lucide="${chevronIcon}" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </div>
+            ${row.expanded ? `
+              <div class="px-3 pb-3 pt-1">
+                <div class="rounded-xl bg-slate-50 border border-slate-100 p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  ${dateDrawerFieldHtml(row, idx, 'invoice_date', 'Invoice Date')}
+                  ${dateDrawerFieldHtml(row, idx, 'valid_upto', 'E-Way Bill Valid Upto')}
+                  <div>
+                    <label class="block text-[11px] font-semibold text-slate-600 mb-0.5">Invoice Value (₹)</label>
+                    <input
+                      type="text"
+                      value="${escapeHtmlStr(row.invoice_value)}"
+                      placeholder="Enter value"
+                      data-ewb-row="${idx}"
+                      data-ewb-key="invoice_value"
+                      oninput="onEwbRowFieldInputWeb(${idx}, 'invoice_value', this)"
+                      onchange="onEwbRowFieldChangeWeb(${idx}, 'invoice_value', this)"
+                      class="w-full px-2.5 py-1.5 text-xs rounded-full border outline-none transition ${borderClsFor(row, 'invoice_value')}"
+                    />
+                  </div>
+                  <div class="flex flex-col justify-center">
+                    <div class="text-[11px] font-semibold text-slate-600 mb-1">API Status</div>
+                    <div class="flex items-center gap-1.5 min-h-[28px]" data-ewb-row-status-wrap="${idx}">
+                      ${renderEwbRowStatusInnerHtmlWeb(row, idx, isOffline)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+      if (window.lucide && lucide.createIcons) lucide.createIcons();
+    }
+
+    function toggleEwbRowExpandWeb(idx) {
+      const items = getActiveEwbItemsWeb();
+      if (!items[idx]) return;
+      items[idx].expanded = !items[idx].expanded;
+      renderEwbItemsTableWeb();
+    }
+
+    function onEwbRowFieldInputWeb(idx, rowKey, inputEl) {
+      if (isPopulatingEditFormWeb || !activeItem) return;
+      const items = getActiveEwbItemsWeb();
+      const row = items[idx];
+      if (!row || !inputEl) return;
+      const newVal = String(inputEl.value || '');
+      row[rowKey] = newVal;
+
+      if (rowKey === 'ewaybill_no') {
+        const trimmed = newVal.trim();
+        const prevEwb = String(row.api_field_values?.ewaybill_no || '').trim();
+        if (!trimmed) {
+          row.retry_count = 0;
+          row.status = activeItem.ocrEngine === 'ml_fallback' ? 'offline' : 'missing_number';
+          row.message = EWB_STATUS_META_WEB[row.status]?.message || 'Pending';
+          row.updated_fields = [];
+        } else if (trimmed !== prevEwb) {
+          const prevForEwb = getEwbRowRetryCountWeb(row, trimmed);
+          row.retry_count = prevForEwb;
+          row.status = activeItem.ocrEngine === 'ml_fallback' ? 'offline' : 'refresh_required';
+          row.message = formatEwbRetryStatusMsgWeb(
+            EWB_STATUS_META_WEB[row.status]?.message || 'E-Way Bill details require refresh',
+            prevForEwb,
+            row.status
+          );
+          row.updated_fields = (row.updated_fields || []).filter(k => k !== 'ewaybill_no');
+        }
+        const statusWrap = document.querySelector(`[data-ewb-row-status-wrap="${idx}"]`);
+        if (statusWrap) {
+          statusWrap.innerHTML = renderEwbRowStatusInnerHtmlWeb(row, idx, activeItem.ocrEngine === 'ml_fallback');
+        }
+        if (activeItem.ewaybill_enrichment) {
+          const agg = recomputeAggregateEwbStatusWeb(items);
+          activeItem.ewaybill_enrichment.status = agg.status;
+          activeItem.ewaybill_enrichment.message = agg.message;
+          if (items.length === 1 && trimmed !== prevEwb) {
+            activeItem.ewaybill_enrichment.updated_fields = [];
+          }
+          renderEwaybillStatusWeb(activeItem.ewaybill_enrichment);
+        }
+      } else if (rowKey) {
+        if (Array.isArray(row.updated_fields) && row.updated_fields.includes(rowKey)) {
+          const baseVal = row.api_field_values && (rowKey in row.api_field_values)
+            ? row.api_field_values[rowKey]
+            : '';
+          if (normalizeEwbCompareValueWeb(newVal) !== normalizeEwbCompareValueWeb(baseVal)) {
+            row.updated_fields = row.updated_fields.filter(k => k !== rowKey);
+            if (!Array.isArray(row.manual_fields)) row.manual_fields = [];
+            if (!row.manual_fields.includes(rowKey)) row.manual_fields.push(rowKey);
+          }
+        }
+      }
+
+      const isGreen = Array.isArray(row.updated_fields) && rowKey && row.updated_fields.includes(rowKey);
+      if (isGreen) {
+        inputEl.classList.add('border-emerald-500', 'ewb-field-highlight');
+        inputEl.classList.remove('border-slate-200');
+      } else {
+        inputEl.classList.remove('border-emerald-500', 'ewb-field-highlight');
+        inputEl.classList.add('border-slate-200');
+      }
+
+      if (rowKey === 'invoice_value' && activeItem.data) {
+        delete activeItem.data['_valgoods_manual'];
+      }
+      syncEwbRowsToSummaryWeb({ recomputeValgoods: rowKey === 'invoice_value', forceValgoods: rowKey === 'invoice_value' });
+    }
+
+    function onEwbRowFieldChangeWeb(idx, rowKey, inputEl) {
+      if (isPopulatingEditFormWeb || !activeItem) return;
+      const items = getActiveEwbItemsWeb();
+      const row = items[idx];
+      if (!row || !inputEl) return;
+      let val = String(inputEl.value || '').trim();
+      if (rowKey === 'invoice_date') {
+        val = formatDdMmYyyyWeb(val);
+        inputEl.value = val;
+      } else if (rowKey === 'valid_upto') {
+        val = sanitizeEwbValidUptoWeb(val);
+        inputEl.value = val;
+      }
+      row[rowKey] = val;
+      syncEwbRowsToSummaryWeb({ recomputeValgoods: rowKey === 'invoice_value', forceValgoods: rowKey === 'invoice_value' });
+      saveUserBatches();
+    }
+
+    function onEwbRowDatePickerChangeWeb(idx, rowKey, textInputId, pickerEl) {
+      const textEl = document.getElementById(textInputId);
+      if (!textEl || !pickerEl) return;
+      const formatted = pickerEl.value ? formatDdMmYyyyWeb(pickerEl.value) : '';
+      textEl.value = formatted;
+      onEwbRowFieldInputWeb(idx, rowKey, textEl);
+      onEwbRowFieldChangeWeb(idx, rowKey, textEl);
+    }
+
+    function recomputeAggregateEwbStatusWeb(items) {
+      const withEwb = (items || []).filter(r => String(r && r.ewaybill_no ? r.ewaybill_no : '').trim() !== '');
+      if (withEwb.length === 0) {
+        return { status: 'missing_number', message: EWB_STATUS_META_WEB.missing_number.message };
+      }
+      const successCount = withEwb.filter(r => r.status === 'success' || r.status === 'partial_success' || r.status === 'verified').length;
+      const failedCount = withEwb.filter(r => EWB_ROW_RETRYABLE_STATUSES_WEB.has(r.status) || r.status === 'invalid_number').length;
+      if (withEwb.length === 1) {
+        const only = withEwb[0];
+        return {
+          status: only.status || 'pending',
+          message: only.message || (EWB_STATUS_META_WEB[only.status]?.message) || 'Pending'
+        };
+      }
+      if (successCount === withEwb.length) {
+        return { status: 'success', message: `${successCount} of ${withEwb.length} E-Way Bills updated` };
+      }
+      if (successCount > 0) {
+        return {
+          status: 'partial_success',
+          message: `${successCount} of ${withEwb.length} E-Way Bills updated${failedCount ? ` (${failedCount} failed)` : ''}`
+        };
+      }
+      if (failedCount > 0) {
+        const firstFail = withEwb.find(r => EWB_ROW_RETRYABLE_STATUSES_WEB.has(r.status) || r.status === 'invalid_number');
+        return {
+          status: firstFail.status,
+          message: firstFail.message || (EWB_STATUS_META_WEB[firstFail.status]?.message) || 'E-Way Bill lookup failed'
+        };
+      }
+      return { status: 'refresh_required', message: EWB_STATUS_META_WEB.refresh_required.message };
+    }
+
+    async function fetchSingleEwbRowWeb(idx) {
+      if (!activeItem) return;
+      const itemId = activeItem.id;
+      const rowKey = `${itemId}:${idx}`;
+      if (_ewbRowInFlightKeysWeb.has(rowKey)) return;
+
+      if (typeof syncEditFormToActiveItem === 'function') syncEditFormToActiveItem();
+      const items = getActiveEwbItemsWeb();
+      const row = items[idx];
+      if (!row) return;
+
+      if (activeItem.ocrEngine === 'ml_fallback') {
+        row.status = 'offline';
+        row.message = EWB_STATUS_META_WEB.offline.message;
+        renderEwbItemsTableWeb();
+        renderEwaybillStatusWeb(activeItem.ewaybill_enrichment);
+        return;
+      }
+
+      const rawEwb = String(row.ewaybill_no || '').trim();
+      if (!rawEwb) {
+        row.status = 'missing_number';
+        row.message = EWB_STATUS_META_WEB.missing_number.message;
+        renderEwbItemsTableWeb();
+        return;
+      }
+      if (!/^\d{12}$/.test(rawEwb)) {
+        row.status = 'invalid_number';
+        row.message = EWB_STATUS_META_WEB.invalid_number.message;
+        renderEwbItemsTableWeb();
+        return;
+      }
+
+      const prevAttempts = getEwbRowRetryCountWeb(row, rawEwb);
+      if (prevAttempts >= EWB_MAX_RETRY_ATTEMPTS_WEB) {
+        row.retry_count = prevAttempts;
+        row.message = formatEwbRetryStatusMsgWeb(row.message, prevAttempts, row.status);
+        renderEwbItemsTableWeb();
+        renderEwaybillStatusWeb(activeItem.ewaybill_enrichment);
+        return;
+      }
+
+      _ewbRowInFlightKeysWeb.add(rowKey);
+      row.status = 'loading';
+      row.message = 'Fetching details...';
+      renderEwbItemsTableWeb();
+      await new Promise(resolve => requestAnimationFrame(() => resolve()));
+
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        if (currentUser && currentUser.token) {
+          headers['Authorization'] = 'Bearer ' + currentUser.token;
+        }
+        const rowDataSnapshot = Object.assign({}, activeItem.data || {}, {
+          ewaybillno: rawEwb,
+          invoiceno: row.invoice_no || '',
+          invoiedt: row.invoice_date || '',
+          'Valid Upto': row.valid_upto || '',
+          validupto: row.valid_upto || '',
+          valgoods: row.invoice_value || ''
+        });
+        const resp = await fetch('/api/ewaybill/lookup', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            ewaybill_no: rawEwb,
+            current_data: rowDataSnapshot,
+            manual_fields: Array.isArray(row.manual_fields) ? row.manual_fields : [],
+            client_source: 'web'
+          })
+        });
+        const payload = await resp.json().catch(() => null);
+        const targetItem = (verifiedBatch || []).find(b => b && b.id === itemId) || (activeItem && activeItem.id === itemId ? activeItem : null);
+        if (!targetItem) return;
+        const targetMeta = normalizeEwbEnrichmentMetaWeb(targetItem.ewaybill_enrichment, targetItem.data, targetItem.ocrEngine);
+        const targetRow = (targetMeta.ewaybill_items || [])[idx];
+        if (!targetRow || String(targetRow.ewaybill_no || '').trim() !== rawEwb) {
+          return;
+        }
+
+        if (!resp.ok || !payload || !payload.ewaybill_enrichment) {
+          const errStatus = resp.status === 401
+            ? 'auth_error'
+            : (resp.status === 403 ? 'access_denied' : (resp.status === 429 ? 'rate_limited' : 'server_error'));
+          const baseErrMsg = (EWB_STATUS_META_WEB[errStatus] && EWB_STATUS_META_WEB[errStatus].message) || 'E-Way Bill server error';
+          recordEwbRowFailedAttemptWeb(targetRow, rawEwb, prevAttempts + 1, errStatus, baseErrMsg);
+        } else {
+          const respMeta = payload.ewaybill_enrichment || {};
+          const respItems = Array.isArray(respMeta.ewaybill_items) ? respMeta.ewaybill_items : [];
+          const respRow = respItems[0] ? normalizeSingleEwbItemWeb(respItems[0], idx, targetItem.ocrEngine) : {};
+          const mergedPayloadData = payload.data || {};
+          const rowUpdated = Array.isArray(respRow.updated_fields) ? respRow.updated_fields : [];
+          const nextStatus = String(respRow.status || respMeta.status || 'success');
+          const nextBaseMsg = String(respRow.message || respMeta.message || EWB_STATUS_META_WEB[nextStatus]?.message || 'Details fetched successfully');
+          const isOkStatus = nextStatus === 'success' || nextStatus === 'partial_success' || nextStatus === 'verified';
+          if (isOkStatus) {
+            const retryMap = normalizeRetryCountsMapWeb(targetRow.retry_counts_by_ewb);
+            delete retryMap[rawEwb];
+            targetRow.retry_counts_by_ewb = retryMap;
+            targetRow.retry_count = 0;
+            targetRow.status = nextStatus;
+            targetRow.message = nextBaseMsg;
+          } else {
+            recordEwbRowFailedAttemptWeb(targetRow, rawEwb, prevAttempts + 1, nextStatus, nextBaseMsg);
+          }
+          targetRow.ewaybill_no = String(respRow.ewaybill_no || rawEwb).trim();
+          targetRow.invoice_no = String(respRow.invoice_no || mergedPayloadData['invoiceno'] || targetRow.invoice_no || '').trim();
+          targetRow.invoice_date = formatDdMmYyyyWeb(respRow.invoice_date || mergedPayloadData['invoiedt'] || targetRow.invoice_date || '');
+          targetRow.valid_upto = sanitizeEwbValidUptoWeb(respRow.valid_upto || mergedPayloadData['Valid Upto'] || targetRow.valid_upto || '');
+          targetRow.invoice_value = String(respRow.invoice_value || mergedPayloadData['valgoods'] || targetRow.invoice_value || '').trim();
+          targetRow.updated_fields = [...new Set(rowUpdated)];
+          targetRow.api_field_values = Object.assign({}, targetRow.api_field_values || {}, respRow.api_field_values || {});
+          targetRow.checked_at = respRow.checked_at || respMeta.checked_at || null;
+
+          // Merge non-per-row shipment fields (e.g. Consignor, Consignee, EWB Date, VehNo) if consistent or newly updated
+          const shipmentKeys = new Set(Array.isArray(respMeta.updated_fields) ? respMeta.updated_fields : []);
+          ['ewaybillno', 'invoiceno', 'invoiedt', 'Valid Upto', 'valgoods'].forEach(k => shipmentKeys.delete(k));
+          const aggUpdated = new Set(Array.isArray(targetMeta.updated_fields) ? targetMeta.updated_fields : []);
+          const manualItemFields = new Set(Array.isArray(targetItem.ewaybill_manual_fields) ? targetItem.ewaybill_manual_fields : []);
+          const okCount = (targetMeta.ewaybill_items || []).filter(r => r && (r.status === 'success' || r.status === 'partial_success' || r.status === 'verified')).length;
+          shipmentKeys.forEach(fk => {
+            if (manualItemFields.has(fk)) return;
+            const incomingVal = String(mergedPayloadData[fk] || '').trim();
+            if (!incomingVal) return;
+            const currentVal = String((targetItem.data && targetItem.data[fk]) || '').trim();
+            if (okCount <= 1 || !currentVal || normalizeEwbCompareValueWeb(currentVal) === normalizeEwbCompareValueWeb(incomingVal)) {
+              targetItem.data[fk] = mergedPayloadData[fk];
+              aggUpdated.add(fk);
+            } else {
+              aggUpdated.delete(fk);
+            }
+          });
+          targetMeta.updated_fields = [...aggUpdated];
+        }
+
+        const aggSummary = recomputeAggregateEwbStatusWeb(targetMeta.ewaybill_items);
+        targetMeta.status = aggSummary.status;
+        targetMeta.message = aggSummary.message;
+        targetItem.ewaybill_enrichment = targetMeta;
+        targetItem.record = targetItem.data;
+
+        if (activeItem && activeItem.id === itemId) {
+          syncEwbRowsToSummaryWeb({ recomputeValgoods: true });
+          const savedTab = currentEditTab || 'other';
+          populateEditForm(activeItem, { skipPreview: true });
+          switchTab(savedTab);
+        }
+        saveUserBatches();
+      } catch (e) {
+        const targetItem = (verifiedBatch || []).find(b => b && b.id === itemId) || (activeItem && activeItem.id === itemId ? activeItem : null);
+        if (targetItem && targetItem.ewaybill_enrichment && Array.isArray(targetItem.ewaybill_enrichment.ewaybill_items)) {
+          const targetRow = targetItem.ewaybill_enrichment.ewaybill_items[idx];
+          if (targetRow && String(targetRow.ewaybill_no || '').trim() === rawEwb) {
+            recordEwbRowFailedAttemptWeb(
+              targetRow,
+              rawEwb,
+              prevAttempts + 1,
+              'network_error',
+              EWB_STATUS_META_WEB.network_error.message
+            );
+            const aggSummary = recomputeAggregateEwbStatusWeb(targetItem.ewaybill_enrichment.ewaybill_items);
+            targetItem.ewaybill_enrichment.status = aggSummary.status;
+            targetItem.ewaybill_enrichment.message = aggSummary.message;
+            if (activeItem && activeItem.id === itemId) {
+              renderEwbItemsTableWeb();
+              renderEwaybillStatusWeb(targetItem.ewaybill_enrichment);
+            }
+          }
+          saveUserBatches();
+        }
+      } finally {
+        _ewbRowInFlightKeysWeb.delete(rowKey);
+        if (activeItem && activeItem.id === itemId) {
+          renderEwbItemsTableWeb();
+          renderEwaybillStatusWeb(activeItem.ewaybill_enrichment);
+        }
+      }
     }
 
     function getActiveEwbProtectedSetWeb() {
@@ -12076,6 +12973,9 @@
       }
 
       const canonicalKey = getStep2FieldKeyByIdWeb(inputId);
+      if (canonicalKey === 'valgoods' && activeItem.data) {
+        activeItem.data['_valgoods_manual'] = 'true';
+      }
       if (!canonicalKey || !activeItem.ewaybill_enrichment) return;
       const meta = activeItem.ewaybill_enrichment;
       if (!Array.isArray(meta.updated_fields) || !meta.updated_fields.includes(canonicalKey)) return;
@@ -12313,7 +13213,7 @@
 
       const validGrdt = formatValidDdMmYyyyWeb(grdtEl ? grdtEl.value : '');
 
-      const validEwb = formatValidDdMmYyyyWeb(validUptoEl ? validUptoEl.value : '');
+      const validDates = parseValidDateListWeb(validUptoEl ? validUptoEl.value : '');
 
       if (source === 'grdt' && loadingEl && loadingEl.dataset.manualOverride !== 'true') {
 
@@ -12327,15 +13227,17 @@
 
         const d1 = parseValidDateObjWeb(validGrdt);
 
-        const d2 = parseValidDateObjWeb(validEwb);
+        if (d1 && validDates.length > 0) {
 
-        if (d1 && d2) {
+          const diffCandidates = validDates
 
-          const diffDays = Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
+            .map(d2 => Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24)))
 
-          if (diffDays >= 0) {
+            .filter(diff => diff >= 0);
 
-            transitEl.value = String(diffDays);
+          if (diffCandidates.length > 0) {
+
+            transitEl.value = String(Math.max(...diffCandidates));
 
           }
 
@@ -13026,11 +13928,13 @@
 
       setVal('edit_eway', d['ewaybillno'] || '');
 
-      setVal('edit_validupto', sanitizeEwbValidUptoWeb(d['Valid Upto'] || d['ValidUpto'] || d['validupto'] || d['ewb valid upto'] || d['ewb_valid_upto'] || d['e-way bill valid upto'] || ''));
+      setVal('edit_validupto', sanitizeEwbValidUptoOrListWeb(d['Valid Upto'] || d['ValidUpto'] || d['validupto'] || d['ewb valid upto'] || d['ewb_valid_upto'] || d['e-way bill valid upto'] || ''));
 
       setVal('edit_invno', d['invoiceno'] || '');
 
-      setVal('edit_invdt', formatDdMmYyyyWeb(('invoiedt' in d) ? d['invoiedt'] : (d['grdt'] || '')));
+      setVal('edit_invdt', formatDateOrListDdMmYyyyWeb(('invoiedt' in d) ? d['invoiedt'] : (d['grdt'] || '')));
+
+      renderEwbItemsTableWeb();
 
       setVal('edit_grtype', d['grtype(Don’t know)'] || d['grtype'] || '');
 
@@ -14365,26 +15269,28 @@
 
       if (pcodeEl) d['productcode'] = pcodeEl.value.trim();
 
+      if (typeof syncEwbRowsToSummaryWeb === 'function' && activeItem && activeItem.ewaybill_enrichment && Array.isArray(activeItem.ewaybill_enrichment.ewaybill_items) && activeItem.ewaybill_enrichment.ewaybill_items.length > 0) {
+        syncEwbRowsToSummaryWeb({ recomputeValgoods: false });
+      } else {
+        d['invoiceno'] = document.getElementById('edit_invno').value.trim();
 
+        const invdtEl = document.getElementById('edit_invdt');
 
-      d['invoiceno'] = document.getElementById('edit_invno').value.trim();
+        if (invdtEl) d['invoiedt'] = formatDateOrListDdMmYyyyWeb(invdtEl.value.trim());
 
-      const invdtEl = document.getElementById('edit_invdt');
+        d['ewaybillno'] = document.getElementById('edit_eway').value.trim();
 
-      if (invdtEl) d['invoiedt'] = invdtEl.value.trim();
+        const validUptoEl = document.getElementById('edit_validupto');
+        const rawEwbValid = validUptoEl ? validUptoEl.value.trim() : '';
+        const cleanEwbValid = sanitizeEwbValidUptoOrListWeb(rawEwbValid);
+        if (validUptoEl && rawEwbValid && !cleanEwbValid) {
+          validUptoEl.value = '';
+        }
+        d['Valid Upto'] = cleanEwbValid;
+        d['validupto'] = cleanEwbValid;
+      }
 
       d['valgoods'] = document.getElementById('edit_valgoods').value.trim();
-
-      d['ewaybillno'] = document.getElementById('edit_eway').value.trim();
-
-      const validUptoEl = document.getElementById('edit_validupto');
-      const rawEwbValid = validUptoEl ? validUptoEl.value.trim() : '';
-      const cleanEwbValid = sanitizeEwbValidUptoWeb(rawEwbValid);
-      if (validUptoEl && rawEwbValid && !cleanEwbValid) {
-        validUptoEl.value = '';
-      }
-      d['Valid Upto'] = cleanEwbValid;
-      d['validupto'] = cleanEwbValid;
 
       d['grtype(Don’t know)'] = document.getElementById('edit_grtype').value.trim();
 

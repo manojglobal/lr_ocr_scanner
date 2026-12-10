@@ -57,6 +57,10 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
   bool _expectedDeliveryManual = false;
   late Map<String, dynamic> _ewbEnrichment;
   late List<String> _ewbManualFields;
+  List<Map<String, dynamic>> _ewbItems = [];
+  final List<_EwbRowControllers> _ewbRowControllers = [];
+  final Set<int> _ewbRowInFlight = {};
+  bool _valgoodsManual = false;
   final Map<String, String> _lastControllerTexts = {};
 
   // 4 Tabs matching Web Version
@@ -108,6 +112,20 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     'Transit Days',
   ];
 
+  void _disposeEwbRowControllers() {
+    for (final c in _ewbRowControllers) {
+      c.dispose();
+    }
+    _ewbRowControllers.clear();
+  }
+
+  void _rebuildEwbRowControllers() {
+    _disposeEwbRowControllers();
+    for (final row in _ewbItems) {
+      _ewbRowControllers.add(_EwbRowControllers.fromMap(row));
+    }
+  }
+
   void _syncEwbStateFromItem(BatchItem item) {
     _ewbEnrichment = BatchItem.normalizeEwbEnrichment(
       item.ewaybillEnrichment,
@@ -115,6 +133,15 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       ocrEngine: item.ocrEngine,
     );
     _ewbManualFields = List<String>.from(item.ewaybillManualFields);
+    final rawItems = _ewbEnrichment['ewaybill_items'];
+    if (rawItems is List && rawItems.isNotEmpty) {
+      _ewbItems = rawItems
+          .map((e) => e is Map ? Map<String, dynamic>.from(e) : <String, dynamic>{})
+          .toList();
+    } else {
+      _ewbItems = [];
+    }
+    _rebuildEwbRowControllers();
   }
 
   List<String> get _activeEwbUpdatedFields {
@@ -123,6 +150,14 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       return raw.map((e) => e.toString()).toList();
     }
     return const [];
+  }
+
+  bool get _hasAnyEwbGreenHighlight {
+    if (_activeEwbUpdatedFields.isNotEmpty) return true;
+    return _ewbItems.any((r) {
+      final uf = r['updated_fields'];
+      return uf is List && uf.isNotEmpty;
+    });
   }
 
   bool _isFieldEwbHighlighted(String key) {
@@ -136,6 +171,10 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     _lastControllerTexts[key] = cur;
     if (_suppressAutoCalcListeners) return;
 
+    if (key == 'valgoods') {
+      _valgoodsManual = true;
+    }
+
     if (key == 'ewaybillno') {
       final trimmed = cur.trim();
       final prevEwb = (_ewbEnrichment['ewaybill_no'] ?? '').toString().trim();
@@ -147,6 +186,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         'ewaybill_no': trimmed,
         'updated_fields': <String>[],
         'api_field_values': <String, String>{},
+        'ewaybill_items': _ewbItems,
         'checked_at': null,
       };
       _ewbManualFields = <String>[];
@@ -167,6 +207,394 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       if (!_ewbManualFields.contains(key)) {
         _ewbManualFields.add(key);
       }
+    }
+  }
+
+  void _syncEwbRowsToSummaryState({
+    bool recomputeValgoods = false,
+    bool forceValgoods = false,
+  }) {
+    final nonEmpty = _ewbItems.where(BatchItem.isEwbRowNonEmpty).toList();
+    String joinCol(String Function(Map<String, dynamic>) pick) =>
+        nonEmpty.map(pick).where((s) => s.trim().isNotEmpty).join(', ');
+
+    final ewbCsv = joinCol((r) => (r['ewaybill_no'] ?? '').toString().trim());
+    final invNoCsv = joinCol((r) => (r['invoice_no'] ?? '').toString().trim());
+    final invDtCsv = joinCol((r) => BatchItem.sanitizeDate((r['invoice_date'] ?? '').toString()));
+    final validUptoCsv = joinCol((r) => BatchItem.sanitizeEwbValidUpto((r['valid_upto'] ?? '').toString()));
+
+    _setControllerTextSilently('ewaybillno', ewbCsv);
+    _setControllerTextSilently('invoiceno', invNoCsv);
+    _setControllerTextSilently('invoiedt', invDtCsv);
+    _setControllerTextSilently('Valid Upto', validUptoCsv);
+
+    final aggUpdated = <String>{..._activeEwbUpdatedFields};
+    const rowToSummaryKey = <String, String>{
+      'ewaybill_no': 'ewaybillno',
+      'invoice_no': 'invoiceno',
+      'invoice_date': 'invoiedt',
+      'valid_upto': 'Valid Upto',
+    };
+    for (final entry in rowToSummaryKey.entries) {
+      final anyRowHas = nonEmpty.any((r) {
+        final uf = r['updated_fields'];
+        return uf is List && uf.contains(entry.key);
+      });
+      if (anyRowHas) {
+        aggUpdated.add(entry.value);
+      } else {
+        aggUpdated.remove(entry.value);
+      }
+    }
+
+    if (recomputeValgoods) {
+      final hasFailedRow = nonEmpty.any(
+        (r) => BatchItem.ewbRetryableRowStatuses.contains((r['status'] ?? '').toString().trim()),
+      );
+      final existingVal = (_fieldControllers['valgoods']?.text ?? '').trim();
+      final computedTotal = BatchItem.computeItemsTotalValgoods(nonEmpty);
+      if (!_valgoodsManual &&
+          computedTotal.isNotEmpty &&
+          (!hasFailedRow || existingVal.isEmpty || forceValgoods)) {
+        _setControllerTextSilently('valgoods', computedTotal);
+        final anyVgApi = nonEmpty.any((r) {
+          final uf = r['updated_fields'];
+          return uf is List && uf.contains('invoice_value');
+        });
+        if (anyVgApi && !hasFailedRow) {
+          aggUpdated.add('valgoods');
+        } else if (!anyVgApi) {
+          aggUpdated.remove('valgoods');
+        }
+      }
+    }
+
+    _ewbEnrichment = Map<String, dynamic>.from(_ewbEnrichment)
+      ..['ewaybill_no'] = ewbCsv
+      ..['updated_fields'] = aggUpdated.toList()
+      ..['ewaybill_items'] = _ewbItems;
+
+    _recomputeExpectedDeliveryFromForm(fromBaseOrEwb: true);
+  }
+
+  Map<String, String> _recomputeAggregateEwbStatus(List<Map<String, dynamic>> items) {
+    final withEwb = items
+        .where((r) => (r['ewaybill_no'] ?? '').toString().trim().isNotEmpty)
+        .toList();
+    if (withEwb.isEmpty) {
+      return {
+        'status': 'missing_number',
+        'message': BatchItem.ewbStatusMeta['missing_number']!['message']!,
+      };
+    }
+    final okStatuses = {'success', 'partial_success', 'verified'};
+    final successCount = withEwb
+        .where((r) => okStatuses.contains((r['status'] ?? '').toString().trim()))
+        .length;
+    final failedCount = withEwb.where((r) {
+      final st = (r['status'] ?? '').toString().trim();
+      return BatchItem.ewbRetryableRowStatuses.contains(st) || st == 'invalid_number';
+    }).length;
+    if (withEwb.length == 1) {
+      final onlySt = (withEwb.first['status'] ?? 'pending').toString().trim();
+      final onlyMsg = (withEwb.first['message'] ?? '').toString().trim();
+      return {
+        'status': onlySt,
+        'message': onlyMsg.isNotEmpty
+            ? onlyMsg
+            : (BatchItem.ewbStatusMeta[onlySt]?['message'] ?? 'Pending'),
+      };
+    }
+    if (successCount == withEwb.length) {
+      return {
+        'status': 'success',
+        'message': '$successCount of ${withEwb.length} E-Way Bills updated',
+      };
+    }
+    if (successCount > 0) {
+      return {
+        'status': 'partial_success',
+        'message': '$successCount of ${withEwb.length} E-Way Bills updated'
+            '${failedCount > 0 ? ' ($failedCount failed)' : ''}',
+      };
+    }
+    if (failedCount > 0) {
+      final firstFail = withEwb.firstWhere((r) {
+        final st = (r['status'] ?? '').toString().trim();
+        return BatchItem.ewbRetryableRowStatuses.contains(st) || st == 'invalid_number';
+      });
+      final failSt = (firstFail['status'] ?? 'server_error').toString().trim();
+      final failMsg = (firstFail['message'] ?? '').toString().trim();
+      return {
+        'status': failSt,
+        'message': failMsg.isNotEmpty
+            ? failMsg
+            : (BatchItem.ewbStatusMeta[failSt]?['message'] ?? 'E-Way Bill lookup failed'),
+      };
+    }
+    return {
+      'status': 'refresh_required',
+      'message': BatchItem.ewbStatusMeta['refresh_required']!['message']!,
+    };
+  }
+
+  void _onEwbRowFieldChanged(
+    int idx,
+    String rowKey,
+    String newVal,
+  ) {
+    if (_suppressAutoCalcListeners || idx < 0 || idx >= _ewbItems.length) return;
+    final row = _ewbItems[idx];
+    row[rowKey] = newVal;
+
+    if (rowKey == 'invoice_value') {
+      _valgoodsManual = false;
+    }
+
+    if (rowKey == 'ewaybill_no') {
+      final trimmed = newVal.trim();
+      final apiVals = row['api_field_values'];
+      final prevEwb = apiVals is Map ? (apiVals['ewaybill_no'] ?? '').toString().trim() : '';
+      if (trimmed.isEmpty) {
+        final st = _currentItem.ocrEngine == 'ml_fallback' ? 'offline' : 'missing_number';
+        row['retry_count'] = 0;
+        row['status'] = st;
+        row['message'] = BatchItem.ewbStatusMeta[st]?['message'] ?? 'Pending';
+        row['updated_fields'] = <String>[];
+      } else if (trimmed != prevEwb) {
+        final st = _currentItem.ocrEngine == 'ml_fallback' ? 'offline' : 'refresh_required';
+        final prevAttempts = BatchItem.getEwbRowRetryCount(row, overrideEwb: trimmed);
+        row['retry_count'] = prevAttempts;
+        row['status'] = st;
+        final baseMsg = BatchItem.ewbStatusMeta[st]?['message'] ?? 'E-Way Bill details require refresh';
+        row['message'] = BatchItem.formatEwbRetryStatusMsg(baseMsg, prevAttempts, st);
+        final uf = row['updated_fields'] is List ? List<String>.from(row['updated_fields'] as List) : <String>[];
+        uf.remove('ewaybill_no');
+        row['updated_fields'] = uf;
+      }
+      final agg = _recomputeAggregateEwbStatus(_ewbItems);
+      final updatedAggFields = (_ewbItems.length == 1 && trimmed != prevEwb)
+          ? <String>[]
+          : _activeEwbUpdatedFields;
+      _ewbEnrichment = Map<String, dynamic>.from(_ewbEnrichment)
+        ..['status'] = agg['status']!
+        ..['message'] = agg['message']!
+        ..['updated_fields'] = updatedAggFields;
+    } else if (rowKey.isNotEmpty) {
+      final uf = row['updated_fields'] is List ? List<String>.from(row['updated_fields'] as List) : <String>[];
+      if (uf.contains(rowKey)) {
+        final apiVals = row['api_field_values'];
+        final baseRaw = (apiVals is Map && apiVals.containsKey(rowKey))
+            ? apiVals[rowKey]?.toString()
+            : '';
+        if (BatchItem.normalizeEwbCompareValue(newVal) !=
+            BatchItem.normalizeEwbCompareValue(baseRaw)) {
+          uf.remove(rowKey);
+          row['updated_fields'] = uf;
+          final mf = row['manual_fields'] is List ? List<String>.from(row['manual_fields'] as List) : <String>[];
+          if (!mf.contains(rowKey)) mf.add(rowKey);
+          row['manual_fields'] = mf;
+        }
+      }
+    }
+
+    setState(() {
+      _syncEwbRowsToSummaryState(
+        recomputeValgoods: rowKey == 'invoice_value',
+        forceValgoods: rowKey == 'invoice_value',
+      );
+    });
+  }
+
+  void _recordEwbRowFailedAttempt(
+    Map<String, dynamic> row,
+    String rawEwb,
+    int attempts,
+    String status,
+    String baseMsg,
+  ) {
+    final safeAttempts = attempts < 0 ? 0 : attempts;
+    final map = BatchItem.normalizeRetryCountsMap(row['retry_counts_by_ewb']);
+    if (rawEwb.isNotEmpty) map[rawEwb] = safeAttempts;
+    row['retry_counts_by_ewb'] = map;
+    row['retry_count'] = safeAttempts;
+    row['status'] = status;
+    row['message'] = BatchItem.formatEwbRetryStatusMsg(baseMsg, safeAttempts, status);
+  }
+
+  Future<void> _fetchSingleEwbRow(int idx) async {
+    if (idx < 0 || idx >= _ewbItems.length || _ewbRowInFlight.contains(idx)) return;
+    final row = _ewbItems[idx];
+
+    if (_currentItem.ocrEngine == 'ml_fallback') {
+      setState(() {
+        row['status'] = 'offline';
+        row['message'] = BatchItem.ewbStatusMeta['offline']!['message']!;
+      });
+      return;
+    }
+
+    final rawEwb = (_ewbRowControllers[idx].ewbNo.text).trim();
+    row['ewaybill_no'] = rawEwb;
+    if (rawEwb.isEmpty) {
+      setState(() {
+        row['status'] = 'missing_number';
+        row['message'] = BatchItem.ewbStatusMeta['missing_number']!['message']!;
+      });
+      return;
+    }
+    if (!RegExp(r'^\d{12}$').hasMatch(rawEwb)) {
+      setState(() {
+        row['status'] = 'invalid_number';
+        row['message'] = BatchItem.ewbStatusMeta['invalid_number']!['message']!;
+      });
+      return;
+    }
+
+    final prevAttempts = BatchItem.getEwbRowRetryCount(row, overrideEwb: rawEwb);
+    if (prevAttempts >= BatchItem.maxEwbRetryAttempts) {
+      final st = (row['status'] ?? 'not_found').toString().trim();
+      final baseMsg = (row['message'] ?? BatchItem.ewbStatusMeta[st]?['message'] ?? 'E-Way Bill lookup failed').toString();
+      setState(() {
+        row['retry_count'] = prevAttempts;
+        row['message'] = BatchItem.formatEwbRetryStatusMsg(baseMsg, prevAttempts, st);
+      });
+      return;
+    }
+
+    setState(() {
+      _ewbRowInFlight.add(idx);
+      row['status'] = 'loading';
+      row['message'] = 'Fetching details...';
+    });
+
+    try {
+      final rowSnapshot = Map<String, String>.from(_currentItem.record);
+      for (final entry in _fieldControllers.entries) {
+        rowSnapshot[entry.key] = entry.value.text.trim();
+      }
+      rowSnapshot['ewaybillno'] = rawEwb;
+      rowSnapshot['invoiceno'] = _ewbRowControllers[idx].invoiceno.text.trim();
+      rowSnapshot['invoiedt'] = _ewbRowControllers[idx].invoiedt.text.trim();
+      rowSnapshot['Valid Upto'] = _ewbRowControllers[idx].validUpto.text.trim();
+      rowSnapshot['validupto'] = _ewbRowControllers[idx].validUpto.text.trim();
+      rowSnapshot['valgoods'] = _ewbRowControllers[idx].valgoods.text.trim();
+
+      final rowManualFields = row['manual_fields'] is List
+          ? List<String>.from(row['manual_fields'] as List)
+          : <String>[];
+
+      final payload = await widget.controller.geminiService.lookupEwaybillDetails(
+        ewaybillNo: rawEwb,
+        currentData: rowSnapshot,
+        manualFields: rowManualFields,
+      );
+      if (!mounted) return;
+      if (idx >= _ewbItems.length) return;
+      final currentRowEwb = _ewbRowControllers[idx].ewbNo.text.trim();
+      if (currentRowEwb != rawEwb) return;
+
+      final respMeta = payload['ewaybill_enrichment'] is Map
+          ? Map<String, dynamic>.from(payload['ewaybill_enrichment'] as Map)
+          : <String, dynamic>{};
+      final respItems = respMeta['ewaybill_items'] is List
+          ? respMeta['ewaybill_items'] as List
+          : const [];
+      final respRowRaw = (respItems.isNotEmpty && respItems.first is Map)
+          ? BatchItem.normalizeEwbItem(respItems.first, idx)
+          : <String, dynamic>{};
+      final mergedData = payload['data'] is Map
+          ? Map<String, dynamic>.from(payload['data'] as Map)
+          : <String, dynamic>{};
+
+      final rowUpdated = respRowRaw['updated_fields'] is List
+          ? List<String>.from(respRowRaw['updated_fields'] as List)
+          : <String>[];
+
+      setState(() {
+        final nextStatus = (respRowRaw['status'] ?? respMeta['status'] ?? 'success').toString();
+        final nextMsg = (respRowRaw['message'] ?? respMeta['message'] ?? BatchItem.ewbStatusMeta[nextStatus]?['message'] ?? 'Details fetched successfully').toString();
+        final isOkStatus = nextStatus == 'success' || nextStatus == 'partial_success' || nextStatus == 'verified';
+        if (isOkStatus) {
+          final map = BatchItem.normalizeRetryCountsMap(row['retry_counts_by_ewb']);
+          map.remove(rawEwb);
+          row['retry_counts_by_ewb'] = map;
+          row['retry_count'] = 0;
+          row['status'] = nextStatus;
+          row['message'] = nextMsg;
+        } else {
+          _recordEwbRowFailedAttempt(row, rawEwb, prevAttempts + 1, nextStatus, nextMsg);
+        }
+        row['ewaybill_no'] = (respRowRaw['ewaybill_no'] ?? rawEwb).toString().trim();
+        row['invoice_no'] = (respRowRaw['invoice_no'] ?? mergedData['invoiceno'] ?? row['invoice_no'] ?? '').toString().trim();
+        row['invoice_date'] = BatchItem.sanitizeDate((respRowRaw['invoice_date'] ?? mergedData['invoiedt'] ?? row['invoice_date'] ?? '').toString());
+        row['valid_upto'] = BatchItem.sanitizeEwbValidUpto((respRowRaw['valid_upto'] ?? mergedData['Valid Upto'] ?? row['valid_upto'] ?? '').toString());
+        row['invoice_value'] = (respRowRaw['invoice_value'] ?? mergedData['valgoods'] ?? row['invoice_value'] ?? '').toString().trim();
+        row['updated_fields'] = rowUpdated;
+        row['api_field_values'] = <String, String>{
+          if (row['api_field_values'] is Map)
+            ...(row['api_field_values'] as Map).map((k, v) => MapEntry(k.toString(), v.toString())),
+          if (respRowRaw['api_field_values'] is Map)
+            ...(respRowRaw['api_field_values'] as Map).map((k, v) => MapEntry(k.toString(), v.toString())),
+        };
+        row['checked_at'] = (respRowRaw['checked_at'] ?? respMeta['checked_at'])?.toString();
+
+        _ewbRowControllers[idx].syncFromMap(row);
+
+        final shipmentKeys = respMeta['updated_fields'] is List
+            ? (respMeta['updated_fields'] as List).map((e) => e.toString()).toSet()
+            : <String>{};
+        shipmentKeys.removeAll(const ['ewaybillno', 'invoiceno', 'invoiedt', 'Valid Upto', 'valgoods']);
+        final aggUpdated = <String>{..._activeEwbUpdatedFields};
+        final okCount = _ewbItems.where((r) {
+          final st = (r['status'] ?? '').toString().trim();
+          return st == 'success' || st == 'partial_success' || st == 'verified';
+        }).length;
+        for (final fk in shipmentKeys) {
+          if (_ewbManualFields.contains(fk)) continue;
+          final incoming = (mergedData[fk] ?? '').toString().trim();
+          if (incoming.isEmpty) continue;
+          final curVal = (_fieldControllers[fk]?.text ?? _currentItem.record[fk] ?? '').trim();
+          if (okCount <= 1 ||
+              curVal.isEmpty ||
+              BatchItem.normalizeEwbCompareValue(curVal) ==
+                  BatchItem.normalizeEwbCompareValue(incoming)) {
+            _setControllerTextSilently(fk, incoming);
+            _currentItem.record[fk] = incoming;
+            aggUpdated.add(fk);
+          } else {
+            aggUpdated.remove(fk);
+          }
+        }
+        _ewbEnrichment = Map<String, dynamic>.from(_ewbEnrichment)
+          ..['updated_fields'] = aggUpdated.toList();
+
+        _syncEwbRowsToSummaryState(recomputeValgoods: true);
+        final agg = _recomputeAggregateEwbStatus(_ewbItems);
+        _ewbEnrichment = Map<String, dynamic>.from(_ewbEnrichment)
+          ..['status'] = agg['status']!
+          ..['message'] = agg['message']!
+          ..['ewaybill_items'] = _ewbItems;
+      });
+    } catch (_) {
+      if (!mounted || idx >= _ewbItems.length) return;
+      setState(() {
+        _recordEwbRowFailedAttempt(
+          row,
+          rawEwb,
+          prevAttempts + 1,
+          'network_error',
+          BatchItem.ewbStatusMeta['network_error']!['message']!,
+        );
+        final agg = _recomputeAggregateEwbStatus(_ewbItems);
+        _ewbEnrichment = Map<String, dynamic>.from(_ewbEnrichment)
+          ..['status'] = agg['status']!
+          ..['message'] = agg['message']!
+          ..['ewaybill_items'] = _ewbItems;
+      });
+    } finally {
+      _ewbRowInFlight.remove(idx);
+      if (mounted) setState(() {});
     }
   }
 
@@ -292,7 +720,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         }
       }
       if (key == 'Valid Upto') {
-        val = BatchItem.sanitizeEwbValidUpto(val);
+        val = BatchItem.sanitizeEwbValidUptoOrList(val);
       }
       if (key == 'LoadingTime' && val.isEmpty) {
         for (final ltKey in const ['LoadingTime', 'Loading Time', 'loading_time', 'loadingtime']) {
@@ -365,6 +793,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
   @override
   void dispose() {
     _tabController.dispose();
+    _disposeEwbRowControllers();
     for (final c in _fieldControllers.values) {
       c.dispose();
     }
@@ -480,7 +909,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     final expCtrl = _fieldControllers['ExpectedDeliveryDate'];
 
     final validGrdt = BatchItem.sanitizeDate(grdtCtrl?.text ?? '');
-    final validEwb = BatchItem.sanitizeEwbValidUpto(validUptoCtrl?.text ?? '');
+    final validDates = BatchItem.parseValidDateList(validUptoCtrl?.text ?? '');
 
     if (fromBaseOrEwb && !_loadingDateManual && loadingCtrl != null) {
       _setControllerTextSilently('Loading Start date *', validGrdt);
@@ -488,11 +917,16 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
 
     if (fromBaseOrEwb && !_transitDaysManual && transitCtrl != null) {
       final d1 = BatchItem.parseValidDate(validGrdt);
-      final d2 = BatchItem.parseValidDate(validEwb);
-      if (d1 != null && d2 != null) {
-        final diff = d2.difference(d1).inDays;
-        if (diff >= 0) {
-          _setControllerTextSilently('Transit Days', diff.toString());
+      if (d1 != null && validDates.isNotEmpty) {
+        int? maxDiff;
+        for (final d2 in validDates) {
+          final diff = d2.difference(d1).inDays;
+          if (diff >= 0 && (maxDiff == null || diff > maxDiff)) {
+            maxDiff = diff;
+          }
+        }
+        if (maxDiff != null) {
+          _setControllerTextSilently('Transit Days', maxDiff.toString());
         }
       }
     }
@@ -576,6 +1010,9 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
   }
 
   BatchItem _collectUpdatedItem() {
+    if (_ewbItems.isNotEmpty) {
+      _syncEwbRowsToSummaryState(recomputeValgoods: false);
+    }
     final updated = Map<String, String>.from(_currentItem.record);
     for (final entry in _fieldControllers.entries) {
       final textVal = entry.value.text.trim();
@@ -650,7 +1087,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         updated['valid_up_to'] = textVal;
         updated['dl_valid_till'] = textVal;
       } else if (entry.key == 'Valid Upto') {
-        final cleanEwbValid = BatchItem.sanitizeEwbValidUpto(textVal);
+        final cleanEwbValid = BatchItem.sanitizeEwbValidUptoOrList(textVal);
         updated['Valid Upto'] = cleanEwbValid;
         updated['ValidUpto'] = cleanEwbValid;
         updated['validupto'] = cleanEwbValid;
@@ -751,7 +1188,8 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       status: BatchItemStatus.completed,
       editedAt: changedExported ? DateTime.now() : _currentItem.editedAt,
       clearExportedAt: changedExported,
-      ewaybillEnrichment: Map<String, dynamic>.from(_ewbEnrichment),
+      ewaybillEnrichment: Map<String, dynamic>.from(_ewbEnrichment)
+        ..['ewaybill_items'] = _ewbItems.map((e) => Map<String, dynamic>.from(e)).toList(),
       ewaybillManualFields: List<String>.from(_ewbManualFields),
     );
     widget.controller.updateItem(newItem);
@@ -947,7 +1385,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
 
     final ewbCtrl = _fieldControllers['Valid Upto'];
     if (ewbCtrl != null && ewbCtrl.text.trim().isNotEmpty) {
-      final cleanEwb = BatchItem.sanitizeEwbValidUpto(ewbCtrl.text);
+      final cleanEwb = BatchItem.sanitizeEwbValidUptoOrList(ewbCtrl.text);
       if (cleanEwb.isEmpty) {
         ewbCtrl.text = '';
       }
@@ -1540,12 +1978,517 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     );
   }
 
+  InputDecoration _ewbCellDecoration({
+    required String hintText,
+    required bool isGreen,
+    String? labelText,
+    Widget? suffixIcon,
+  }) {
+    final borderColor = isGreen ? const Color(0xFF10B981) : const Color(0xFFCBD5E1);
+    final borderWidth = isGreen ? 1.5 : 1.0;
+    return InputDecoration(
+      isDense: true,
+      labelText: labelText,
+      labelStyle: TextStyle(
+        fontSize: 11,
+        fontWeight: isGreen ? FontWeight.w700 : FontWeight.w600,
+        color: isGreen ? const Color(0xFF047857) : const Color(0xFF475569),
+      ),
+      hintText: hintText,
+      hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+      suffixIcon: suffixIcon,
+      filled: true,
+      fillColor: Colors.white,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(20),
+        borderSide: BorderSide(color: borderColor, width: borderWidth),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(20),
+        borderSide: BorderSide(color: borderColor, width: borderWidth),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(20),
+        borderSide: BorderSide(
+          color: isGreen ? const Color(0xFF059669) : const Color(0xFF0284C7),
+          width: 1.6,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEwbDetailsSection() {
+    final total = _ewbItems.length;
+    final isOffline = _currentItem.ocrEngine == 'ml_fallback';
+
+    return Container(
+      key: const Key('ewb_details_section'),
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      const Text(
+                        'E-Way Bill & Invoice Details',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      Container(
+                        key: const Key('ewb_count_badge'),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Text(
+                          '$total ${total == 1 ? 'E-Way Bill' : 'E-Way Bills'}',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF334155),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: const BoxDecoration(
+              color: Color(0xFFF8FAFC),
+              border: Border.symmetric(
+                horizontal: BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+            ),
+            child: const Row(
+              children: [
+                SizedBox(
+                  width: 24,
+                  child: Text(
+                    'No.',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+                  ),
+                ),
+                SizedBox(width: 6),
+                Expanded(
+                  flex: 11,
+                  child: Text(
+                    'E-Way Bill No.',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+                  ),
+                ),
+                SizedBox(width: 6),
+                Expanded(
+                  flex: 10,
+                  child: Text(
+                    'Invoice No.',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+                  ),
+                ),
+                SizedBox(width: 6),
+                SizedBox(
+                  width: 40,
+                  child: Text(
+                    'Details',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_ewbItems.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+              child: Text(
+                'No E-Way Bills extracted.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+              ),
+            )
+          else
+            for (var idx = 0; idx < _ewbItems.length; idx++)
+              _buildSingleEwbRow(idx, isOffline),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSingleEwbRow(int idx, bool isOffline) {
+    final row = _ewbItems[idx];
+    final ctrls = _ewbRowControllers[idx];
+    final uf = row['updated_fields'] is List
+        ? (row['updated_fields'] as List).map((e) => e.toString()).toSet()
+        : <String>{};
+    final isExpanded = row['expanded'] == true;
+    final st = (row['status'] ?? 'pending').toString().trim();
+    final msg = (row['message'] ?? BatchItem.ewbStatusMeta[st]?['message'] ?? 'Pending').toString();
+    final visuals = _statusVisualsForEwb(st);
+    final isInFlight = _ewbRowInFlight.contains(idx) || st == 'loading';
+    final hasEwbText = ctrls.ewbNo.text.trim().isNotEmpty;
+    final rowAttempts = BatchItem.getEwbRowRetryCount(row, overrideEwb: ctrls.ewbNo.text.trim());
+    final isBlocked = !isOffline &&
+        !isInFlight &&
+        hasEwbText &&
+        st != 'success' &&
+        st != 'verified' &&
+        rowAttempts >= BatchItem.maxEwbRetryAttempts;
+    final canRetry = !isOffline && !isInFlight && !isBlocked && BatchItem.ewbRetryableRowStatuses.contains(st);
+    final canFetch = !isOffline && !isInFlight && !isBlocked && !canRetry && st != 'success' && st != 'verified' && hasEwbText;
+
+    Widget buildEwbDateField({
+      required Key key,
+      required TextEditingController controller,
+      required String labelText,
+      required String rowKey,
+      required String greenKey,
+      required Key pickerBtnKey,
+    }) =>
+        TextField(
+          key: key,
+          controller: controller,
+          style: const TextStyle(fontSize: 12.5, color: Color(0xFF0F172A)),
+          onChanged: (v) => _onEwbRowFieldChanged(idx, rowKey, v),
+          decoration: _ewbCellDecoration(
+            labelText: labelText,
+            hintText: 'DD-MM-YYYY',
+            isGreen: uf.contains(greenKey),
+            suffixIcon: IconButton(
+              key: pickerBtnKey,
+              icon: const Icon(Icons.calendar_today, size: 15, color: Colors.blueGrey),
+              tooltip: 'Select date',
+              onPressed: () => pickDateForController(
+                context,
+                controller,
+                onDatePicked: () => _onEwbRowFieldChanged(idx, rowKey, controller.text),
+              ),
+            ),
+          ),
+        );
+
+    Widget buildInvDateField() => buildEwbDateField(
+          key: Key('ewb_row_${idx}_invdt'),
+          controller: ctrls.invoiedt,
+          labelText: 'Invoice Date',
+          rowKey: 'invoice_date',
+          greenKey: 'invoice_date',
+          pickerBtnKey: Key('ewb_row_${idx}_invdt_picker'),
+        );
+
+    Widget buildValidUptoField() => buildEwbDateField(
+          key: Key('ewb_row_${idx}_validupto'),
+          controller: ctrls.validUpto,
+          labelText: 'E-Way Bill Valid Upto',
+          rowKey: 'valid_upto',
+          greenKey: 'valid_upto',
+          pickerBtnKey: Key('ewb_row_${idx}_validupto_picker'),
+        );
+
+    Widget buildValGoodsField() => TextField(
+          key: Key('ewb_row_${idx}_valgoods'),
+          controller: ctrls.valgoods,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          style: const TextStyle(fontSize: 12.5, color: Color(0xFF0F172A)),
+          onChanged: (v) => _onEwbRowFieldChanged(idx, 'invoice_value', v),
+          decoration: _ewbCellDecoration(
+            labelText: 'Invoice Value (₹)',
+            hintText: 'Enter value',
+            isGreen: uf.contains('invoice_value'),
+          ),
+        );
+
+    Widget buildStatusBlock() => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'API Status',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+            ),
+            const SizedBox(height: 5),
+            Row(
+              children: [
+                Icon(visuals.icon, size: 15, color: visuals.fg),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    msg,
+                    key: Key('ewb_row_${idx}_status'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: visuals.fg,
+                    ),
+                    softWrap: true,
+                  ),
+                ),
+                if (!isOffline && (isInFlight || isBlocked || canFetch || canRetry))
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      key: Key('ewb_row_${idx}_fetch_btn'),
+                      onTap: (isInFlight || isBlocked) ? null : () => _fetchSingleEwbRow(idx),
+                      borderRadius: BorderRadius.circular(9),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(9),
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: isBlocked
+                                ? const [Color(0xFFF1F5F9), Color(0xFFE2E8F0)]
+                                : (isInFlight
+                                    ? const [Color(0xFFF0F9FF), Color(0xFFE0F2FE)]
+                                    : (canRetry
+                                        ? const [Color(0xFFFFFBEB), Color(0xFFFDE68A)]
+                                        : const [Color(0xFFF0F9FF), Color(0xFFBAE6FD)])),
+                          ),
+                          border: Border.all(
+                            color: isBlocked
+                                ? const Color(0xFFCBD5E1)
+                                : (isInFlight
+                                    ? const Color(0xFFE0F2FE)
+                                    : (canRetry ? const Color(0xE6FCD34D) : const Color(0xE67DD3FC))),
+                            width: 1,
+                          ),
+                          boxShadow: isBlocked
+                              ? const [
+                                  BoxShadow(
+                                    color: Color(0x140F172A),
+                                    offset: Offset(0, 1),
+                                    blurRadius: 3,
+                                  ),
+                                  BoxShadow(
+                                    color: Color(0xD9FFFFFF),
+                                    offset: Offset(-1, -1),
+                                    blurRadius: 2,
+                                  ),
+                                ]
+                              : [
+                                  BoxShadow(
+                                    color: isInFlight
+                                        ? const Color(0x260284C7)
+                                        : (canRetry ? const Color(0x3CD97706) : const Color(0x3C0284C7)),
+                                    offset: Offset(0, isInFlight ? 2 : 3),
+                                    blurRadius: isInFlight ? 4 : 6,
+                                    spreadRadius: -1,
+                                  ),
+                                  const BoxShadow(
+                                    color: Color(0xE6FFFFFF),
+                                    offset: Offset(-1, -1),
+                                    blurRadius: 3,
+                                  ),
+                                ],
+                        ),
+                        child: isBlocked
+                            ? const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.block, size: 11, color: Color(0xFF64748B)),
+                                  SizedBox(width: 4),
+                                  Text(
+                                    'Blocked',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF64748B),
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : (isInFlight
+                                ? const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      SizedBox(
+                                        width: 11,
+                                        height: 11,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 1.8,
+                                          valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF0369A1)),
+                                        ),
+                                      ),
+                                      SizedBox(width: 5),
+                                      Text(
+                                        'Loading...',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF0369A1),
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                : Text(
+                                    canRetry ? 'Retry' : 'Fetch',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: canRetry ? const Color(0xFF92400E) : const Color(0xFF0369A1),
+                                    ),
+                                  )),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        );
+
+    return Container(
+      key: Key('ewb_row_$idx'),
+      decoration: BoxDecoration(
+        border: idx > 0 ? const Border(top: BorderSide(color: Color(0xFFF1F5F9))) : null,
+      ),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 24,
+                child: Text(
+                  '${idx + 1}',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Color(0xFF64748B)),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 11,
+                child: TextField(
+                  key: Key('ewb_row_${idx}_ewb'),
+                  controller: ctrls.ewbNo,
+                  keyboardType: TextInputType.number,
+                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF0F172A)),
+                  onChanged: (v) => _onEwbRowFieldChanged(idx, 'ewaybill_no', v),
+                  decoration: _ewbCellDecoration(
+                    hintText: '12-digit EWB No.',
+                    isGreen: uf.contains('ewaybill_no'),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 10,
+                child: TextField(
+                  key: Key('ewb_row_${idx}_invno'),
+                  controller: ctrls.invoiceno,
+                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF0F172A)),
+                  onChanged: (v) => _onEwbRowFieldChanged(idx, 'invoice_no', v),
+                  decoration: _ewbCellDecoration(
+                    hintText: 'Invoice No.',
+                    isGreen: uf.contains('invoice_no'),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              SizedBox(
+                width: 40,
+                child: IconButton(
+                  key: Key('ewb_row_${idx}_chevron'),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                  icon: Icon(
+                    isExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                    color: const Color(0xFF1E293B),
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      row['expanded'] = !isExpanded;
+                    });
+                  },
+                ),
+              ),
+            ],
+          ),
+          if (isExpanded)
+            Container(
+              key: Key('ewb_row_${idx}_details'),
+              margin: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  if (constraints.maxWidth >= 320) {
+                    return Column(
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(child: buildInvDateField()),
+                            const SizedBox(width: 10),
+                            Expanded(child: buildValidUptoField()),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(child: buildValGoodsField()),
+                            const SizedBox(width: 10),
+                            Expanded(child: buildStatusBlock()),
+                          ],
+                        ),
+                      ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      buildInvDateField(),
+                      const SizedBox(height: 10),
+                      buildValidUptoField(),
+                      const SizedBox(height: 10),
+                      buildValGoodsField(),
+                      const SizedBox(height: 10),
+                      buildStatusBlock(),
+                    ],
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   List<Widget> _buildFormFieldRows(List<String> keys) {
     final rows = <Widget>[];
     final skipKeys = <String>{};
     for (final key in keys) {
       if (skipKeys.contains(key)) continue;
-      if (key == 'ewaybilldt') {
+      if (key == 'ewaybillno') {
+        rows.add(_buildEwbDetailsSection());
+      } else if (key == 'Valid Upto' || key == 'invoiceno' || key == 'invoiedt') {
+        continue;
+      } else if (key == 'ewaybilldt') {
         rows.add(
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
@@ -1637,7 +2580,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
             ),
           ],
         ),
-        if (_activeEwbUpdatedFields.isNotEmpty) ...[
+        if (_hasAnyEwbGreenHighlight) ...[
           const SizedBox(height: 6),
           const Row(
             key: Key('ewaybill_highlight_hint'),
@@ -1812,6 +2755,49 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       case 'freight  *': return 'Freight Charge *';
       default: return key;
     }
+  }
+}
+
+/// Per-row controllers for the expandable E-Way Bill & Invoice table on Android.
+class _EwbRowControllers {
+  final TextEditingController ewbNo;
+  final TextEditingController invoiceno;
+  final TextEditingController invoiedt;
+  final TextEditingController validUpto;
+  final TextEditingController valgoods;
+
+  _EwbRowControllers({
+    required this.ewbNo,
+    required this.invoiceno,
+    required this.invoiedt,
+    required this.validUpto,
+    required this.valgoods,
+  });
+
+  factory _EwbRowControllers.fromMap(Map<String, dynamic> row) {
+    return _EwbRowControllers(
+      ewbNo: TextEditingController(text: (row['ewaybill_no'] ?? '').toString()),
+      invoiceno: TextEditingController(text: (row['invoice_no'] ?? '').toString()),
+      invoiedt: TextEditingController(text: (row['invoice_date'] ?? '').toString()),
+      validUpto: TextEditingController(text: (row['valid_upto'] ?? '').toString()),
+      valgoods: TextEditingController(text: (row['invoice_value'] ?? '').toString()),
+    );
+  }
+
+  void syncFromMap(Map<String, dynamic> row) {
+    ewbNo.text = (row['ewaybill_no'] ?? '').toString();
+    invoiceno.text = (row['invoice_no'] ?? '').toString();
+    invoiedt.text = (row['invoice_date'] ?? '').toString();
+    validUpto.text = (row['valid_upto'] ?? '').toString();
+    valgoods.text = (row['invoice_value'] ?? '').toString();
+  }
+
+  void dispose() {
+    ewbNo.dispose();
+    invoiceno.dispose();
+    invoiedt.dispose();
+    validUpto.dispose();
+    valgoods.dispose();
   }
 }
 

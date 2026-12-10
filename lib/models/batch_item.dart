@@ -113,6 +113,10 @@ class BatchItem {
   });
 
   static const Map<String, Map<String, String>> ewbStatusMeta = {
+    'pending': {
+      'message': 'Pending',
+      'tone': 'grey',
+    },
     'loading': {
       'message': 'Fetching E-Way Bill details...',
       'tone': 'blue',
@@ -187,6 +191,284 @@ class BatchItem {
     },
   };
 
+  static const Set<String> ewbRetryableRowStatuses = {
+    'not_found',
+    'server_error',
+    'network_error',
+    'timeout',
+    'auth_error',
+    'access_denied',
+    'rate_limited',
+    'organization_required',
+    'gstin_required',
+  };
+
+  static const int maxEwbRetryAttempts = 3;
+
+  static Map<String, int> normalizeRetryCountsMap(dynamic rawMap) {
+    final out = <String, int>{};
+    if (rawMap is Map) {
+      rawMap.forEach((k, v) {
+        final ewb = (k ?? '').toString().trim();
+        final cnt = v is int ? v : int.tryParse((v ?? '').toString()) ?? 0;
+        if (ewb.isNotEmpty && cnt > 0) {
+          out[ewb] = cnt;
+        }
+      });
+    }
+    return out;
+  }
+
+  static int getEwbRowRetryCount(Map<String, dynamic> row, {String? overrideEwb}) {
+    final ewb = (overrideEwb ?? row['ewaybill_no'] ?? row['ewb_no'] ?? '').toString().trim();
+    final map = normalizeRetryCountsMap(row['retry_counts_by_ewb']);
+    if (ewb.isNotEmpty && map.containsKey(ewb)) {
+      return map[ewb]!;
+    }
+    if (map.isNotEmpty) return 0;
+    final raw = row['retry_count'];
+    final cnt = raw is int ? raw : int.tryParse((raw ?? '').toString()) ?? 0;
+    return cnt > 0 ? cnt : 0;
+  }
+
+  static String formatEwbRetryStatusMsg(String baseMsg, int attempts, String status) {
+    final cleanBase = baseMsg
+        .replaceAll(
+          RegExp(r'\s*\((?:Attempt\s+\d+\/\d+|Blocked\s+after\s+\d+\s+tries)\)\s*$', caseSensitive: false),
+          '',
+        )
+        .trim();
+    final resolved = cleanBase.isNotEmpty ? cleanBase : (ewbStatusMeta[status]?['message'] ?? 'Pending');
+    if (status == 'success' || status == 'partial_success' || status == 'verified' || status == 'loading') {
+      return resolved;
+    }
+    if (attempts >= maxEwbRetryAttempts) {
+      return '$resolved (Blocked after $maxEwbRetryAttempts tries)';
+    }
+    if (attempts > 0) {
+      return '$resolved (Attempt $attempts/$maxEwbRetryAttempts)';
+    }
+    return resolved;
+  }
+
+  static List<String> _splitCsvValues(String? raw) {
+    final s = (raw ?? '').trim();
+    if (s.isEmpty) return const [];
+    return s.split(',').map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
+  }
+
+  static BigInt? _parsePositivePaise(String? rawVal) {
+    if (rawVal == null) return null;
+    final clean = rawVal.replaceAll(',', '').replaceAll('₹', '').trim();
+    if (clean.isEmpty) return null;
+    final m = RegExp(r'^(\d+)(?:\.(\d+))?$').firstMatch(clean);
+    if (m == null) return null;
+    final whole = BigInt.tryParse(m.group(1)!);
+    if (whole == null) return null;
+    final fracRaw = m.group(2) ?? '';
+    final padded = fracRaw.padRight(2, '0');
+    final fracTwo = int.tryParse(padded.substring(0, 2)) ?? 0;
+    final fracRound = (fracRaw.length > 2 && (int.tryParse(fracRaw[2]) ?? 0) >= 5) ? 1 : 0;
+    final paise = whole * BigInt.from(100) + BigInt.from(fracTwo + fracRound);
+    return paise > BigInt.zero ? paise : null;
+  }
+
+  static String _formatPaise(BigInt paise) {
+    if (paise <= BigInt.zero) return '';
+    final hundred = BigInt.from(100);
+    final whole = paise ~/ hundred;
+    final rem = (paise % hundred).toInt();
+    if (rem == 0) return whole.toString();
+    if (rem % 10 == 0) return '$whole.${rem ~/ 10}';
+    return '$whole.${rem.toString().padLeft(2, '0')}';
+  }
+
+  static List<String> splitValgoodsList(String? raw) {
+    final s = (raw ?? '').trim();
+    if (s.isEmpty) return const [];
+    final low = s.toLowerCase();
+    if (low == 'none' || low == 'null' || low == 'nan') return const [];
+    late final List<String> rawParts;
+    if (!s.contains(',')) {
+      rawParts = [s];
+    } else if (s.contains(', ')) {
+      rawParts = s.split(RegExp(r',\s+')).map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
+    } else if (RegExp(r'^\d{1,3}(?:,\d{2,3})+(?:\.\d+)?$').hasMatch(s)) {
+      rawParts = [s.replaceAll(',', '')];
+    } else {
+      rawParts = s.split(',').map((p) => p.trim()).where((p) => p.isNotEmpty).toList();
+    }
+    final out = <String>[];
+    for (final p in rawParts) {
+      final paise = _parsePositivePaise(p);
+      if (paise != null) {
+        final formatted = _formatPaise(paise);
+        if (formatted.isNotEmpty) out.add(formatted);
+      }
+    }
+    return out;
+  }
+
+  /// Formats positive row invoice values in exact row order (single number for 1 row,
+  /// comma-separated list for multiple E-Way Bill rows).
+  static String computeItemsTotalValgoods(List<Map<String, dynamic>> items) {
+    if (items.isEmpty) return '';
+    final vals = <String>[];
+    for (var i = 0; i < items.length; i++) {
+      final row = items[i];
+      final paise = _parsePositivePaise((row['invoice_value'] ?? row['valgoods'])?.toString());
+      if (paise == null) continue;
+      final formatted = _formatPaise(paise);
+      if (formatted.isNotEmpty) vals.add(formatted);
+    }
+    return vals.isNotEmpty ? vals.join(', ') : '';
+  }
+
+  static bool isEwbRowNonEmpty(Map<String, dynamic> row) {
+    return (row['ewaybill_no'] ?? row['ewb_no'] ?? '').toString().trim().isNotEmpty ||
+        (row['invoice_no'] ?? row['invoiceno'] ?? '').toString().trim().isNotEmpty ||
+        (row['invoice_date'] ?? row['invoiedt'] ?? '').toString().trim().isNotEmpty ||
+        (row['valid_upto'] ?? row['validUpto'] ?? '').toString().trim().isNotEmpty ||
+        (row['invoice_value'] ?? row['valgoods'] ?? '').toString().trim().isNotEmpty;
+  }
+
+  static String _normalizeRowUpdatedFieldKey(String rawKey) {
+    switch (rawKey.trim()) {
+      case 'ewb_no':
+      case 'ewaybillno':
+        return 'ewaybill_no';
+      case 'invoiceno':
+        return 'invoice_no';
+      case 'invoiedt':
+        return 'invoice_date';
+      case 'Valid Upto':
+      case 'validupto':
+      case 'validUpto':
+        return 'valid_upto';
+      case 'valgoods':
+        return 'invoice_value';
+      default:
+        return rawKey.trim();
+    }
+  }
+
+  static Map<String, dynamic> normalizeEwbItem(
+    dynamic rawItem,
+    int indexNum, {
+    String ocrEngine = '',
+  }) {
+    final it = rawItem is Map ? rawItem : const <dynamic, dynamic>{};
+    final ewbNo = (it['ewaybill_no'] ?? it['ewb_no'] ?? it['ewaybillno'] ?? '').toString().trim();
+    final rawStatus = (it['status'] ?? '').toString().trim();
+    final fallbackStatus = ocrEngine == 'ml_fallback'
+        ? 'offline'
+        : (ewbNo.isNotEmpty ? 'pending' : 'missing_number');
+    final status = rawStatus.isNotEmpty ? rawStatus : fallbackStatus;
+    final defaultMsg = ewbStatusMeta[status]?['message'] ?? 'Pending';
+    final msg = (it['message'] ?? '').toString().trim();
+    final updated = it['updated_fields'] is List
+        ? (it['updated_fields'] as List)
+            .map((e) => _normalizeRowUpdatedFieldKey(e.toString()))
+            .where((s) => s.isNotEmpty)
+            .toSet()
+            .toList()
+        : <String>[];
+    final apiVals = <String, String>{};
+    if (it['api_field_values'] is Map) {
+      (it['api_field_values'] as Map).forEach((k, v) {
+        if (k != null && v != null) apiVals[_normalizeRowUpdatedFieldKey(k.toString())] = v.toString();
+      });
+    }
+    final manualFields = it['manual_fields'] is List
+        ? (it['manual_fields'] as List)
+            .map((e) => e.toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toSet()
+            .toList()
+        : <String>[];
+    final retryMap = normalizeRetryCountsMap(it['retry_counts_by_ewb']);
+    final rawRetryCnt = it['retry_count'] is int
+        ? it['retry_count'] as int
+        : (int.tryParse((it['retry_count'] ?? '').toString()) ?? 0);
+    final retryCount = (ewbNo.isNotEmpty && retryMap.containsKey(ewbNo))
+        ? retryMap[ewbNo]!
+        : (retryMap.isNotEmpty ? 0 : (rawRetryCnt > 0 ? rawRetryCnt : 0));
+    if (ewbNo.isNotEmpty && retryCount > 0 && !retryMap.containsKey(ewbNo)) {
+      retryMap[ewbNo] = retryCount;
+    }
+    return <String, dynamic>{
+      'index': (it['index'] is int && (it['index'] as int) > 0) ? it['index'] as int : (indexNum + 1),
+      'ewaybill_no': ewbNo,
+      'invoice_no': (it['invoice_no'] ?? it['invoiceno'] ?? '').toString().trim(),
+      'invoice_date': sanitizeDate((it['invoice_date'] ?? it['invoiedt'] ?? '').toString()),
+      'valid_upto': sanitizeEwbValidUpto((it['valid_upto'] ?? it['validUpto'] ?? '').toString()),
+      'invoice_value': (it['invoice_value'] ?? it['valgoods'] ?? '').toString().trim(),
+      'status': status,
+      'message': formatEwbRetryStatusMsg(msg.isNotEmpty ? msg : defaultMsg, retryCount, status),
+      'updated_fields': updated,
+      'api_field_values': apiVals,
+      'manual_fields': manualFields,
+      'retry_count': retryCount,
+      'retry_counts_by_ewb': retryMap,
+      'checked_at': it['checked_at']?.toString(),
+      'expanded': it['expanded'] == true,
+    };
+  }
+
+  static List<Map<String, dynamic>> buildEwbItemsFallback(
+    Map<String, String> rec,
+    dynamic rawMeta, {
+    String ocrEngine = '',
+  }) {
+    final ewbs = _splitCsvValues(rec['ewaybillno'] ?? rec['eway_bill_no']);
+    final invNos = _splitCsvValues(rec['invoiceno']);
+    final invDts = _splitCsvValues(sanitizeDateOrList(rec['invoiedt']));
+    final validUptos = _splitCsvValues(
+      sanitizeEwbValidUptoOrList(rec['Valid Upto'] ?? rec['ValidUpto'] ?? rec['validupto']),
+    );
+    final valGoodsList = splitValgoodsList(rec['valgoods']);
+    var count = ewbs.length;
+    if (invNos.length > count) count = invNos.length;
+    if (invDts.length > count) count = invDts.length;
+    if (validUptos.length > count) count = validUptos.length;
+    if (count == 0) return <Map<String, dynamic>>[];
+
+    final metaMap = rawMeta is Map ? rawMeta : null;
+    final metaStatus = metaMap?['status']?.toString().trim() ?? '';
+    final fallbackStatus = metaStatus.isNotEmpty
+        ? metaStatus
+        : (ocrEngine == 'ml_fallback' ? 'offline' : 'pending');
+    final metaUpdated = metaMap?['updated_fields'] is List
+        ? (metaMap!['updated_fields'] as List).map((e) => e.toString().trim()).toSet()
+        : <String>{};
+    const rowFieldOrder = ['ewaybillno', 'invoiceno', 'invoiedt', 'Valid Upto', 'valgoods'];
+    final rowEligible = rowFieldOrder.where(metaUpdated.contains).map(_normalizeRowUpdatedFieldKey).toList();
+    final rows = <Map<String, dynamic>>[];
+    for (var i = 0; i < count; i++) {
+      final ewb = i < ewbs.length ? ewbs[i] : '';
+      final rowStatus = ewb.isNotEmpty ? (count == 1 ? fallbackStatus : 'pending') : 'missing_number';
+      final rowVal = count == 1
+          ? (rec['valgoods'] ?? '').trim()
+          : (valGoodsList.length > 1 ? (i < valGoodsList.length ? valGoodsList[i] : '') : '');
+      rows.add(normalizeEwbItem({
+        'index': i + 1,
+        'ewaybill_no': ewb,
+        'invoice_no': i < invNos.length ? invNos[i] : '',
+        'invoice_date': i < invDts.length ? invDts[i] : '',
+        'valid_upto': i < validUptos.length ? validUptos[i] : '',
+        'invoice_value': rowVal,
+        'status': rowStatus,
+        'message': rowStatus == 'pending' ? 'Pending' : (ewbStatusMeta[rowStatus]?['message'] ?? ''),
+        'updated_fields': count == 1 ? rowEligible : <String>[],
+        'api_field_values': (count == 1 && metaMap?['api_field_values'] is Map)
+            ? Map<String, dynamic>.from(metaMap!['api_field_values'] as Map)
+            : <String, String>{},
+        'expanded': false,
+      }, i, ocrEngine: ocrEngine));
+    }
+    return rows;
+  }
+
   /// Normalizes E-Way Bill enrichment metadata using backend `updated_fields` dynamically.
   static Map<String, dynamic> normalizeEwbEnrichment(
     dynamic rawMeta, {
@@ -200,6 +482,16 @@ class BatchItem {
             '')
         .toString()
         .trim();
+    final rawItems = rawMeta is Map && rawMeta['ewaybill_items'] is List
+        ? rawMeta['ewaybill_items'] as List
+        : null;
+    final items = (rawItems != null && rawItems.isNotEmpty)
+        ? List<Map<String, dynamic>>.generate(
+            rawItems.length,
+            (i) => normalizeEwbItem(rawItems[i], i, ocrEngine: ocrEngine),
+          )
+        : buildEwbItemsFallback(rec, rawMeta, ocrEngine: ocrEngine);
+
     if (rawMeta is Map && (rawMeta['status']?.toString().trim().isNotEmpty ?? false)) {
       final status = rawMeta['status'].toString().trim();
       final metaSpec = ewbStatusMeta[status];
@@ -223,6 +515,7 @@ class BatchItem {
         'ewaybill_no': ewbNo,
         'updated_fields': updated,
         'api_field_values': apiVals,
+        'ewaybill_items': items,
         'checked_at': rawMeta['checked_at']?.toString(),
       };
     }
@@ -233,6 +526,7 @@ class BatchItem {
         'ewaybill_no': ewbNo,
         'updated_fields': <String>[],
         'api_field_values': <String, String>{},
+        'ewaybill_items': items,
         'checked_at': null,
       };
     }
@@ -243,6 +537,7 @@ class BatchItem {
       'ewaybill_no': ewbNo,
       'updated_fields': <String>[],
       'api_field_values': <String, String>{},
+      'ewaybill_items': items,
       'checked_at': null,
     };
   }
@@ -424,13 +719,18 @@ class BatchItem {
     }
     final startStr = rec['GrDate'] ?? rec['grdt *'] ?? rec['grdt'] ?? rec['stockdt'] ?? rec['stockdt '] ?? '';
     final rawEndStr = rec['ValidUpto'] ?? rec['Valid Upto'] ?? rec['validupto'] ?? rec['ewb valid upto'] ?? rec['ewb_valid_upto'] ?? '';
-    final endStr = sanitizeEwbValidUpto(rawEndStr);
-    if (startStr.isNotEmpty && endStr.isNotEmpty) {
+    final validDates = parseValidDateList(rawEndStr);
+    if (startStr.isNotEmpty && validDates.isNotEmpty) {
       final d1 = parseValidDate(startStr) ?? _parseDdMmYyyy(startStr);
-      final d2 = parseValidDate(endStr) ?? _parseDdMmYyyy(endStr);
-      if (d1 != null && d2 != null) {
-        final diff = d2.difference(d1).inDays;
-        if (diff >= 0) return diff.toString();
+      if (d1 != null) {
+        int? maxDiff;
+        for (final d2 in validDates) {
+          final diff = d2.difference(d1).inDays;
+          if (diff >= 0 && (maxDiff == null || diff > maxDiff)) {
+            maxDiff = diff;
+          }
+        }
+        if (maxDiff != null) return maxDiff.toString();
       }
     }
     for (final a in ['TransitDays', 'Transit Days', 'transit days', 'transit_days']) {
@@ -537,6 +837,45 @@ class BatchItem {
     }
 
     return '';
+  }
+
+  /// Preserves single-date `sanitizeEwbValidUpto`, while validating comma-separated
+  /// E-Way Bill validity dates in exact record order (keeping repeated dates).
+  static String sanitizeEwbValidUptoOrList(String? val) {
+    if (val == null) return '';
+    final raw = val.trim();
+    if (raw.isEmpty) return '';
+    if (!raw.contains(',')) return sanitizeEwbValidUpto(raw);
+    return raw
+        .split(',')
+        .map((p) => sanitizeEwbValidUpto(p.trim()))
+        .where((s) => s.isNotEmpty)
+        .join(', ');
+  }
+
+  /// Preserves comma-separated dates (e.g. multi-EWB `invoiedt`) while
+  /// delegating single values cleanly to `sanitizeDate`.
+  static String sanitizeDateOrList(String? val) {
+    if (val == null) return '';
+    final raw = val.trim();
+    if (raw.isEmpty) return '';
+    if (!raw.contains(',')) return sanitizeDate(raw);
+    return raw
+        .split(',')
+        .map((p) => sanitizeDate(p.trim()))
+        .where((s) => s.isNotEmpty)
+        .join(', ');
+  }
+
+  static List<DateTime> parseValidDateList(String? val) {
+    final clean = sanitizeEwbValidUptoOrList(val);
+    if (clean.isEmpty) return const [];
+    final out = <DateTime>[];
+    for (final part in clean.split(',')) {
+      final dt = parseValidDate(part.trim()) ?? _parseDdMmYyyy(part.trim());
+      if (dt != null) out.add(dt);
+    }
+    return out;
   }
 
 
@@ -660,7 +999,7 @@ class BatchItem {
       // Strictly E-Way bill expiry date (never fall back to Driver DL Valid Up to * / valid_upto)
       for (final a in ['Valid Upto', 'ValidUpto', 'validupto', 'ewb valid upto', 'ewb_valid_upto', 'e-way bill valid upto']) {
         if (record.containsKey(a) && record[a] != null && record[a]!.trim().isNotEmpty) {
-          return sanitizeEwbValidUpto(record[a]);
+          return sanitizeEwbValidUptoOrList(record[a]);
         }
       }
       return '';

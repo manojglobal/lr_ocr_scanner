@@ -555,6 +555,7 @@ void main() {
         imagePath: '/tmp/ui_sep.jpg',
         createdAt: DateTime.now(),
         record: _baseCompleteRecord({
+          'ewaybillno': '181234567890',
           'Valid Upto': 'N/A',
           'valid_upto': '31-12-2030',
           'Valid Up to *': '31-12-2030',
@@ -568,6 +569,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.text('1 E-Way Bill'), findsOneWidget);
+      expect(find.text('31-12-2030'), findsNothing);
+      await tester.tap(find.byKey(const Key('ewb_row_0_chevron')));
+      await tester.pumpAndSettle();
       final ewbTf = _findTextFieldByLabel(tester, 'E-Way Bill Valid Upto');
       expect(ewbTf.controller?.text, '');
     });

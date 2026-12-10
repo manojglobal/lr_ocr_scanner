@@ -14,10 +14,12 @@ import json
 import os
 import re
 import threading
+import time
 import uuid
 import weakref
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
 import httpx
@@ -46,6 +48,8 @@ STATUS_MESSAGES: dict[str, str] = {
     "missing_number": "E-Way Bill number not available",
     "invalid_number": "Invalid E-Way Bill number",
     "server_error": "E-Way Bill server error",
+    "nic_error": "Could not retrieve E-Way Bill details from NIC",
+    "cancelled_ewb": "This E-Way Bill is cancelled.",
     "network_error": "Unable to connect to E-Way Bill server",
     "timeout": "E-Way Bill request timed out",
     "auth_error": "E-Way Bill authentication failed",
@@ -56,6 +60,7 @@ STATUS_MESSAGES: dict[str, str] = {
     "offline": "E-Way Bill lookup unavailable offline",
     "disabled": "E-Way Bill lookup disabled",
     "refresh_required": "E-Way Bill details require refresh",
+    "pending": "Pending",
 }
 
 GSTIN_REGEX = re.compile(r"^[0-9]{2}[A-Z0-9]{13}$")
@@ -66,8 +71,12 @@ TOKEN_EXPIRED_CODES = {"105", "106", "238"}
 ACCESS_DENIED_CODES = {"111", "278", "358", "359", "360", "369", "370", "656"}
 RATE_LIMIT_CODES = {"658"}
 INVALID_EWB_CODES = {"301", "344", "395"}
+CANCELLED_EWB_CODES = {"343"}
+NIC_ERROR_CODES = {"357"}
 CONFIRMED_NOT_FOUND_CODES = {"418", "604"}
 CREDENTIAL_FAILURE_CODES = {"101", "102", "107", "108"}
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
+_FALLBACK_ELIGIBLE_STATUSES = {"nic_error", "not_found", "server_error", "timeout", "network_error"}
 CANONICAL_EMPTY_MARKERS = {"", "none", "null", "undefined", "nan", "n/a", "na", "nil", "-", "--"}
 
 
@@ -83,6 +92,7 @@ class EasyWayBillConfig:
     max_auth_failures_before_cooldown: int = 3
     org_id_hint: str = ""
     gstin_hint: str = ""
+    max_concurrent_requests: int = 6
 
 
 def _parse_bool_env(val: str | None, default: bool = False) -> bool:
@@ -128,6 +138,7 @@ def load_ewaybill_config() -> EasyWayBillConfig:
         max_auth_failures_before_cooldown=3,
         org_id_hint=os.getenv("EWAYBILL_ORG_ID", "").strip(),
         gstin_hint=os.getenv("EWAYBILL_GSTIN", "").strip().upper(),
+        max_concurrent_requests=_parse_int_env(os.getenv("EWAYBILL_MAX_CONCURRENT_REQUESTS"), default=6, min_val=1),
     )
 
 
@@ -147,6 +158,14 @@ def build_enrichment_meta(
     ewaybill_no: str = "",
     updated_fields: list[str] | None = None,
     api_field_values: dict[str, str] | None = None,
+    ocr_field_values: dict[str, str] | None = None,
+    verification: dict[str, Any] | None = None,
+    data_sources: list[str] | None = None,
+    fallback_used: bool = False,
+    validity_warning: str = "",
+    has_expired: bool = False,
+    has_cancelled: bool = False,
+    ewaybill_items: list[dict[str, Any]] | None = None,
     message: str | None = None,
 ) -> dict[str, Any]:
     """Builds lightweight Easy Way Bill enrichment metadata for Web and Android."""
@@ -157,6 +176,14 @@ def build_enrichment_meta(
         "ewaybill_no": ewaybill_no,
         "updated_fields": list(updated_fields or []),
         "api_field_values": dict(api_field_values or {}),
+        "ocr_field_values": dict(ocr_field_values or {}),
+        "verification": dict(verification or {}),
+        "data_sources": list(data_sources or []),
+        "fallback_used": bool(fallback_used),
+        "validity_warning": str(validity_warning or ""),
+        "has_expired": bool(has_expired),
+        "has_cancelled": bool(has_cancelled),
+        "ewaybill_items": [dict(item) for item in (ewaybill_items or []) if isinstance(item, dict)],
         "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
 
@@ -217,6 +244,41 @@ def _clean_vehicle_no(val: Any) -> str:
     if len(cleaned) < 6 or len(cleaned) > 16:
         return ""
     return cleaned if VEHICLE_NO_REGEX.match(cleaned) else ""
+
+
+def extract_ewaybill_numbers(raw: Any) -> list[str]:
+    """
+    Safely extracts valid, deduplicated 12-digit E-Way Bill numbers in original order.
+    Never truncates longer numbers and never guesses by slicing continuous >12-digit text.
+    """
+    if _is_empty_val(raw):
+        return []
+    text = str(raw).strip()
+    result: list[str] = []
+    seen: set[str] = set()
+    parts = re.split(r"[,;\n/|&]+|\band\b", text, flags=re.IGNORECASE)
+    for raw_part in parts:
+        part = raw_part.strip()
+        if not part:
+            continue
+        collapsed = re.sub(r"[\s\-]", "", part)
+        if re.fullmatch(r"\d{12}", collapsed):
+            if collapsed not in seen:
+                seen.add(collapsed)
+                result.append(collapsed)
+            continue
+        ws_tokens = [re.sub(r"\-", "", tok.strip()) for tok in part.split() if tok.strip()]
+        if len(ws_tokens) > 1 and all(re.fullmatch(r"\d{6,}", tok) for tok in ws_tokens):
+            for tok in ws_tokens:
+                if re.fullmatch(r"\d{12}", tok) and tok not in seen:
+                    seen.add(tok)
+                    result.append(tok)
+            continue
+        for tok in ws_tokens:
+            if re.fullmatch(r"\d{12}", tok) and tok not in seen:
+                seen.add(tok)
+                result.append(tok)
+    return result
 
 
 def normalize_ewaybill_no(raw: Any) -> tuple[str, str | None]:
@@ -446,11 +508,20 @@ def _classify_api_failure(
     ):
         return "access_denied", False
 
+    if (code_set & CANCELLED_EWB_CODES) or any(
+        phrase in msg_low
+        for phrase in ("this e-way bill is cancelled", "this eway bill is cancelled", "e-way bill is cancelled", "eway bill is cancelled")
+    ):
+        return "cancelled_ewb", False
+
     if (code_set & INVALID_EWB_CODES) or any(
         phrase in msg_low
         for phrase in ("invalid eway bill number", "invalid e-way bill number", "eway bill number should be numeric")
     ):
         return "invalid_number", False
+
+    if (code_set & NIC_ERROR_CODES) or "could not retrieve eway bill details" in msg_low:
+        return "nic_error", False
 
     if (code_set & CONFIRMED_NOT_FOUND_CODES) or any(
         phrase in msg_low
@@ -593,6 +664,7 @@ async def init_login(
 ) -> dict[str, Any]:
     """API 1: POST /auth/initlogin -> returns initial token and authorized organizations."""
     url = f"{config.base_url}/auth/initlogin"
+    t0 = time.monotonic()
     print(f"[EasyWayBill] Calling API 1: POST {url}")
     try:
         resp = await client.post(
@@ -602,17 +674,20 @@ async def init_login(
             timeout=config.timeout_seconds,
         )
     except httpx.TimeoutException:
-        print("[EasyWayBill] API 1 timeout on /auth/initlogin")
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        print(f"[EasyWayBill] API 1 timeout on /auth/initlogin (time={elapsed_ms}ms)")
         return {"ok": False, "status": "timeout"}
     except httpx.RequestError as exc:
-        print(f"[EasyWayBill] API 1 network error on /auth/initlogin: {type(exc).__name__}")
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        print(f"[EasyWayBill] API 1 network error on /auth/initlogin: {type(exc).__name__} (time={elapsed_ms}ms)")
         return {"ok": False, "status": "network_error"}
 
+    elapsed_ms = int((time.monotonic() - t0) * 1000)
     try:
         payload = resp.json()
     except Exception:
         status, _ = _classify_api_failure(resp.status_code, None, resp.text, is_login=True)
-        print(f"[EasyWayBill] API 1 invalid JSON (http={resp.status_code}) -> {status}")
+        print(f"[EasyWayBill] API 1 invalid JSON (http={resp.status_code}, time={elapsed_ms}ms) -> {status}")
         return {"ok": False, "status": status}
 
     if not isinstance(payload, dict):
@@ -621,7 +696,7 @@ async def init_login(
     if resp.status_code >= 400 or payload.get("status") != 1:
         status, _ = _classify_api_failure(resp.status_code, payload, resp.text, is_login=True)
         codes, msg = _extract_error_codes_and_message(payload)
-        print(f"[EasyWayBill] API 1 failed (http={resp.status_code}, api_status={payload.get('status')}, codes={codes}, msg={msg!r}) -> {status}")
+        print(f"[EasyWayBill] API 1 failed (http={resp.status_code}, api_status={payload.get('status')}, codes={codes}, time={elapsed_ms}ms, msg={msg!r}) -> {status}")
         return {"ok": False, "status": status}
 
     inner = payload.get("response")
@@ -644,7 +719,7 @@ async def init_login(
         print("[EasyWayBill] API 1 returned empty organizations list")
         return {"ok": False, "status": "organization_required"}
 
-    print(f"[EasyWayBill] API 1 OK (http={resp.status_code}, orgs_count={len(orgs)})")
+    print(f"[EasyWayBill] API 1 OK (http={resp.status_code}, api_status=1, orgs_count={len(orgs)}, time={elapsed_ms}ms)")
     return {"ok": True, "token": token, "orgs": orgs}
 
 
@@ -656,6 +731,7 @@ async def complete_login(
 ) -> dict[str, Any]:
     """API 2: POST /auth/completelogin -> exchanges initial token + lowercase orgid for final JWT."""
     url = f"{config.base_url}/auth/completelogin"
+    t0 = time.monotonic()
     print(f"[EasyWayBill] Calling API 2: POST {url} (orgid={org_id})")
     try:
         resp = await client.post(
@@ -665,17 +741,20 @@ async def complete_login(
             timeout=config.timeout_seconds,
         )
     except httpx.TimeoutException:
-        print("[EasyWayBill] API 2 timeout on /auth/completelogin")
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        print(f"[EasyWayBill] API 2 timeout on /auth/completelogin (time={elapsed_ms}ms)")
         return {"ok": False, "status": "timeout"}
     except httpx.RequestError as exc:
-        print(f"[EasyWayBill] API 2 network error on /auth/completelogin: {type(exc).__name__}")
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        print(f"[EasyWayBill] API 2 network error on /auth/completelogin: {type(exc).__name__} (time={elapsed_ms}ms)")
         return {"ok": False, "status": "network_error"}
 
+    elapsed_ms = int((time.monotonic() - t0) * 1000)
     try:
         payload = resp.json()
     except Exception:
         status, _ = _classify_api_failure(resp.status_code, None, resp.text, is_login=True)
-        print(f"[EasyWayBill] API 2 invalid JSON (http={resp.status_code}) -> {status}")
+        print(f"[EasyWayBill] API 2 invalid JSON (http={resp.status_code}, time={elapsed_ms}ms) -> {status}")
         return {"ok": False, "status": status}
 
     if not isinstance(payload, dict):
@@ -684,7 +763,7 @@ async def complete_login(
     if resp.status_code >= 400 or payload.get("status") != 1:
         status, _ = _classify_api_failure(resp.status_code, payload, resp.text, is_login=True)
         codes, msg = _extract_error_codes_and_message(payload)
-        print(f"[EasyWayBill] API 2 failed (http={resp.status_code}, api_status={payload.get('status')}, codes={codes}, msg={msg!r}) -> {status}")
+        print(f"[EasyWayBill] API 2 failed (http={resp.status_code}, api_status={payload.get('status')}, codes={codes}, time={elapsed_ms}ms, msg={msg!r}) -> {status}")
         return {"ok": False, "status": status}
 
     inner = payload.get("response")
@@ -701,7 +780,7 @@ async def complete_login(
 
     expires_at = decode_jwt_exp_utc(final_token)
     exp_str = expires_at.isoformat(timespec="seconds") if expires_at else "unknown"
-    print(f"[EasyWayBill] API 2 OK (http={resp.status_code}, exp_utc={exp_str})")
+    print(f"[EasyWayBill] API 2 OK (http={resp.status_code}, api_status=1, exp_utc={exp_str}, time={elapsed_ms}ms)")
     return {"ok": True, "token": final_token, "expires_at": expires_at}
 
 
@@ -712,6 +791,7 @@ async def get_registered_businesses(
 ) -> dict[str, Any]:
     """API 3: GET /org/getbusiness -> fetches registered GSTIN/Transporter records."""
     url = f"{config.base_url}/org/getbusiness"
+    t0 = time.monotonic()
     print(f"[EasyWayBill] Calling API 3: GET {url}")
     try:
         resp = await client.get(
@@ -723,17 +803,20 @@ async def get_registered_businesses(
             timeout=config.timeout_seconds,
         )
     except httpx.TimeoutException:
-        print("[EasyWayBill] API 3 timeout on /org/getbusiness")
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        print(f"[EasyWayBill] API 3 timeout on /org/getbusiness (time={elapsed_ms}ms)")
         return {"ok": False, "status": "timeout"}
     except httpx.RequestError as exc:
-        print(f"[EasyWayBill] API 3 network error on /org/getbusiness: {type(exc).__name__}")
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        print(f"[EasyWayBill] API 3 network error on /org/getbusiness: {type(exc).__name__} (time={elapsed_ms}ms)")
         return {"ok": False, "status": "network_error"}
 
+    elapsed_ms = int((time.monotonic() - t0) * 1000)
     try:
         payload = resp.json()
     except Exception:
         status, _ = _classify_api_failure(resp.status_code, None, resp.text, is_login=False)
-        print(f"[EasyWayBill] API 3 invalid JSON (http={resp.status_code}) -> {status}")
+        print(f"[EasyWayBill] API 3 invalid JSON (http={resp.status_code}, time={elapsed_ms}ms) -> {status}")
         return {"ok": False, "status": status}
 
     if not isinstance(payload, dict):
@@ -742,13 +825,13 @@ async def get_registered_businesses(
     if resp.status_code >= 400 or payload.get("status") != 1:
         status, _ = _classify_api_failure(resp.status_code, payload, resp.text, is_login=False)
         codes, msg = _extract_error_codes_and_message(payload)
-        print(f"[EasyWayBill] API 3 failed (http={resp.status_code}, api_status={payload.get('status')}, codes={codes}, msg={msg!r}) -> {status}")
+        print(f"[EasyWayBill] API 3 failed (http={resp.status_code}, api_status={payload.get('status')}, codes={codes}, time={elapsed_ms}ms, msg={msg!r}) -> {status}")
         return {"ok": False, "status": status}
 
     businesses = payload.get("response")
     if not isinstance(businesses, list):
         return {"ok": False, "status": "gstin_required"}
-    print(f"[EasyWayBill] API 3 OK (http={resp.status_code}, businesses_count={len(businesses)})")
+    print(f"[EasyWayBill] API 3 OK (http={resp.status_code}, api_status=1, businesses_count={len(businesses)}, time={elapsed_ms}ms)")
     return {"ok": True, "businesses": businesses}
 
 
@@ -1028,10 +1111,30 @@ class EasyWayBillSessionManager:
 
 
 _DEFAULT_SESSION_MANAGER = EasyWayBillSessionManager()
+_EWB_SEMAPHORE_LOCK = threading.RLock()
+_EWB_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 def get_default_session_manager() -> EasyWayBillSessionManager:
     return _DEFAULT_SESSION_MANAGER
+
+
+def get_ewb_request_semaphore(max_concurrent: int = 6) -> asyncio.Semaphore:
+    """
+    Returns a process-wide asyncio.Semaphore (bound to the running event loop)
+    capping simultaneous Easy Way Bill /ewb/data API requests at `max_concurrent`.
+    """
+    limit = max(1, int(max_concurrent or 6))
+    loop = asyncio.get_running_loop()
+    with _EWB_SEMAPHORE_LOCK:
+        entry = _EWB_SEMAPHORES.get(loop)
+        if entry is None or entry[0] != limit:
+            sem = asyncio.Semaphore(limit)
+            _EWB_SEMAPHORES[loop] = (limit, sem)
+            return sem
+        return entry[1]
 
 
 def _sanitize_ewb_response_payload(raw_resp: dict[str, Any]) -> dict[str, Any]:
@@ -1054,8 +1157,11 @@ def _sanitize_ewb_response_payload(raw_resp: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "ewbNo": str(raw_resp.get("ewbNo") or "").strip(),
-        "ewbDate": raw_resp.get("ewbDate"),
+        "ewbDate": raw_resp.get("ewbDate") or raw_resp.get("ewayBillDate"),
+        "ewayBillDate": raw_resp.get("ewayBillDate"),
         "validUpto": raw_resp.get("validUpto"),
+        "status": _clean_text(raw_resp.get("status")).upper(),
+        "rejectStatus": _clean_text(raw_resp.get("rejectStatus")).upper(),
         "docType": str(raw_resp.get("docType") or "").strip().upper(),
         "docNo": _clean_text(raw_resp.get("docNo")),
         "docDate": raw_resp.get("docDate"),
@@ -1067,6 +1173,7 @@ def _sanitize_ewb_response_payload(raw_resp: dict[str, Any]) -> dict[str, Any]:
         "fromPincode": raw_resp.get("fromPincode"),
         "toGstin": _clean_text(raw_resp.get("toGstin")),
         "toTrdName": raw_resp.get("toTrdName"),
+        "shipToTradeName": raw_resp.get("shipToTradeName"),
         "toAddr1": raw_resp.get("toAddr1"),
         "toAddr2": raw_resp.get("toAddr2"),
         "toPlace": raw_resp.get("toPlace"),
@@ -1080,15 +1187,33 @@ def _sanitize_ewb_response_payload(raw_resp: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _parse_retry_after_seconds(resp: httpx.Response | None) -> int | None:
+    if resp is None:
+        return None
+    raw = str(resp.headers.get("Retry-After") or resp.headers.get("retry-after") or "").strip()
+    if not raw:
+        return None
+    try:
+        secs = int(float(raw))
+        return secs if secs > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
 async def _call_ewb_data_once(
     client: httpx.AsyncClient,
     config: EasyWayBillConfig,
     ewb_no: str,
     gstin: str,
     token: str,
+    *,
+    endpoint_path: str = "ewb/refreshEwb",
+    role: str = "primary",
 ) -> dict[str, Any]:
-    url = f"{config.base_url}/ewb/data"
-    print(f"[EasyWayBill] Calling API 4: GET {url}?ewbNo={ewb_no}&gstin={gstin}")
+    clean_ep = str(endpoint_path or "ewb/refreshEwb").strip().lstrip("/")
+    url = f"{config.base_url}/{clean_ep}"
+    t0 = time.monotonic()
+    print(f"[EasyWayBill] [{role}] Calling API 4: GET {url}?ewbNo={ewb_no}&gstin={gstin}")
     try:
         resp = await client.get(
             url,
@@ -1097,40 +1222,56 @@ async def _call_ewb_data_once(
             timeout=config.timeout_seconds,
         )
     except httpx.TimeoutException:
-        print(f"[EasyWayBill] API 4 timeout for ewbNo={ewb_no}")
-        return {"ok": False, "status": "timeout", "token_expired": False}
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        print(f"[EasyWayBill] [{role}] /{clean_ep} timeout for ewbNo={ewb_no} (time={elapsed_ms}ms)")
+        return {"ok": False, "status": "timeout", "token_expired": False, "error_codes": [], "retry_after_seconds": None}
     except httpx.RequestError as exc:
-        print(f"[EasyWayBill] API 4 network error for ewbNo={ewb_no}: {type(exc).__name__}")
-        return {"ok": False, "status": "network_error", "token_expired": False}
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        print(f"[EasyWayBill] [{role}] /{clean_ep} network error for ewbNo={ewb_no}: {type(exc).__name__} (time={elapsed_ms}ms)")
+        return {"ok": False, "status": "network_error", "token_expired": False, "error_codes": [], "retry_after_seconds": None}
 
+    elapsed_ms = int((time.monotonic() - t0) * 1000)
+    retry_after = _parse_retry_after_seconds(resp)
     try:
         payload = resp.json()
     except Exception:
         status, tok_exp = _classify_api_failure(resp.status_code, None, resp.text, is_login=False)
-        print(f"[EasyWayBill] API 4 invalid JSON (http={resp.status_code}) -> {status}")
-        return {"ok": False, "status": status, "token_expired": tok_exp}
+        print(f"[EasyWayBill] [{role}] /{clean_ep} invalid JSON (http={resp.status_code}, time={elapsed_ms}ms) -> {status}")
+        return {"ok": False, "status": status, "token_expired": tok_exp, "error_codes": [], "retry_after_seconds": retry_after}
 
     if not isinstance(payload, dict):
-        return {"ok": False, "status": "server_error", "token_expired": False}
+        return {"ok": False, "status": "server_error", "token_expired": False, "error_codes": [], "retry_after_seconds": retry_after}
 
     if resp.status_code >= 400 or payload.get("status") != 1:
         status, tok_exp = _classify_api_failure(resp.status_code, payload, resp.text, is_login=False)
         codes, msg = _extract_error_codes_and_message(payload)
-        print(f"[EasyWayBill] API 4 failed (http={resp.status_code}, api_status={payload.get('status')}, codes={codes}, msg={msg!r}) -> {status}")
-        return {"ok": False, "status": status, "token_expired": tok_exp}
+        print(
+            f"[EasyWayBill] [{role}] /{clean_ep} failed (ewbNo={ewb_no}, http={resp.status_code}, "
+            f"api_status={payload.get('status')}, codes={codes}, retry_after={retry_after}, time={elapsed_ms}ms, msg={msg!r}) -> {status}"
+        )
+        return {
+            "ok": False,
+            "status": status,
+            "token_expired": tok_exp,
+            "error_codes": codes,
+            "retry_after_seconds": retry_after,
+        }
 
     inner = payload.get("response")
     if not isinstance(inner, dict):
-        return {"ok": False, "status": "server_error", "token_expired": False}
+        return {"ok": False, "status": "server_error", "token_expired": False, "error_codes": [], "retry_after_seconds": retry_after}
 
     sanitized = _sanitize_ewb_response_payload(inner)
     returned_ewb = re.sub(r"\D", "", sanitized.get("ewbNo") or "")
     if returned_ewb != ewb_no:
-        print(f"[EasyWayBill] API 4 ewbNo mismatch: requested={ewb_no}, returned={returned_ewb}")
-        return {"ok": False, "status": "server_error", "token_expired": False}
+        print(f"[EasyWayBill] [{role}] /{clean_ep} ewbNo mismatch: requested={ewb_no}, returned={returned_ewb} (time={elapsed_ms}ms)")
+        return {"ok": False, "status": "server_error", "token_expired": False, "error_codes": [], "retry_after_seconds": None}
 
-    print(f"[EasyWayBill] API 4 OK (http={resp.status_code}, ewbNo={ewb_no})")
-    return {"ok": True, "ewb_data": sanitized}
+    print(
+        f"[EasyWayBill] [{role}] /{clean_ep} OK (http={resp.status_code}, api_status=1, ewbNo={ewb_no}, "
+        f"doc_status={sanitized.get('status') or 'N/A'}, time={elapsed_ms}ms)"
+    )
+    return {"ok": True, "ewb_data": sanitized, "error_codes": []}
 
 
 async def fetch_ewaybill_details(
@@ -1140,10 +1281,13 @@ async def fetch_ewaybill_details(
     session_manager: EasyWayBillSessionManager | None = None,
     client: httpx.AsyncClient | None = None,
     context: dict[str, Any] | None = None,
+    semaphore: asyncio.Semaphore | None = None,
 ) -> dict[str, Any]:
     """
-    API 4: Fetches E-Way Bill details using a cached/renewed session.
-    Performs at most ONE authentication retry if API 4 rejects an expired token.
+    Fetches E-Way Bill details using primary `GET /ewb/refreshEwb` (live NIC data),
+    renews authentication at most once on expired/invalid tokens, and falls back at most once
+    to `GET /ewb/data` ONLY on eligible upstream retrieval failures.
+    Respects the shared concurrency semaphore for every HTTP call.
     """
     cfg = config or load_ewaybill_config()
     if not cfg.enabled:
@@ -1158,6 +1302,7 @@ async def fetch_ewaybill_details(
         return {"ok": False, "status": "invalid_number"}
 
     mgr = session_manager or _DEFAULT_SESSION_MANAGER
+    sem = semaphore or get_ewb_request_semaphore(cfg.max_concurrent_requests)
     owns_client = client is None
     http_client = client or httpx.AsyncClient()
     try:
@@ -1165,34 +1310,95 @@ async def fetch_ewaybill_details(
         if not sess_res.get("ok"):
             return {"ok": False, "status": sess_res.get("status", "auth_error")}
 
-        sess = sess_res["session"]
-        first_res = await _call_ewb_data_once(
-            http_client, cfg, normalized_ewb, sess["gstin"], sess["token"]
-        )
+        active_sess = sess_res["session"]
+        async with sem:
+            first_res = await _call_ewb_data_once(
+                http_client,
+                cfg,
+                normalized_ewb,
+                active_sess["gstin"],
+                active_sess["token"],
+                endpoint_path="ewb/refreshEwb",
+                role="primary",
+            )
         if first_res.get("ok"):
-            return first_res
+            return {**first_res, "data_source": "live_nic", "fallback_used": False}
 
-        if not first_res.get("token_expired"):
-            return {"ok": False, "status": first_res.get("status", "server_error")}
+        primary_res = first_res
+        if first_res.get("token_expired"):
+            print(f"[EasyWayBill] Auth renewal triggered for ewbNo={normalized_ewb} (token expired/invalid)")
+            refresh_res = await mgr.get_valid_session(
+                cfg,
+                client=http_client,
+                context=context,
+                force_refresh=True,
+                rejected_token=active_sess["token"],
+            )
+            if not refresh_res.get("ok"):
+                return {"ok": False, "status": refresh_res.get("status", "auth_error"), "fallback_used": False}
 
-        refresh_res = await mgr.get_valid_session(
-            cfg,
-            client=http_client,
-            context=context,
-            force_refresh=True,
-            rejected_token=sess["token"],
-        )
-        if not refresh_res.get("ok"):
-            return {"ok": False, "status": refresh_res.get("status", "auth_error")}
+            active_sess = refresh_res["session"]
+            async with sem:
+                second_res = await _call_ewb_data_once(
+                    http_client,
+                    cfg,
+                    normalized_ewb,
+                    active_sess["gstin"],
+                    active_sess["token"],
+                    endpoint_path="ewb/refreshEwb",
+                    role="primary",
+                )
+            if second_res.get("ok"):
+                return {**second_res, "data_source": "live_nic", "fallback_used": False}
+            if second_res.get("token_expired"):
+                return {"ok": False, "status": "auth_error", "fallback_used": False}
+            primary_res = second_res
 
-        refreshed_sess = refresh_res["session"]
-        second_res = await _call_ewb_data_once(
-            http_client, cfg, normalized_ewb, refreshed_sess["gstin"], refreshed_sess["token"]
-        )
-        if second_res.get("ok"):
-            return second_res
+        primary_status = str(primary_res.get("status") or "server_error")
+        if primary_status not in _FALLBACK_ELIGIBLE_STATUSES:
+            return {
+                "ok": False,
+                "status": primary_status,
+                "error_codes": list(primary_res.get("error_codes") or []),
+                "retry_after_seconds": primary_res.get("retry_after_seconds"),
+                "fallback_used": False,
+            }
 
-        return {"ok": False, "status": second_res.get("status", "auth_error")}
+        print(f"[EasyWayBill] Primary /ewb/refreshEwb failed with {primary_status} for ewbNo={normalized_ewb}; invoking fallback /ewb/data once")
+        async with sem:
+            fallback_res = await _call_ewb_data_once(
+                http_client,
+                cfg,
+                normalized_ewb,
+                active_sess["gstin"],
+                active_sess["token"],
+                endpoint_path="ewb/data",
+                role="fallback",
+            )
+        if fallback_res.get("ok"):
+            return {**fallback_res, "data_source": "cached_db", "fallback_used": True}
+
+        fb_status = str(fallback_res.get("status") or primary_status)
+        if fb_status in ("cancelled_ewb", "rate_limited", "access_denied", "auth_error", "invalid_number"):
+            chosen_status = fb_status
+            chosen_retry = fallback_res.get("retry_after_seconds")
+            chosen_codes = list(fallback_res.get("error_codes") or [])
+        elif primary_status == "nic_error" and fb_status == "not_found":
+            chosen_status = "nic_error"
+            chosen_retry = fallback_res.get("retry_after_seconds") or primary_res.get("retry_after_seconds")
+            chosen_codes = list(primary_res.get("error_codes") or []) or list(fallback_res.get("error_codes") or [])
+        else:
+            chosen_status = fb_status
+            chosen_retry = fallback_res.get("retry_after_seconds") or primary_res.get("retry_after_seconds")
+            chosen_codes = list(fallback_res.get("error_codes") or []) or list(primary_res.get("error_codes") or [])
+
+        return {
+            "ok": False,
+            "status": chosen_status,
+            "error_codes": chosen_codes,
+            "retry_after_seconds": chosen_retry,
+            "fallback_used": True,
+        }
     finally:
         if owns_client:
             await http_client.aclose()
@@ -1226,19 +1432,476 @@ def _extract_current_vehicle_no(ewb_data: dict[str, Any]) -> str:
     return top_veh
 
 
-def _parse_positive_num_str(raw: Any) -> str:
+ROW_STATUS_MESSAGES: dict[str, str] = {
+    "pending": "Pending",
+    "loading": "Fetching details...",
+    "success": "Details fetched successfully",
+    "partial_success": "Details fetched successfully",
+    "verified": "Details fetched successfully",
+    "not_found": "E-Way Bill not found",
+    "nic_error": "Could not retrieve E-Way Bill details from NIC",
+    "cancelled_ewb": "This E-Way Bill is cancelled.",
+    "missing_number": "E-Way Bill number required",
+    "invalid_number": "Invalid E-Way Bill number",
+    "server_error": "E-Way Bill server error",
+    "network_error": "Unable to connect to server",
+    "timeout": "Request timed out",
+    "auth_error": "Authentication failed",
+    "access_denied": "E-Way Bill access denied",
+    "rate_limited": "API rate limit reached",
+    "organization_required": "Organization selection required",
+    "gstin_required": "GSTIN selection required",
+    "offline": "Offline mode",
+    "disabled": "Lookup disabled",
+    "refresh_required": "Pending",
+}
+
+
+def _split_csv_list(raw: Any) -> list[str]:
     if _is_empty_val(raw):
-        return ""
-    s = re.sub(r"[^0-9.]", "", str(raw).replace(",", ""))
-    if not s:
-        return ""
+        return []
+    parts = [re.sub(r"\s+", " ", p.strip()) for p in re.split(r"[,;\r\n]+", str(raw))]
+    return [p for p in parts if not _is_empty_val(p)]
+
+
+def _parse_ewb_expiry_dt_ist(raw: Any) -> datetime | None:
+    """Parses Easy Way Bill `validUpto` string into a timezone-aware IST datetime."""
+    if _is_empty_val(raw):
+        return None
+    s = re.sub(r"\s+", " ", str(raw).strip())
+    for fmt in (
+        "%d/%m/%Y %I:%M:%S %p",
+        "%d-%m-%Y %I:%M:%S %p",
+        "%d/%m/%Y %I:%M %p",
+        "%d-%m-%Y %I:%M %p",
+        "%d/%m/%Y %H:%M:%S",
+        "%d-%m-%Y %H:%M:%S",
+        "%d/%m/%Y %H:%M",
+        "%d-%m-%Y %H:%M",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S",
+    ):
+        try:
+            return datetime.strptime(s, fmt).replace(tzinfo=IST_TZ)
+        except ValueError:
+            continue
+    date_only = _parse_api_date_ddmmyyyy(raw, validate_ewb_range=True)
+    if date_only:
+        try:
+            d, mo, y = (int(p) for p in date_only.split("-"))
+            return datetime(y, mo, d, 23, 59, 59, tzinfo=IST_TZ)
+        except ValueError:
+            return None
+    return None
+
+
+def _evaluate_ewb_doc_status(
+    ewb_data: dict[str, Any],
+    *,
+    now_ist: datetime | None = None,
+) -> dict[str, Any]:
+    """Classifies fetched E-Way Bill status into ACTIVE, EXPIRED, CANCEL, or UNKNOWN."""
+    raw_status = _clean_text(ewb_data.get("status")).upper()
+    is_cancelled = raw_status in ("CANCEL", "CANCELLED", "CANCELED", "CNL")
+    valid_dt = _parse_ewb_expiry_dt_ist(ewb_data.get("validUpto"))
+    current_ist = now_ist or datetime.now(IST_TZ)
+    is_expired = (valid_dt is not None) and (valid_dt < current_ist)
+
+    if is_cancelled:
+        return {
+            "ewb_doc_status": "CANCEL",
+            "is_cancelled": True,
+            "is_expired": is_expired,
+            "validity_warning": "This E-Way Bill is cancelled.",
+        }
+    if is_expired:
+        return {
+            "ewb_doc_status": "EXPIRED",
+            "is_cancelled": False,
+            "is_expired": True,
+            "validity_warning": "This E-Way Bill has expired.",
+        }
+    if raw_status in ("ACT", "ACTIVE") or (not raw_status and valid_dt is not None):
+        return {
+            "ewb_doc_status": "ACTIVE",
+            "is_cancelled": False,
+            "is_expired": False,
+            "validity_warning": "",
+        }
+    return {
+        "ewb_doc_status": raw_status or "UNKNOWN",
+        "is_cancelled": False,
+        "is_expired": False,
+        "validity_warning": "",
+    }
+
+
+def _verify_field_values(
+    field_type: str,
+    ocr_val: Any,
+    api_val: Any,
+    *,
+    reliable: bool = True,
+) -> str:
+    """
+    Compares normalized OCR value vs API value for an associated record.
+    Returns one of: `verified`, `mismatch_updated`, `auto_filled`,
+    `ocr_preserved`, `verification_unavailable`, `missing`.
+    """
+    ocr_clean = "" if _is_empty_val(ocr_val) else str(ocr_val).strip()
+    api_clean = "" if _is_empty_val(api_val) else str(api_val).strip()
+
+    if not api_clean:
+        return "ocr_preserved" if ocr_clean else "missing"
+    if not reliable:
+        return "verification_unavailable"
+    if not ocr_clean:
+        return "auto_filled"
+
+    if field_type == "invoice_no":
+        is_match = re.sub(r"\s+", "", ocr_clean).upper() == re.sub(r"\s+", "", api_clean).upper()
+    elif field_type == "invoice_date":
+        o_dt = _parse_api_date_ddmmyyyy(ocr_clean) or ocr_clean
+        a_dt = _parse_api_date_ddmmyyyy(api_clean) or api_clean
+        is_match = o_dt == a_dt
+    elif field_type == "invoice_value":
+        o_dec = _parse_decimal_positive(ocr_clean)
+        a_dec = _parse_decimal_positive(api_clean)
+        is_match = (
+            o_dec is not None
+            and a_dec is not None
+            and o_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            == a_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        )
+    else:
+        is_match = _clean_text(ocr_clean).upper() == _clean_text(api_clean).upper()
+
+    return "verified" if is_match else "mismatch_updated"
+
+
+def _extract_aligned_ocr_rows(
+    working: dict[str, Any],
+    ewb_list: list[str],
+    *,
+    ocr_field_values: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """
+    Captures pre-overwrite OCR baselines aligned per E-Way Bill without ever
+    copying combined LR `valgoods` totals into individual multi-EWB rows.
+    """
+    n = len(ewb_list)
+    inv_nos = _split_csv_list(working.get("invoiceno"))
+    inv_dts = [_parse_api_date_ddmmyyyy(x) or x for x in _split_csv_list(working.get("invoiedt"))]
+    inv_dts = [x for x in inv_dts if not _is_empty_val(x)]
+    valid_dts = [
+        _parse_api_date_ddmmyyyy(x, validate_ewb_range=True) or x
+        for x in _split_csv_list(working.get("Valid Upto") or working.get("ValidUpto") or working.get("validupto"))
+    ]
+    valid_dts = [x for x in valid_dts if not _is_empty_val(x)]
+    ewb_dts = [
+        _parse_api_date_ddmmyyyy(x, validate_ewb_range=True) or x
+        for x in _split_csv_list(working.get("ewaybilldt") or working.get("EwayBillDate"))
+    ]
+    ewb_dts = [x for x in ewb_dts if not _is_empty_val(x)]
+    val_parts = _split_csv_valgoods(working.get("valgoods"))
+    raw_val = _parse_positive_num_str(val_parts[0]) if len(val_parts) == 1 else (", ".join(val_parts) if val_parts else "")
+
+    lr_ocr_summary: dict[str, str] = {}
+    if working.get("invoiceno") and not _is_empty_val(working.get("invoiceno")):
+        lr_ocr_summary["invoiceno"] = str(working["invoiceno"]).strip()
+    if working.get("invoiedt") and not _is_empty_val(working.get("invoiedt")):
+        lr_ocr_summary["invoiedt"] = str(working["invoiedt"]).strip()
+    if raw_val:
+        lr_ocr_summary["valgoods"] = raw_val
+    if valid_dts:
+        lr_ocr_summary["Valid Upto"] = ", ".join(valid_dts)
+
+    rows: list[dict[str, Any]] = []
+    if n == 1 and isinstance(ocr_field_values, dict) and ocr_field_values:
+        o_inv_no = _clean_text(ocr_field_values.get("invoice_no") or ocr_field_values.get("invoiceno"))
+        o_inv_dt = _parse_api_date_ddmmyyyy(ocr_field_values.get("invoice_date") or ocr_field_values.get("invoiedt"))
+        o_valid = _parse_api_date_ddmmyyyy(ocr_field_values.get("valid_upto") or ocr_field_values.get("Valid Upto"), validate_ewb_range=True)
+        o_ewb_dt = _parse_api_date_ddmmyyyy(ocr_field_values.get("ewaybill_date") or ocr_field_values.get("ewaybilldt"), validate_ewb_range=True)
+        o_val = _parse_positive_num_str(ocr_field_values.get("invoice_value") or ocr_field_values.get("valgoods"))
+        rows.append({
+            "invoice_no": o_inv_no,
+            "invoice_date": o_inv_dt,
+            "valid_upto": o_valid,
+            "ewaybill_date": o_ewb_dt,
+            "invoice_value": o_val,
+            "invoice_no_reliable": bool(ocr_field_values.get("invoice_no_reliable", True)),
+            "invoice_date_reliable": bool(ocr_field_values.get("invoice_date_reliable", True)),
+            "invoice_value_reliable": bool(ocr_field_values.get("invoice_value_reliable", True)),
+        })
+        return rows, lr_ocr_summary
+
+    for idx in range(n):
+        if n == 1:
+            o_inv_no = inv_nos[0] if len(inv_nos) == 1 else (str(working.get("invoiceno") or "").strip() if len(inv_nos) > 1 else "")
+            inv_no_rel = len(inv_nos) <= 1
+            o_inv_dt = inv_dts[0] if len(inv_dts) == 1 else ""
+            inv_dt_rel = len(inv_dts) <= 1
+            o_valid = valid_dts[0] if len(valid_dts) == 1 else ""
+            o_ewb_dt = ewb_dts[0] if len(ewb_dts) == 1 else ""
+            o_val = val_parts[0] if len(val_parts) == 1 else ""
+            val_rel = True
+        else:
+            inv_no_rel = len(inv_nos) in (0, n)
+            o_inv_no = inv_nos[idx] if len(inv_nos) == n else ""
+            inv_dt_rel = len(inv_dts) in (0, n)
+            o_inv_dt = inv_dts[idx] if len(inv_dts) == n else ""
+            o_valid = valid_dts[idx] if len(valid_dts) == n else ""
+            o_ewb_dt = ewb_dts[idx] if len(ewb_dts) == n else ""
+            o_val = val_parts[idx] if len(val_parts) == n else ""
+            # Only blank OCR or n-aligned CSV allows auto_filled/verified; scalar LR total leaves per-row comparison unavailable
+            val_rel = len(val_parts) in (0, n)
+
+        rows.append({
+            "invoice_no": o_inv_no,
+            "invoice_date": o_inv_dt,
+            "valid_upto": o_valid,
+            "ewaybill_date": o_ewb_dt,
+            "invoice_value": o_val,
+            "invoice_no_reliable": inv_no_rel,
+            "invoice_date_reliable": inv_dt_rel,
+            "invoice_value_reliable": val_rel,
+        })
+    return rows, lr_ocr_summary
+
+
+def _split_csv_valgoods(raw: Any) -> list[str]:
+    """Splits a single or comma-separated invoice value string while preserving thousands commas in a scalar number."""
+    if _is_empty_val(raw):
+        return []
+    s = str(raw).strip()
+    if "," not in s:
+        v = _parse_positive_num_str(s)
+        return [v] if v else []
+    if ", " in s:
+        raw_parts = [p.strip() for p in re.split(r",\s+", s) if p.strip()]
+    elif re.fullmatch(r"\d{1,3}(?:,\d{2,3})+(?:\.\d+)?", s):
+        v = _parse_positive_num_str(s)
+        return [v] if v else []
+    else:
+        raw_parts = [p.strip() for p in s.split(",") if p.strip()]
+    out: list[str] = []
+    for p in raw_parts:
+        v = _parse_positive_num_str(p)
+        if v:
+            out.append(v)
+    return out
+
+
+def _parse_decimal_positive(raw: Any) -> Decimal | None:
+    if _is_empty_val(raw):
+        return None
+    cleaned = re.sub(r"[^0-9.]", "", str(raw).replace(",", ""))
+    if not cleaned or cleaned.count(".") > 1:
+        return None
     try:
-        val = float(s)
-        if val <= 0:
-            return ""
-        return f"{int(val)}" if val.is_integer() else f"{val:.2f}".rstrip("0").rstrip(".")
-    except ValueError:
+        dec = Decimal(cleaned)
+        return dec if dec > Decimal("0") else None
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _parse_positive_num_str(raw: Any) -> str:
+    dec = _parse_decimal_positive(raw)
+    if dec is None:
         return ""
+    rounded = dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if rounded == rounded.to_integral_value():
+        return str(int(rounded))
+    return format(rounded, "f").rstrip("0").rstrip(".")
+
+
+def _format_total_valgoods_dec(dec: Decimal) -> str:
+    rounded = dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{rounded:.2f}"
+
+
+def _extract_ewb_record_fields(
+    ewb_no: str,
+    fetch_res: dict[str, Any],
+    *,
+    ocr_row: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Extracts normalized per-row metadata, verification status, and shared LR fields for one E-Way Bill."""
+    ocr = dict(ocr_row or {})
+    clean_ocr_vals = {
+        k: str(ocr.get(k) or "").strip()
+        for k in ("invoice_no", "invoice_date", "ewaybill_date", "valid_upto", "invoice_value")
+        if str(ocr.get(k) or "").strip()
+    }
+    if not fetch_res.get("ok"):
+        raw_err_status = str(fetch_res.get("status") or "server_error")
+        ui_status = (
+            "server_error"
+            if raw_err_status == "nic_error"
+            else ("access_denied" if raw_err_status == "cancelled_ewb" else raw_err_status)
+        )
+        msg = ROW_STATUS_MESSAGES.get(raw_err_status, STATUS_MESSAGES.get(raw_err_status, "E-Way Bill server error"))
+        retry_after = fetch_res.get("retry_after_seconds")
+        if raw_err_status == "rate_limited" and isinstance(retry_after, int) and retry_after > 0:
+            msg = f"{msg} (retry after {retry_after}s)"
+        return {
+            "ewaybill_no": ewb_no,
+            "invoice_no": str(ocr.get("invoice_no") or "").strip(),
+            "invoice_date": str(ocr.get("invoice_date") or "").strip(),
+            "ewaybill_date": str(ocr.get("ewaybill_date") or "").strip(),
+            "valid_upto": str(ocr.get("valid_upto") or "").strip(),
+            "invoice_value": str(ocr.get("invoice_value") or "").strip(),
+            "status": ui_status,
+            "api_error_status": raw_err_status,
+            "message": msg,
+            "updated_fields": [],
+            "api_field_values": {},
+            "ocr_field_values": clean_ocr_vals,
+            "verification": {},
+            "data_source": "",
+            "fallback_used": bool(fetch_res.get("fallback_used", False)),
+            "ewb_doc_status": "CANCEL" if raw_err_status == "cancelled_ewb" else "",
+            "is_cancelled": raw_err_status == "cancelled_ewb",
+            "is_expired": False,
+            "validity_warning": "This E-Way Bill is cancelled." if raw_err_status == "cancelled_ewb" else "",
+            "retry_after_seconds": retry_after,
+            "doc_type": "",
+        }, {}
+
+    ewb_data = fetch_res["ewb_data"]
+    ewb_date_fmt = _parse_api_date_ddmmyyyy(
+        ewb_data.get("ewbDate") or ewb_data.get("ewayBillDate"),
+        validate_ewb_range=True,
+    )
+    ewb_valid_fmt = _parse_api_date_ddmmyyyy(ewb_data.get("validUpto"), validate_ewb_range=True)
+    doc_type = str(ewb_data.get("docType") or "").strip().upper()
+    is_inv_doc = doc_type in ("INV", "BIL", "INVOICE", "")
+    api_inv_no = _clean_text(ewb_data.get("docNo")) if is_inv_doc else ""
+    api_inv_dt = _parse_api_date_ddmmyyyy(ewb_data.get("docDate"), validate_ewb_range=True) if is_inv_doc else ""
+    api_inv_val = _parse_positive_num_str(ewb_data.get("totInvValue")) or _parse_positive_num_str(
+        ewb_data.get("totalValue")
+    )
+
+    doc_status_info = _evaluate_ewb_doc_status(ewb_data)
+    data_source = str(fetch_res.get("data_source") or "live_nic")
+    fallback_used = bool(fetch_res.get("fallback_used", False))
+
+    row_api_vals: dict[str, str] = {"ewaybill_no": ewb_no}
+    row_updated: list[str] = ["ewaybill_no"]
+
+    final_inv_no = api_inv_no or str(ocr.get("invoice_no") or "").strip()
+    if api_inv_no:
+        row_updated.append("invoice_no")
+        row_api_vals["invoice_no"] = api_inv_no
+
+    final_inv_dt = api_inv_dt or str(ocr.get("invoice_date") or "").strip()
+    if api_inv_dt:
+        row_updated.append("invoice_date")
+        row_api_vals["invoice_date"] = api_inv_dt
+
+    final_ewb_dt = ewb_date_fmt or str(ocr.get("ewaybill_date") or "").strip()
+    if ewb_date_fmt:
+        row_updated.append("ewaybill_date")
+        row_api_vals["ewaybill_date"] = ewb_date_fmt
+
+    final_valid_upto = ewb_valid_fmt or str(ocr.get("valid_upto") or "").strip()
+    if ewb_valid_fmt:
+        row_updated.append("valid_upto")
+        row_api_vals["valid_upto"] = ewb_valid_fmt
+
+    final_inv_val = api_inv_val or str(ocr.get("invoice_value") or "").strip()
+    if api_inv_val:
+        row_updated.append("invoice_value")
+        row_api_vals["invoice_value"] = api_inv_val
+
+    verification = {
+        "invoice_no": _verify_field_values(
+            "invoice_no", ocr.get("invoice_no"), api_inv_no, reliable=bool(ocr.get("invoice_no_reliable", True))
+        ),
+        "invoice_date": _verify_field_values(
+            "invoice_date", ocr.get("invoice_date"), api_inv_dt, reliable=bool(ocr.get("invoice_date_reliable", True))
+        ),
+        "invoice_value": _verify_field_values(
+            "invoice_value", ocr.get("invoice_value"), api_inv_val, reliable=bool(ocr.get("invoice_value_reliable", True))
+        ),
+    }
+    print(
+        f"[EasyWayBill] Verification ewbNo={ewb_no} source={data_source} "
+        f"inv={verification['invoice_no']} dt={verification['invoice_date']} "
+        f"val={verification['invoice_value']} doc_status={doc_status_info['ewb_doc_status']}"
+    )
+
+    validity_warning = doc_status_info["validity_warning"]
+    row_item = {
+        "ewaybill_no": ewb_no,
+        "invoice_no": final_inv_no,
+        "invoice_date": final_inv_dt,
+        "ewaybill_date": final_ewb_dt,
+        "valid_upto": final_valid_upto,
+        "invoice_value": final_inv_val,
+        "status": "success",
+        "message": validity_warning or ROW_STATUS_MESSAGES["success"],
+        "updated_fields": row_updated,
+        "api_field_values": row_api_vals,
+        "ocr_field_values": clean_ocr_vals,
+        "verification": verification,
+        "data_source": data_source,
+        "fallback_used": fallback_used,
+        "ewb_doc_status": doc_status_info["ewb_doc_status"],
+        "is_cancelled": doc_status_info["is_cancelled"],
+        "is_expired": doc_status_info["is_expired"],
+        "validity_warning": validity_warning,
+        "doc_type": doc_type,
+    }
+    consignee_name = _clean_text(ewb_data.get("toTrdName")) or _clean_text(ewb_data.get("shipToTradeName"))
+    shared_candidates = {
+        "ewaybilldt": ewb_date_fmt,
+        "cngr *": _clean_text(ewb_data.get("fromTrdName")),
+        "cngrgstno *": _clean_gstin(ewb_data.get("fromGstin")),
+        "cnge *": consignee_name,
+        "cngegstno *": _clean_gstin(ewb_data.get("toGstin")),
+        "Vehicle No *": _extract_current_vehicle_no(ewb_data),
+    }
+    return row_item, shared_candidates
+
+
+def _build_stub_ewb_items(
+    ewb_list: list[str],
+    status: str,
+    *,
+    ocr_rows: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    msg = ROW_STATUS_MESSAGES.get(status, STATUS_MESSAGES.get(status, ""))
+    items: list[dict[str, Any]] = []
+    for idx, ewb in enumerate(ewb_list):
+        ocr = ocr_rows[idx] if (ocr_rows and idx < len(ocr_rows)) else {}
+        clean_ocr_vals = {
+            k: str(ocr.get(k) or "").strip()
+            for k in ("invoice_no", "invoice_date", "ewaybill_date", "valid_upto", "invoice_value")
+            if str(ocr.get(k) or "").strip()
+        }
+        items.append({
+            "ewaybill_no": ewb,
+            "invoice_no": str(ocr.get("invoice_no") or "").strip(),
+            "invoice_date": str(ocr.get("invoice_date") or "").strip(),
+            "ewaybill_date": str(ocr.get("ewaybill_date") or "").strip(),
+            "valid_upto": str(ocr.get("valid_upto") or "").strip(),
+            "invoice_value": str(ocr.get("invoice_value") or "").strip(),
+            "status": status,
+            "message": msg,
+            "updated_fields": [],
+            "api_field_values": {},
+            "ocr_field_values": clean_ocr_vals,
+            "verification": {},
+            "data_source": "",
+            "fallback_used": False,
+            "ewb_doc_status": "CANCEL" if status == "cancelled_ewb" else "",
+            "is_cancelled": status == "cancelled_ewb",
+            "is_expired": False,
+            "validity_warning": "This E-Way Bill is cancelled." if status == "cancelled_ewb" else "",
+            "doc_type": "",
+        })
+    return items
 
 
 def _apply_field_aliases(data: dict[str, Any], canonical_key: str, new_val: str) -> None:
@@ -1275,6 +1938,15 @@ def _apply_field_aliases(data: dict[str, Any], canonical_key: str, new_val: str)
         data["valgoods"] = new_val
 
 
+_ROW_TO_CANONICAL_FIELD: dict[str, str] = {
+    "ewaybill_no": "ewaybillno",
+    "invoice_no": "invoiceno",
+    "invoice_date": "invoiedt",
+    "valid_upto": "Valid Upto",
+    "invoice_value": "valgoods",
+}
+
+
 async def enrich_ocr_result(
     data_dict: dict[str, Any],
     *,
@@ -1283,17 +1955,24 @@ async def enrich_ocr_result(
     session_manager: EasyWayBillSessionManager | None = None,
     client: httpx.AsyncClient | None = None,
     requested_ewaybill_no: str | None = None,
+    semaphore: asyncio.Semaphore | None = None,
+    ocr_field_values: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """
-    Fetches Easy Way Bill details for the extracted 12-digit E-Way Bill number and
-    directly overwrites every corresponding field when the API provides a valid,
-    non-empty value (regardless of whether OCR had the same value).
+    Fetches Easy Way Bill details for 1 or multiple valid 12-digit E-Way Bill numbers
+    (with bounded concurrent requests) and populates LR & per-record fields directly.
 
-    Preserves all OCR values if the API fails or an API field is missing/empty/invalid.
-    Never modifies `grdt *` (LR Date), `Valid Up to *` (Driver DL), or `Customer Name *`.
+    Preserves OCR values when the API fails or returns empty fields, never writes incomplete
+    partial API totals over existing OCR `valgoods`, and never modifies `grdt *`,
+    `Valid Up to *`, or `Customer Name *`.
     """
     working = dict(data_dict or {})
-    manual_set = set(manual_fields or ())
+    raw_manual = set(manual_fields or ())
+    manual_set = set(raw_manual)
+    for mf in raw_manual:
+        mapped = _ROW_TO_CANONICAL_FIELD.get(mf)
+        if mapped:
+            manual_set.add(mapped)
     cfg = config or load_ewaybill_config()
 
     raw_ewb = (
@@ -1301,22 +1980,44 @@ async def enrich_ocr_result(
         if requested_ewaybill_no is not None
         else (working.get("ewaybillno") or working.get("EwayBillNo") or "")
     )
-    ewb_no, ewb_err = normalize_ewaybill_no(raw_ewb)
-
-    if not cfg.enabled:
-        print(f"[EasyWayBill] Skipped lookup (EWAYBILL_ENABLED=false, ewb={ewb_no or 'none'})")
-        return working, build_enrichment_meta("disabled", ewaybill_no=ewb_no)
-    if ewb_err == "missing_number":
+    if _is_empty_val(raw_ewb):
+        if not cfg.enabled:
+            print("[EasyWayBill] Skipped lookup (EWAYBILL_ENABLED=false, ewb=none)")
+            return working, build_enrichment_meta("disabled")
         print("[EasyWayBill] Skipped lookup (no E-Way Bill number extracted from LR)")
         return working, build_enrichment_meta("missing_number")
-    if ewb_err == "invalid_number":
-        print(f"[EasyWayBill] Skipped lookup (invalid/multiple E-Way Bill number: {str(raw_ewb)!r})")
-        return working, build_enrichment_meta("invalid_number")
-    if not has_configured_credentials(cfg):
-        print(f"[EasyWayBill] Skipped API call (EWAYBILL_USERID or EWAYBILL_PASSWORD missing/placeholder in .env, ewb={ewb_no})")
-        return working, build_enrichment_meta("auth_error", ewaybill_no=ewb_no)
 
-    print(f"[EasyWayBill] Starting lookup for E-Way Bill No: {ewb_no}")
+    ewb_list = extract_ewaybill_numbers(raw_ewb)
+    if not ewb_list:
+        if not cfg.enabled:
+            return working, build_enrichment_meta("disabled")
+        print(f"[EasyWayBill] Skipped lookup (invalid E-Way Bill number: {str(raw_ewb)!r})")
+        return working, build_enrichment_meta("invalid_number")
+
+    ewb_summary = ", ".join(ewb_list)
+    ocr_rows, lr_ocr_summary = _extract_aligned_ocr_rows(
+        working,
+        ewb_list,
+        ocr_field_values=ocr_field_values,
+    )
+    if not cfg.enabled:
+        print(f"[EasyWayBill] Skipped lookup (EWAYBILL_ENABLED=false, ewb={ewb_summary})")
+        return working, build_enrichment_meta(
+            "disabled",
+            ewaybill_no=ewb_summary,
+            ocr_field_values=lr_ocr_summary,
+            ewaybill_items=_build_stub_ewb_items(ewb_list, "disabled", ocr_rows=ocr_rows),
+        )
+    if not has_configured_credentials(cfg):
+        print(f"[EasyWayBill] Skipped API call (EWAYBILL_USERID or EWAYBILL_PASSWORD missing/placeholder in .env, ewb={ewb_summary})")
+        return working, build_enrichment_meta(
+            "auth_error",
+            ewaybill_no=ewb_summary,
+            ocr_field_values=lr_ocr_summary,
+            ewaybill_items=_build_stub_ewb_items(ewb_list, "auth_error", ocr_rows=ocr_rows),
+        )
+
+    print(f"[EasyWayBill] Starting lookup for {len(ewb_list)} E-Way Bill(s): {ewb_summary}")
 
     context = {
         "cngrgstno *": working.get("cngrgstno *") or working.get("cngrgstno") or "",
@@ -1324,72 +2025,192 @@ async def enrich_ocr_result(
         "Customer Name *": working.get("Customer Name *") or working.get("Customer") or "",
         "cngr *": working.get("cngr *") or working.get("cngr") or "",
     }
-    fetch_res = await fetch_ewaybill_details(
-        ewb_no,
-        config=cfg,
-        session_manager=session_manager,
-        client=client,
-        context=context,
+
+    mgr = session_manager or _DEFAULT_SESSION_MANAGER
+    sem = semaphore or get_ewb_request_semaphore(cfg.max_concurrent_requests)
+    owns_client = client is None
+    http_client = client or httpx.AsyncClient()
+
+    try:
+        sess_res = await mgr.get_valid_session(cfg, client=http_client, context=context)
+        if not sess_res.get("ok"):
+            err_status = str(sess_res.get("status") or "auth_error")
+            return working, build_enrichment_meta(
+                err_status,
+                ewaybill_no=ewb_summary,
+                ocr_field_values=lr_ocr_summary,
+                ewaybill_items=_build_stub_ewb_items(ewb_list, err_status, ocr_rows=ocr_rows),
+            )
+
+        async def _fetch_one(single_ewb: str) -> dict[str, Any]:
+            try:
+                return await fetch_ewaybill_details(
+                    single_ewb,
+                    config=cfg,
+                    session_manager=mgr,
+                    client=http_client,
+                    context=context,
+                    semaphore=sem,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc_one:
+                print(f"[EasyWayBill] Lookup error for {single_ewb}: {type(exc_one).__name__}")
+                return {"ok": False, "status": "server_error"}
+
+        if len(ewb_list) == 1:
+            fetch_results = [await _fetch_one(ewb_list[0])]
+        else:
+            batches = (len(ewb_list) + max(1, cfg.max_concurrent_requests) - 1) // max(1, cfg.max_concurrent_requests)
+            deadline = max(cfg.timeout_seconds * batches * 2 + 5.0, 25.0)
+            tasks = [asyncio.create_task(_fetch_one(ewb)) for ewb in ewb_list]
+            try:
+                raw_results = await asyncio.wait_for(
+                    asyncio.gather(*tasks, return_exceptions=True),
+                    timeout=deadline,
+                )
+            except asyncio.TimeoutError:
+                for t in tasks:
+                    if not t.done():
+                        t.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raw_results = [t.result() if (t.done() and not t.cancelled() and not t.exception()) else {"ok": False, "status": "timeout"} for t in tasks]
+
+            fetch_results = []
+            for r in raw_results:
+                if isinstance(r, dict):
+                    fetch_results.append(r)
+                else:
+                    fetch_results.append({"ok": False, "status": "server_error"})
+    finally:
+        if owns_client:
+            await http_client.aclose()
+
+    row_items: list[dict[str, Any]] = []
+    shared_candidates_list: list[dict[str, str]] = []
+    for idx, (ewb_no, f_res) in enumerate(zip(ewb_list, fetch_results)):
+        r_item, r_shared = _extract_ewb_record_fields(ewb_no, f_res, ocr_row=ocr_rows[idx])
+        if len(ewb_list) == 1 and manual_set:
+            filtered_row_updated = []
+            for rf in r_item.get("updated_fields", []):
+                canon = _ROW_TO_CANONICAL_FIELD.get(rf, rf)
+                if rf not in manual_set and canon not in manual_set:
+                    filtered_row_updated.append(rf)
+            r_item["updated_fields"] = filtered_row_updated
+            for rf, canon in _ROW_TO_CANONICAL_FIELD.items():
+                if canon in manual_set and not _is_empty_val(working.get(canon)):
+                    r_item[rf] = str(working[canon]).strip()
+        row_items.append(r_item)
+        if r_item["status"] == "success":
+            shared_candidates_list.append(r_shared)
+
+    has_cancelled = any(bool(it.get("is_cancelled")) for it in row_items)
+    has_expired = any(bool(it.get("is_expired")) for it in row_items)
+    validity_warning = (
+        "This E-Way Bill is cancelled."
+        if has_cancelled
+        else ("This E-Way Bill has expired." if has_expired else "")
     )
-    if not fetch_res.get("ok"):
+    data_sources: list[str] = []
+    for it in row_items:
+        ds = str(it.get("data_source") or "").strip()
+        if ds and ds not in data_sources:
+            data_sources.append(ds)
+    fallback_used = any(bool(it.get("fallback_used")) for it in row_items)
+
+    succeeded_count = len(shared_candidates_list)
+    if succeeded_count == 0:
+        first_err = row_items[0]["status"] if row_items else "server_error"
+        fail_msg = row_items[0].get("message") if row_items else None
         return working, build_enrichment_meta(
-            fetch_res.get("status", "server_error"),
-            ewaybill_no=ewb_no,
+            first_err,
+            ewaybill_no=ewb_summary,
+            ocr_field_values=lr_ocr_summary,
+            data_sources=data_sources,
+            fallback_used=fallback_used,
+            validity_warning=validity_warning,
+            has_expired=has_expired,
+            has_cancelled=has_cancelled,
+            ewaybill_items=row_items,
+            message=fail_msg if len(row_items) == 1 else (validity_warning or None),
         )
 
-    ewb_data = fetch_res["ewb_data"]
-
-    # Normalize E-Way Bill No cleanly to confirmed 12-digit string unless manually locked
     if "ewaybillno" not in manual_set:
-        _apply_field_aliases(working, "ewaybillno", ewb_no)
+        _apply_field_aliases(working, "ewaybillno", ewb_summary)
 
     candidate_fields: dict[str, str] = {}
+    api_backed_lr_fields: set[str] = set()
 
-    ewb_date_fmt = _parse_api_date_ddmmyyyy(ewb_data.get("ewbDate"), validate_ewb_range=True)
-    if ewb_date_fmt:
-        candidate_fields["ewaybilldt"] = ewb_date_fmt
+    if len(ewb_list) == 1:
+        single_item = row_items[0]
+        single_shared = shared_candidates_list[0]
+        single_uf = set(single_item.get("updated_fields") or [])
+        for sk in ("ewaybilldt", "cngr *", "cngrgstno *", "cnge *", "cngegstno *", "Vehicle No *"):
+            if single_shared.get(sk):
+                candidate_fields[sk] = single_shared[sk]
+                api_backed_lr_fields.add(sk)
+        if single_item["valid_upto"] and "valid_upto" in single_uf:
+            candidate_fields["Valid Upto"] = single_item["valid_upto"]
+            api_backed_lr_fields.add("Valid Upto")
+        if single_item["invoice_no"] and "invoice_no" in single_uf:
+            candidate_fields["invoiceno"] = single_item["invoice_no"]
+            api_backed_lr_fields.add("invoiceno")
+        if single_item["invoice_date"] and "invoice_date" in single_uf:
+            candidate_fields["invoiedt"] = single_item["invoice_date"]
+            api_backed_lr_fields.add("invoiedt")
+        if single_item["invoice_value"] and "invoice_value" in single_uf:
+            candidate_fields["valgoods"] = single_item["invoice_value"]
+            api_backed_lr_fields.add("valgoods")
+    else:
+        for sk in ("ewaybilldt", "cngr *", "cngrgstno *", "cnge *", "cngegstno *", "Vehicle No *"):
+            vals = [sc[sk] for sc in shared_candidates_list if sc.get(sk)]
+            if not vals:
+                continue
+            norms = {re.sub(r"\s+", " ", v).strip().upper() for v in vals}
+            if len(norms) == 1:
+                candidate_fields[sk] = vals[0]
+                api_backed_lr_fields.add(sk)
 
-    ewb_valid_fmt = _parse_api_date_ddmmyyyy(ewb_data.get("validUpto"), validate_ewb_range=True)
-    if ewb_valid_fmt:
-        candidate_fields["Valid Upto"] = ewb_valid_fmt
+        inv_nos = [it["invoice_no"] for it in row_items if it["invoice_no"]]
+        if inv_nos:
+            candidate_fields["invoiceno"] = ", ".join(inv_nos)
+            if any("invoice_no" in (it.get("updated_fields") or []) for it in row_items):
+                api_backed_lr_fields.add("invoiceno")
 
-    cngr_name = _clean_text(ewb_data.get("fromTrdName"))
-    if cngr_name:
-        candidate_fields["cngr *"] = cngr_name
+        inv_dts = [it["invoice_date"] for it in row_items if it["invoice_date"]]
+        if inv_dts:
+            candidate_fields["invoiedt"] = ", ".join(inv_dts)
+            if any("invoice_date" in (it.get("updated_fields") or []) for it in row_items):
+                api_backed_lr_fields.add("invoiedt")
 
-    cngr_gst = _clean_gstin(ewb_data.get("fromGstin"))
-    if cngr_gst:
-        candidate_fields["cngrgstno *"] = cngr_gst
+        valid_dts = [it["valid_upto"] for it in row_items if it["valid_upto"]]
+        if valid_dts:
+            candidate_fields["Valid Upto"] = ", ".join(valid_dts)
+            if any("valid_upto" in (it.get("updated_fields") or []) for it in row_items):
+                api_backed_lr_fields.add("Valid Upto")
 
-    cnge_name = _clean_text(ewb_data.get("toTrdName"))
-    if cnge_name:
-        candidate_fields["cnge *"] = cnge_name
+        inv_vals: list[str] = []
+        rows_with_val = 0
+        for it in row_items:
+            val_str = _parse_positive_num_str(it.get("invoice_value"))
+            if not val_str:
+                continue
+            rows_with_val += 1
+            inv_vals.append(val_str)
 
-    cnge_gst = _clean_gstin(ewb_data.get("toGstin"))
-    if cnge_gst:
-        candidate_fields["cngegstno *"] = cnge_gst
-
-    if str(ewb_data.get("docType") or "").strip().upper() == "INV":
-        doc_no = _clean_text(ewb_data.get("docNo"))
-        if doc_no:
-            candidate_fields["invoiceno"] = doc_no
-        doc_dt = _parse_api_date_ddmmyyyy(ewb_data.get("docDate"), validate_ewb_range=True)
-        if doc_dt:
-            candidate_fields["invoiedt"] = doc_dt
-
-    veh_no = _extract_current_vehicle_no(ewb_data)
-    if veh_no:
-        candidate_fields["Vehicle No *"] = veh_no
-
-    valgoods_val = _parse_positive_num_str(ewb_data.get("totInvValue")) or _parse_positive_num_str(
-        ewb_data.get("totalValue")
-    )
-    if valgoods_val:
-        candidate_fields["valgoods"] = valgoods_val
+        all_complete_values = (succeeded_count == len(row_items) and rows_with_val == len(row_items))
+        if inv_vals and (all_complete_values or _is_empty_val(working.get("valgoods"))):
+            candidate_fields["valgoods"] = ", ".join(inv_vals)
+            if any("invoice_value" in (it.get("updated_fields") or []) for it in row_items):
+                api_backed_lr_fields.add("valgoods")
 
     updated_fields: list[str] = []
     api_field_values: dict[str, str] = {}
     has_manual_skips = False
+
+    if len(ewb_list) > 1 and "ewaybillno" not in manual_set:
+        updated_fields.append("ewaybillno")
+        api_field_values["ewaybillno"] = ewb_summary
 
     for field_key, api_val in candidate_fields.items():
         if not api_val:
@@ -1398,22 +2219,56 @@ async def enrich_ocr_result(
             has_manual_skips = True
             continue
         _apply_field_aliases(working, field_key, api_val)
-        updated_fields.append(field_key)
-        api_field_values[field_key] = api_val
+        if field_key in api_backed_lr_fields:
+            if field_key not in updated_fields:
+                updated_fields.append(field_key)
+            api_field_values[field_key] = api_val
+
+    agg_verification: dict[str, Any] = {
+        "rows": [dict(it.get("verification") or {}) for it in row_items],
+    }
+    if candidate_fields.get("valgoods") and "valgoods" in api_backed_lr_fields and len(row_items) == 1:
+        agg_verification["combined_invoice_value"] = _verify_field_values(
+            "invoice_value",
+            lr_ocr_summary.get("valgoods"),
+            candidate_fields.get("valgoods"),
+            reliable=True,
+        )
 
     if not updated_fields:
         final_status = "verified"
-    elif has_manual_skips or not (
-        candidate_fields.get("ewaybilldt") and candidate_fields.get("cngr *") and candidate_fields.get("cnge *")
+    elif (
+        succeeded_count < len(row_items)
+        or has_manual_skips
+        or not (candidate_fields.get("ewaybilldt") and candidate_fields.get("cngr *") and candidate_fields.get("cnge *"))
     ):
         final_status = "partial_success"
     else:
         final_status = "success"
 
-    print(f"[EasyWayBill] Enrichment complete: ewbNo={ewb_no}, status={final_status}, updated_fields={updated_fields}")
+    final_msg: str | None = None
+    if len(ewb_list) == 1 and validity_warning:
+        final_msg = validity_warning
+    elif validity_warning:
+        final_msg = f"{STATUS_MESSAGES[final_status]} ({validity_warning})"
+
+    print(
+        f"[EasyWayBill] Enrichment complete: ewbCount={len(row_items)}, succeeded={succeeded_count}, "
+        f"sources={data_sources}, status={final_status}, updated_fields={updated_fields}"
+        + (f", warning={validity_warning!r}" if validity_warning else "")
+    )
     return working, build_enrichment_meta(
         final_status,
-        ewaybill_no=ewb_no,
+        ewaybill_no=ewb_summary,
         updated_fields=updated_fields,
         api_field_values=api_field_values,
+        ocr_field_values=lr_ocr_summary,
+        verification=agg_verification,
+        data_sources=data_sources,
+        fallback_used=fallback_used,
+        validity_warning=validity_warning,
+        has_expired=has_expired,
+        has_cancelled=has_cancelled,
+        ewaybill_items=row_items,
+        message=final_msg,
     )

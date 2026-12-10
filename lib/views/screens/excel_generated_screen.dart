@@ -426,7 +426,7 @@ class ExcelGeneratedScreen extends StatelessWidget {
     }
     if (field.key == 'Valid Upto') {
       final ewbRaw = (rec['Valid Upto'] ?? rec['ValidUpto'] ?? rec['validupto'] ?? rec['ewb valid upto'] ?? rec['ewb_valid_upto'] ?? '').trim();
-      return ExcelService.sanitizeEwbValidUpto(ewbRaw);
+      return ExcelService.sanitizeEwbValidUptoOrList(ewbRaw);
     }
     if (field.key == 'Valid Up to *') {
       final dlRaw = (rec['DrivingValidUpto'] ?? rec['Valid Up to *'] ?? rec['Valid Up to'] ?? rec['valid_up_to'] ?? rec['dl_valid_till'] ?? rec['license_valid'] ?? rec['valid_upto'] ?? '').trim();

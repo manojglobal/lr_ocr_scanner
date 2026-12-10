@@ -5,6 +5,7 @@ import 'package:ocr_to_excel/config/document_schema.dart';
 import 'package:ocr_to_excel/models/batch_item.dart';
 import 'package:ocr_to_excel/models/extraction_result.dart';
 import 'package:ocr_to_excel/services/excel_service.dart';
+import 'package:ocr_to_excel/services/gemini_backend_service.dart';
 import 'package:ocr_to_excel/services/ocr_service.dart';
 import 'package:ocr_to_excel/state/batch_controller.dart';
 import 'package:ocr_to_excel/views/screens/edit_bilty_screen.dart';
@@ -13,6 +14,38 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _StubOcrService extends OcrService {
   @override
   Future<void> dispose() async {}
+}
+
+class _FailCountingGeminiService extends GeminiBackendService {
+  int lookupCalls = 0;
+
+  @override
+  Future<Map<String, dynamic>> lookupEwaybillDetails({
+    required String ewaybillNo,
+    required Map<String, String> currentData,
+    List<String> manualFields = const [],
+    String? sessionToken,
+  }) async {
+    lookupCalls++;
+    return {
+      'success': true,
+      'data': currentData,
+      'ewaybill_enrichment': {
+        'status': 'not_found',
+        'message': 'E-Way Bill not found',
+        'ewaybill_no': ewaybillNo,
+        'ewaybill_items': [
+          {
+            'index': 1,
+            'ewaybill_no': ewaybillNo,
+            'status': 'not_found',
+            'message': 'E-Way Bill not found',
+            'updated_fields': const <String>[],
+          },
+        ],
+      },
+    };
+  }
 }
 
 void main() {
@@ -126,6 +159,82 @@ void main() {
       final cngrVal = sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: headers.indexOf('Consignor'), rowIndex: 1)).value?.toString();
       expect(cngrVal, equals('ACME LOGISTICS PVT LTD, MIDC - 410208'));
     });
+
+    test('Multi-EWB Excel export preserves order, repeated dates, and separated row invoice values', () {
+      expect(
+        BatchItem.computeItemsTotalValgoods([
+          {'ewb_no': '102564716297', 'invoiceno': '15037I26-001007', 'valgoods': '651591'},
+          {'ewb_no': '142564716299', 'invoiceno': '15037I26-001006', 'valgoods': '261274'},
+          {'ewb_no': '172564716298', 'invoiceno': '15037I26-001008', 'valgoods': '342849'},
+        ]),
+        equals('651591, 261274, 342849'),
+      );
+      expect(
+        BatchItem.splitValgoodsList('12,55,714.00'),
+        equals(['1255714']),
+      );
+      expect(
+        BatchItem.splitValgoodsList('651591, 261274, 342849'),
+        equals(['651591', '261274', '342849']),
+      );
+      expect(
+        BatchItem.sanitizeEwbValidUptoOrList('13-10-2026, 10-12-2026, 13-10-2026'),
+        equals('13-10-2026, 10-12-2026, 13-10-2026'),
+      );
+
+      final multiItem = BatchItem(
+        id: 'ewb-multi-xl',
+        imagePath: '/tmp/xlm.jpg',
+        fileName: 'xlm.jpg',
+        createdAt: DateTime(2026, 9, 29),
+        record: const {
+          'grno (*)': '29356',
+          'grdt *': '29-09-2026',
+          'Customer Name *': 'Global Marketing',
+          'cngr *': 'Unicharm India Pvt Ltd.',
+          'cnge *': 'GLOBAL MARKETING-PUNJAB TT',
+          'Vehicle No *': 'RJ32GE4379',
+          'freight  *': '2200',
+          'ewaybillno': '102564716297, 142564716299, 172564716298',
+          'ewaybilldt': '29-09-2026',
+          'Valid Upto': '13-10-2026, 10-12-2026, 13-10-2026',
+          'invoiceno': '15037I26-001007, 15037I26-001006, 15037I26-001008',
+          'invoiedt': '29-09-2026, 29-09-2026, 29-09-2026',
+          'valgoods': '651591, 261274, 342849',
+        },
+      );
+
+      expect(BatchItem.resolveTransitDays(multiItem.record), equals('72'));
+
+      final bytes = ExcelService().generateExcelBytes(items: [multiItem], schema: DocumentSchema.grBnf);
+      final book = xl.Excel.decodeBytes(bytes);
+      final sheet = book.tables[book.tables.keys.first]!;
+      expect(sheet.maxColumns, equals(58));
+      final headers = List.generate(
+        58,
+        (c) => sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0)).value?.toString() ?? '',
+      );
+      expect(
+        sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: headers.indexOf('EwayBillNo'), rowIndex: 1)).value?.toString(),
+        equals('102564716297, 142564716299, 172564716298'),
+      );
+      expect(
+        sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: headers.indexOf('InvoiceNo'), rowIndex: 1)).value?.toString(),
+        equals('15037I26-001007, 15037I26-001006, 15037I26-001008'),
+      );
+      expect(
+        sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: headers.indexOf('ValidUpto'), rowIndex: 1)).value?.toString(),
+        equals('13-10-2026, 10-12-2026, 13-10-2026'),
+      );
+      expect(
+        sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: headers.indexOf('InvoieDate'), rowIndex: 1)).value?.toString(),
+        equals('29-09-2026, 29-09-2026, 29-09-2026'),
+      );
+      expect(
+        sheet.cell(xl.CellIndex.indexByColumnRow(columnIndex: headers.indexOf('ValueOfGoods'), rowIndex: 1)).value?.toString(),
+        equals('651591, 261274, 342849'),
+      );
+    });
   });
 
   group('EditBiltyScreen Dynamic Green Borders & Status Widget', () {
@@ -215,13 +324,112 @@ void main() {
       expect(borderColorForField(tester, 'productcode'), equals(const Color(0xFF10B981)));
 
       // Changing E-Way Bill No. clears stale green borders & updates status to refresh_required
-      await tester.enterText(find.byKey(const Key('field_ewaybillno')), '999999999999');
+      await tester.enterText(find.byKey(const Key('ewb_row_0_ewb')), '999999999999');
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Basic Details'));
       await tester.tap(find.text('Basic Details'));
       await tester.pumpAndSettle();
       expect(borderColorForField(tester, 'ewaybilldt'), isNot(equals(const Color(0xFF10B981))));
       expect(find.text('E-Way Bill details require refresh'), findsOneWidget);
+    });
+
+    testWidgets('Multi-EWB table expands/collapses without delete buttons or narrow-screen overflow', (tester) async {
+      final controller = await createController();
+      addTearDown(controller.dispose);
+
+      final multiItem = BatchItem(
+        id: 'widget-multi-1',
+        imagePath: '/tmp/lrm.jpg',
+        fileName: 'lrm.jpg',
+        createdAt: DateTime(2026, 9, 29),
+        record: const {
+          'grno (*)': '29356',
+          'grdt *': '29-09-2026',
+          'ewaybilldt': '29-09-2026',
+          'Customer Name *': 'Global Marketing',
+          'Vehicle No *': 'RJ32GE4379',
+          'Vehicle Type *': 'Market',
+          'ewaybillno': '102564716297, 142564716299, 172564716298',
+        },
+        ewaybillEnrichment: const {
+          'status': 'partial_success',
+          'message': '1 of 3 E-Way Bills updated',
+          'ewaybill_no': '102564716297, 142564716299, 172564716298',
+          'updated_fields': ['ewaybillno', 'invoiceno'],
+          'ewaybill_items': [
+            {
+              'index': 1,
+              'ewaybill_no': '102564716297',
+              'invoice_no': '',
+              'invoice_date': '',
+              'valid_upto': '',
+              'invoice_value': '',
+              'status': 'pending',
+              'message': 'Pending',
+              'updated_fields': [],
+            },
+            {
+              'index': 2,
+              'ewaybill_no': '142564716299',
+              'invoice_no': '15037I26-001006',
+              'invoice_date': '29-09-2026',
+              'valid_upto': '10-12-2026',
+              'invoice_value': '261274',
+              'status': 'success',
+              'message': 'Details fetched successfully',
+              'updated_fields': ['invoice_no', 'invoice_date', 'valid_upto', 'invoice_value'],
+            },
+            {
+              'index': 3,
+              'ewaybill_no': '172564716298',
+              'invoice_no': '',
+              'invoice_date': '',
+              'valid_upto': '',
+              'invoice_value': '',
+              'status': 'pending',
+              'message': 'Pending',
+              'updated_fields': [],
+            },
+          ],
+        },
+      );
+
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(home: EditBiltyScreen(item: multiItem, controller: controller, initialTab: 3)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('ewb_details_section')), findsOneWidget);
+      expect(find.text('3 E-Way Bills'), findsOneWidget);
+      expect(find.byKey(const Key('ewb_table_summary')), findsNothing);
+      expect(find.text('API data'), findsNothing);
+      // Collapsed by default
+      expect(find.byKey(const Key('ewb_row_0_details')), findsNothing);
+      // Dynamic green border ONLY on row 1's invoice field
+      final r1Inv = tester.widget<TextField>(find.byKey(const Key('ewb_row_1_invno')));
+      expect(r1Inv.decoration?.enabledBorder?.borderSide.color, equals(const Color(0xFF10B981)));
+      final r0Ewb = tester.widget<TextField>(find.byKey(const Key('ewb_row_0_ewb')));
+      expect(r0Ewb.decoration?.enabledBorder?.borderSide.color, equals(const Color(0xFFCBD5E1)));
+
+      // Expand row 0 cleanly without API call
+      await Scrollable.ensureVisible(tester.element(find.byKey(const Key('ewb_row_0_chevron'))), alignment: 0.5);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ewb_row_0_chevron')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ewb_row_0_details')), findsOneWidget);
+      expect(find.byKey(const Key('ewb_row_0_invdt')), findsOneWidget);
+      expect(find.byKey(const Key('ewb_row_0_invdt_picker')), findsOneWidget);
+      expect(find.byKey(const Key('ewb_row_0_validupto')), findsOneWidget);
+      expect(find.byKey(const Key('ewb_row_0_validupto_picker')), findsOneWidget);
+      expect(find.byKey(const Key('ewb_row_0_valgoods')), findsOneWidget);
+
+      // No + Add or Remove/Delete buttons are rendered in the EWB table
+      expect(find.byKey(const Key('btn_add_ewb_row')), findsNothing);
+      expect(find.byIcon(Icons.delete_outline), findsNothing);
+      expect(find.byIcon(Icons.delete), findsNothing);
     });
 
     testWidgets('Narrow phone stacks E-Way Bill status below date without overflow and shows offline status', (tester) async {
@@ -249,6 +457,274 @@ void main() {
       expect(find.text('E-Way Bill lookup unavailable offline'), findsOneWidget);
       expect(find.byKey(const Key('btn_refresh_ewaybill')), findsNothing);
       expect(find.byKey(const Key('btn_fetch_ewaybill_other')), findsNothing);
+    });
+
+    testWidgets('Displays expired/cancelled warnings and preserved OCR data without clutter badges', (tester) async {
+      final controller = await createController();
+      addTearDown(controller.dispose);
+
+      final item = BatchItem(
+        id: 'warn-1',
+        imagePath: '/tmp/warn.jpg',
+        fileName: 'warn.jpg',
+        createdAt: DateTime(2026, 12, 10),
+        record: {
+          'grno (*)': 'LR-32544',
+          'grdt *': '28-09-2026',
+          'Customer Name *': 'UNICHARM INDIA PVT. LTD.',
+          'ewaybillno': '731674153876, 761674153875',
+          'ewaybilldt': '27-09-2026',
+          'Valid Upto': '29-09-2026, 29-09-2026',
+          'invoiceno': '12608I26-001625, OCR-PRESERVED-2',
+          'invoiedt': '27-09-2026, 27-09-2026',
+          'valgoods': '2100451.00',
+        },
+        ewaybillEnrichment: const {
+          'status': 'partial_success',
+          'message': 'E-Way Bill details partially updated (This E-Way Bill has expired.)',
+          'ewaybill_no': '731674153876, 761674153875',
+          'updated_fields': ['ewaybillno', 'ewaybilldt', 'invoiceno'],
+          'ewaybill_items': [
+            {
+              'index': 1,
+              'ewaybill_no': '731674153876',
+              'invoice_no': '12608I26-001625',
+              'invoice_date': '27-09-2026',
+              'valid_upto': '29-09-2026',
+              'invoice_value': '869791',
+              'status': 'success',
+              'message': 'This E-Way Bill has expired.',
+              'updated_fields': ['ewaybill_no', 'invoice_no', 'invoice_date', 'valid_upto', 'invoice_value'],
+            },
+            {
+              'index': 2,
+              'ewaybill_no': '761674153875',
+              'invoice_no': 'OCR-PRESERVED-2',
+              'invoice_date': '27-09-2026',
+              'valid_upto': '29-09-2026',
+              'invoice_value': '',
+              'status': 'server_error',
+              'message': 'Could not retrieve E-Way Bill details from NIC',
+              'updated_fields': [],
+            },
+          ],
+        },
+      );
+
+      await tester.binding.setSurfaceSize(const Size(380, 820));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(home: EditBiltyScreen(item: item, controller: controller, initialTab: 3)),
+      );
+      await tester.pumpAndSettle();
+
+      // Preserved OCR value in row 1 without green border; table footer bar removed
+      expect(find.byKey(const Key('ewb_table_summary')), findsNothing);
+      expect(find.text('API data'), findsNothing);
+      final r0Inv = tester.widget<TextField>(find.byKey(const Key('ewb_row_0_invno')));
+      expect(r0Inv.decoration?.enabledBorder?.borderSide.color, equals(const Color(0xFF10B981)));
+      final r1Inv = tester.widget<TextField>(find.byKey(const Key('ewb_row_1_invno')));
+      expect(r1Inv.controller?.text, equals('OCR-PRESERVED-2'));
+      expect(r1Inv.decoration?.enabledBorder?.borderSide.color, equals(const Color(0xFFCBD5E1)));
+
+      // Expand row 0 -> shows expired warning in API Status without extra badges
+      await Scrollable.ensureVisible(tester.element(find.byKey(const Key('ewb_row_0_chevron'))), alignment: 0.5);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ewb_row_0_chevron')));
+      await tester.pumpAndSettle();
+      expect(find.text('This E-Way Bill has expired.'), findsOneWidget);
+      expect(find.textContaining('Updated from EWB API'), findsNothing);
+      expect(find.text('Verified'), findsNothing);
+    });
+
+    testWidgets('Incomplete or unreadable EWB on LR allows manual entry while preserving OCR invoice', (tester) async {
+      final controller = await createController();
+      addTearDown(controller.dispose);
+
+      final item33119 = BatchItem(
+        id: 'lr-33119',
+        imagePath: '/tmp/33119.jpg',
+        fileName: '33119.pdf',
+        createdAt: DateTime(2026, 9, 4),
+        record: const {
+          'grno (*)': '33119',
+          'grdt *': '04-09-2026',
+          'Customer Name *': 'HIMALAYA WELLNESS COMPANY',
+          'invoiceno': 'SM 2627/0811',
+          'invoiedt': '04-09-2026',
+          'valgoods': '1577070.00',
+          'ewaybillno': '',
+        },
+        ewaybillEnrichment: const {
+          'status': 'missing_number',
+          'message': 'E-Way Bill number not available',
+          'ewaybill_no': '',
+          'updated_fields': [],
+          'ewaybill_items': [],
+        },
+      );
+
+      await tester.binding.setSurfaceSize(const Size(400, 820));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(home: EditBiltyScreen(item: item33119, controller: controller, initialTab: 3)),
+      );
+      await tester.pumpAndSettle();
+
+      // Fallback row renders empty editable EWB input with OCR invoice preserved
+      expect(find.byKey(const Key('ewb_row_0_ewb')), findsOneWidget);
+      final invField = tester.widget<TextField>(find.byKey(const Key('ewb_row_0_invno')));
+      expect(invField.controller?.text, equals('SM 2627/0811'));
+
+      // Operator manually completes the 12-digit E-Way Bill number -> enables Fetch in expanded drawer
+      await tester.enterText(find.byKey(const Key('ewb_row_0_ewb')), '212280441234');
+      await tester.pumpAndSettle();
+      await Scrollable.ensureVisible(tester.element(find.byKey(const Key('ewb_row_0_chevron'))), alignment: 0.5);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('ewb_row_0_chevron')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('ewb_row_0_fetch_btn')), findsOneWidget);
+    });
+
+    testWidgets('Action button shows compact loading indicator while row API request is loading', (tester) async {
+      final controller = await createController();
+      addTearDown(controller.dispose);
+
+      final loadingItem = BatchItem(
+        id: 'loading-1',
+        imagePath: '/tmp/l.jpg',
+        fileName: 'l.jpg',
+        createdAt: DateTime(2026, 12, 10),
+        record: const {
+          'grno (*)': 'LR-L1',
+          'grdt *': '10-12-2026',
+          'Customer Name *': 'UNICHARM',
+          'ewaybillno': '102564021724',
+        },
+        ewaybillEnrichment: const {
+          'status': 'loading',
+          'message': 'Fetching details...',
+          'ewaybill_no': '102564021724',
+          'updated_fields': [],
+          'ewaybill_items': [
+            {
+              'index': 1,
+              'ewaybill_no': '102564021724',
+              'invoice_no': '',
+              'invoice_date': '',
+              'valid_upto': '',
+              'invoice_value': '',
+              'status': 'loading',
+              'message': 'Fetching details...',
+              'updated_fields': [],
+              'expanded': true,
+            },
+          ],
+        },
+      );
+
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(home: EditBiltyScreen(item: loadingItem, controller: controller, initialTab: 3)),
+      );
+      await tester.pump();
+
+      final btn = tester.widget<InkWell>(find.byKey(const Key('ewb_row_0_fetch_btn')));
+      expect(btn.onTap, isNull);
+      expect(find.descendant(of: find.byKey(const Key('ewb_row_0_fetch_btn')), matching: find.byType(CircularProgressIndicator)), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('ewb_row_0_fetch_btn')), matching: find.text('Loading...')), findsOneWidget);
+    });
+
+    testWidgets('Blocks both Retry and Fetch after 3 failed tries without error loops', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final failGemini = _FailCountingGeminiService();
+      final controller = BatchProcessingController(
+        ocrService: _StubOcrService(),
+        geminiService: failGemini,
+      );
+      addTearDown(controller.dispose);
+
+      final item = BatchItem(
+        id: 'retry-cap-1',
+        imagePath: '/tmp/rc.jpg',
+        fileName: 'rc.jpg',
+        createdAt: DateTime(2026, 12, 10),
+        record: const {
+          'grno (*)': 'LR-RC1',
+          'grdt *': '10-12-2026',
+          'Customer Name *': 'UNICHARM',
+          'ewaybillno': '731674153876',
+        },
+        ewaybillEnrichment: const {
+          'status': 'not_found',
+          'message': 'E-Way Bill not found',
+          'ewaybill_no': '731674153876',
+          'updated_fields': [],
+          'ewaybill_items': [
+            {
+              'index': 1,
+              'ewaybill_no': '731674153876',
+              'invoice_no': '',
+              'invoice_date': '',
+              'valid_upto': '',
+              'invoice_value': '',
+              'status': 'not_found',
+              'message': 'E-Way Bill not found',
+              'updated_fields': [],
+              'expanded': true,
+            },
+          ],
+        },
+      );
+
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(home: EditBiltyScreen(item: item, controller: controller, initialTab: 3)),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> tapActionBtn() async {
+        final btnFinder = find.byKey(const Key('ewb_row_0_fetch_btn'));
+        await Scrollable.ensureVisible(tester.element(btnFinder), alignment: 0.5);
+        await tester.pumpAndSettle();
+        await tester.tap(btnFinder);
+        await tester.pumpAndSettle();
+      }
+
+      // 3 retries -> Attempt 1/3, Attempt 2/3, then Blocked after 3 tries
+      await tapActionBtn();
+      expect(failGemini.lookupCalls, equals(1));
+      expect(find.textContaining('Attempt 1/3'), findsOneWidget);
+
+      await tapActionBtn();
+      expect(failGemini.lookupCalls, equals(2));
+      expect(find.textContaining('Attempt 2/3'), findsOneWidget);
+
+      await tapActionBtn();
+      expect(failGemini.lookupCalls, equals(3));
+      expect(find.textContaining('Blocked after 3 tries'), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('ewb_row_0_fetch_btn')), matching: find.text('Blocked')), findsOneWidget);
+      final blockedBtn = tester.widget<InkWell>(find.byKey(const Key('ewb_row_0_fetch_btn')));
+      expect(blockedBtn.onTap, isNull);
+
+      // Tapping blocked button makes 0 calls
+      await tapActionBtn();
+      expect(failGemini.lookupCalls, equals(3));
+
+      // Editing EWB text away and back to same blocked EWB keeps Fetch blocked
+      await tester.enterText(find.byKey(const Key('ewb_row_0_ewb')), '731674153877');
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byKey(const Key('ewb_row_0_fetch_btn')), matching: find.text('Fetch')), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('ewb_row_0_ewb')), '731674153876');
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byKey(const Key('ewb_row_0_fetch_btn')), matching: find.text('Blocked')), findsOneWidget);
+      expect(failGemini.lookupCalls, equals(3));
     });
   });
 }
