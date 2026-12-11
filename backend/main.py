@@ -3586,6 +3586,45 @@ def _persist_extracted_document_sync(
     return parsed_output
 
 
+def _extract_gemini_response_diagnostics(response: Any, raw_text: str | None = None) -> dict[str, Any]:
+    """Collects non-sensitive Gemini finish_reason, length, and token usage metrics for diagnostics."""
+    finish_reason = "unknown"
+    block_reason = ""
+    candidates_count = 0
+    try:
+        candidates = getattr(response, "candidates", None) or []
+        candidates_count = len(candidates)
+        if candidates:
+            fr = getattr(candidates[0], "finish_reason", None)
+            if fr is not None:
+                fr_name = getattr(fr, "name", None)
+                finish_reason = f"{fr_name}({fr.value})" if fr_name and hasattr(fr, "value") else str(fr_name or fr)
+        pf = getattr(response, "prompt_feedback", None)
+        br = getattr(pf, "block_reason", None) if pf is not None else None
+        if br:
+            br_name = getattr(br, "name", None)
+            block_reason = str(br_name or br)
+    except Exception:
+        pass
+
+    usage = getattr(response, "usage_metadata", None)
+    prompt_tokens = getattr(usage, "prompt_token_count", None) if usage is not None else None
+    output_tokens = getattr(usage, "candidates_token_count", None) if usage is not None else None
+    total_tokens = getattr(usage, "total_token_count", None) if usage is not None else None
+
+    text_val = "" if raw_text is None else str(raw_text)
+    return {
+        "candidates": candidates_count,
+        "finish_reason": finish_reason,
+        "block_reason": block_reason or "none",
+        "response_chars": len(text_val),
+        "line_count": text_val.count("\n") + 1 if text_val else 0,
+        "prompt_tokens": prompt_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
+    }
+
+
 # --- ROUTE 4: Image Extraction API (Web & Android) ---
 @app.post("/extract-handwriting", response_model=ParsedDocument)
 async def extract_handwriting(
@@ -3715,16 +3754,62 @@ async def extract_handwriting(
                 safety_settings=SAFETY_SETTINGS,
             )
 
+        payload_bytes = sum(
+            len(p["data"]) for p in gemini_parts if isinstance(p, dict) and isinstance(p.get("data"), (bytes, bytearray))
+        )
+        loop = asyncio.get_running_loop()
+        t_gemini_start = loop.time()
         response = await asyncio.to_thread(_sync_gemini_call)
+        gemini_elapsed_s = loop.time() - t_gemini_start
         print("[Step 5/5] Response received from Gemini. Parsing JSON into key-value pairs...")
-        raw_text = response.text.strip()
+
+        try:
+            raw_response_text = response.text or ""
+        except Exception as txt_exc:
+            diag = _extract_gemini_response_diagnostics(response, None)
+            is_disconn = await request.is_disconnected() if hasattr(request, "is_disconnected") else None
+            print(
+                f"[Gemini Diag] text_access_error duration={gemini_elapsed_s:.2f}s mime={mime_type} "
+                f"parts={len(gemini_parts)} payload_bytes={payload_bytes} disconnected={is_disconn} "
+                f"finish_reason={diag['finish_reason']} block_reason={diag['block_reason']} "
+                f"candidates={diag['candidates']} prompt_tokens={diag['prompt_tokens']} "
+                f"output_tokens={diag['output_tokens']} total_tokens={diag['total_tokens']} "
+                f"err={type(txt_exc).__name__}"
+            )
+            raise
+
+        diag = _extract_gemini_response_diagnostics(response, raw_response_text)
+        raw_text = raw_response_text.strip()
         if raw_text.startswith("```json"):
             raw_text = raw_text[7:]
         if raw_text.startswith("```"):
             raw_text = raw_text[3:]
         if raw_text.endswith("```"):
             raw_text = raw_text[:-3]
-        raw_result = json.loads(raw_text.strip())
+        cleaned_text = raw_text.strip()
+
+        try:
+            raw_result = json.loads(cleaned_text)
+        except json.JSONDecodeError as json_exc:
+            is_disconn = await request.is_disconnected() if hasattr(request, "is_disconnected") else None
+            print(
+                f"[Gemini Diag] json_parse_error duration={gemini_elapsed_s:.2f}s mime={mime_type} "
+                f"parts={len(gemini_parts)} payload_bytes={payload_bytes} disconnected={is_disconn} "
+                f"finish_reason={diag['finish_reason']} block_reason={diag['block_reason']} "
+                f"candidates={diag['candidates']} response_chars={diag['response_chars']} "
+                f"cleaned_chars={len(cleaned_text)} line_count={diag['line_count']} "
+                f"prompt_tokens={diag['prompt_tokens']} output_tokens={diag['output_tokens']} "
+                f"total_tokens={diag['total_tokens']} "
+                f"err_pos={json_exc.pos} err_line={json_exc.lineno} err_col={json_exc.colno}"
+            )
+            raise
+
+        print(
+            f"[Gemini Diag] ok duration={gemini_elapsed_s:.2f}s mime={mime_type} parts={len(gemini_parts)} "
+            f"response_chars={diag['response_chars']} finish_reason={diag['finish_reason']} "
+            f"prompt_tokens={diag['prompt_tokens']} output_tokens={diag['output_tokens']} "
+            f"total_tokens={diag['total_tokens']}"
+        )
 
         kv_pairs = raw_result.get("key_value_pairs", [])
         data_dict = {item["key"]: item["value"] for item in kv_pairs}

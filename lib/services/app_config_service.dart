@@ -10,7 +10,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// auto-discovery, remote configuration, and local persistence.
 class AppConfigService extends ChangeNotifier {
   static final AppConfigService instance = AppConfigService._internal();
-  AppConfigService._internal();
+  AppConfigService._internal() {
+    final initUrl = _sanitizeUrl(defaultServerUrl);
+    final resolved = initUrl.isNotEmpty ? initUrl : defaultServerUrl;
+    _baseUrl = resolved;
+    _wsUrl = _deriveWsUrl(resolved);
+    _isLocalLanActive = isPrivateLanUrl(resolved);
+  }
 
   static const String prefKeyServerUrl = 'gemini_backend_server_url';
   static const String prefKeyRemoteConfigUrl = 'app_remote_config_url';
@@ -23,9 +29,11 @@ class AppConfigService extends ChangeNotifier {
   /// - 'local': Auto-discovers same-Wi-Fi backend when Auto mode is enabled.
   /// - 'prod' : Uses production server URL directly (zero LAN discovery).
   static const String envMode = String.fromEnvironment('ENV_MODE', defaultValue: 'auto');
+  static const String _rawEnvServerUrl = String.fromEnvironment('SERVER_URL', defaultValue: '');
 
-  /// Default server URL (local Wi-Fi backend at 192.168.1.4:8000 unless overridden or auto-discovered).
-  static const String defaultServerUrl = 'http://192.168.1.4:8000';
+  /// Default server URL (uses build-time SERVER_URL when provided; otherwise local Wi-Fi backend at 192.168.1.4:8000).
+  static const String defaultServerUrl =
+      _rawEnvServerUrl != '' ? _rawEnvServerUrl : 'http://192.168.1.4:8000';
 
   static const int discoveryUdpPort = 8001;
   static const int defaultLocalHttpPort = 8000;
@@ -36,11 +44,11 @@ class AppConfigService extends ChangeNotifier {
     'https://raw.githubusercontent.com/boxnfreight/ocr_to_excel_config/main/server_config.json',
   ];
 
-  String _baseUrl = defaultServerUrl;
-  String _wsUrl = 'ws://192.168.1.4:8000/ws';
+  late String _baseUrl;
+  late String _wsUrl;
   bool _isInitialized = false;
   bool _isFetchingRemote = false;
-  bool _isLocalLanActive = true;
+  late bool _isLocalLanActive;
   bool _manualOverride = false;
   bool _autoModeEnabled = envMode != 'prod';
   int _configEpoch = 0;
@@ -583,7 +591,7 @@ class AppConfigService extends ChangeNotifier {
       final endpointsToTry = <String>[
         if (customRemoteUrl != null && customRemoteUrl.trim().isNotEmpty)
           customRemoteUrl.trim(),
-        ...defaultRemoteConfigEndpoints,
+        if (_rawEnvServerUrl == '') ...defaultRemoteConfigEndpoints,
         '$_baseUrl/api/config',
         if (_baseUrl != defaultServerUrl)
           '$defaultServerUrl/api/config',
@@ -692,9 +700,11 @@ class AppConfigService extends ChangeNotifier {
   /// Resets singleton state for deterministic unit tests.
   @visibleForTesting
   void resetForTesting() {
+    final initUrl = _sanitizeUrl(defaultServerUrl);
+    final resolved = initUrl.isNotEmpty ? initUrl : defaultServerUrl;
     _isInitialized = false;
     _isFetchingRemote = false;
-    _isLocalLanActive = isPrivateLanUrl(defaultServerUrl);
+    _isLocalLanActive = isPrivateLanUrl(resolved);
     _manualOverride = false;
     _autoModeEnabled = envMode != 'prod';
     _configEpoch = 0;
@@ -706,8 +716,8 @@ class AppConfigService extends ChangeNotifier {
     probeCandidateOverride = null;
     udpDiscoverOverride = null;
     localIpv4ListOverride = null;
-    _baseUrl = defaultServerUrl;
-    _wsUrl = _deriveWsUrl(defaultServerUrl);
+    _baseUrl = resolved;
+    _wsUrl = _deriveWsUrl(resolved);
   }
 
   /// Returns true if [url] points to a private/local LAN IPv4 address.

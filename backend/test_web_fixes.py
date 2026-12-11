@@ -500,6 +500,82 @@ class TestWebVersionFixes(unittest.TestCase):
         self.assertIn("positionDropdownWeb", html)
         self.assertIn("_suppressDropdownOpen", html)
 
+    def test_extract_handwriting_logs_gemini_diagnostics_on_json_error(self):
+        from starlette.datastructures import FormData, Headers, UploadFile
+        from PIL import Image, ImageDraw
+        from fastapi import HTTPException
+        import asyncio
+        import contextlib
+
+        broken_json = '{\n  "document_title": "SENSITIVE_TITLE",\n  "is_valid_lr": true,\n  "document_type": "consignment_note",\n  "has_consignment_note": true,\n  "rejection_reason": "SECRET_TRUNCATED_TEXT'
+
+        class _FakeFinishReason:
+            name = "MAX_TOKENS"
+            value = 2
+
+        class _FakeCandidate:
+            finish_reason = _FakeFinishReason()
+
+        class _FakeUsage:
+            prompt_token_count = 9100
+            candidates_token_count = 8192
+            total_token_count = 17292
+
+        class _FakeResp:
+            text = broken_json
+            candidates = [_FakeCandidate()]
+            usage_metadata = _FakeUsage()
+
+        class _FakeModel:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def generate_content(self, *args, **kwargs):
+                return _FakeResp()
+
+        class _FakeRequest:
+            def __init__(self, upload):
+                self._form = FormData([("file", upload), ("client_source", "web")])
+
+            async def form(self):
+                return self._form
+
+            async def is_disconnected(self):
+                return True
+
+        img = Image.new("RGB", (120, 120), "white")
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([10, 10, 110, 110], outline="black", width=3)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG")
+        uf = UploadFile(io.BytesIO(buf.getvalue()), filename="diag_test.jpg", headers=Headers({"content-type": "image/jpeg"}))
+
+        log_buf = io.StringIO()
+        with (
+            patch.object(main.genai, "GenerativeModel", _FakeModel),
+            contextlib.redirect_stdout(log_buf),
+        ):
+            with self.assertRaises(HTTPException) as ctx:
+                asyncio.run(
+                    main.extract_handwriting(
+                        request=_FakeRequest(uf),
+                        file=uf,
+                        user_mobile="9876543210",
+                        user_name="Diag QA",
+                        client_source="web",
+                    )
+                )
+        self.assertEqual(ctx.exception.status_code, 500)
+        self.assertIn("Unterminated string starting at: line 6 column 23", ctx.exception.detail)
+        logs = log_buf.getvalue()
+        self.assertIn("[Gemini Diag] json_parse_error", logs)
+        self.assertIn("finish_reason=MAX_TOKENS(2)", logs)
+        self.assertIn("output_tokens=8192", logs)
+        self.assertIn("disconnected=True", logs)
+        self.assertIn("err_line=6 err_col=23", logs)
+        self.assertNotIn("SENSITIVE_TITLE", logs)
+        self.assertNotIn("SECRET_TRUNCATED_TEXT", logs)
+
 
 if __name__ == "__main__":
     unittest.main()
