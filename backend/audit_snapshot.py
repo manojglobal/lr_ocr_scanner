@@ -559,7 +559,8 @@ def generate_lightweight_snapshot(
     documents: list,
     file_bytes: bytes | None = None,
     audit_filename: str | None = None,
-    user_export_filename: str | None = None
+    user_export_filename: str | None = None,
+    user_id: str | None = None,
 ) -> dict:
     timestamp_str = datetime.now().strftime("%d-%b-%Y %I:%M %p")
 
@@ -603,6 +604,7 @@ def generate_lightweight_snapshot(
         "user": user_name,
         "mobile": user_mobile,
         "user_mobile": user_mobile,
+        "user_id": user_id or "",
         "timestamp": timestamp_str,
         "iso_timestamp": datetime.now().astimezone().isoformat(),
         "total_lrs": len(documents),
@@ -762,18 +764,127 @@ def record_export_audit(audit_entry: dict):
         safe_atomic_write(AUDIT_LOG_FILE, json.dumps(logs, indent=2).encode("utf-8"))
 
 
-def delete_export_audit(target: str) -> bool:
+def _audit_item_matches_target(item: dict[str, Any], clean_target: str) -> bool:
+    """Checks if an audit log entry corresponds to target export_id or filename."""
+    eid = str(item.get("export_id") or "").strip()
+    fn = str(item.get("filename") or "").strip()
+    afn = str(item.get("audit_export_filename") or item.get("audit_filename") or "").strip()
+    tgt_low = clean_target.lower()
+    if not clean_target:
+        return False
+    if clean_target == eid or tgt_low == fn.lower() or tgt_low == afn.lower():
+        return True
+    if len(clean_target) >= 8 and ((fn and clean_target in fn) or (afn and clean_target in afn)):
+        return True
+    if tgt_low.startswith("audit_") and fn and tgt_low == f"audit_{fn.lower()}":
+        return True
+    return False
+
+
+def _is_audit_item_owned_by(
+    item: dict[str, Any],
+    user_mobile: str | None = None,
+    user_id: str | None = None,
+) -> bool:
+    """Checks audit entry ownership: user_id primary, mobile fallback when user_id absent, rejects conflicts."""
+    if not isinstance(item, dict):
+        return False
+    req_uid = str(user_id or "").strip()
+    item_uid = str(item.get("user_id") or "").strip()
+    clean_req_mob = _clean_mobile(user_mobile)
+    clean_item_mob = _clean_mobile(item.get("mobile") or item.get("user_mobile"))
+
+    if req_uid and item_uid and req_uid != item_uid:
+        return False
+    if clean_req_mob and clean_item_mob and clean_req_mob != clean_item_mob:
+        return False
+    if item_uid:
+        return bool(req_uid and req_uid == item_uid)
+    if clean_item_mob:
+        return bool(clean_req_mob and clean_req_mob == clean_item_mob)
+    return False
+
+
+def is_export_owned_by(
+    target_or_filename: str,
+    user_mobile: str | None = None,
+    user_id: str | None = None,
+) -> bool:
+    """Verifies via AUDIT_LOG_FILE that target export/file belongs to authenticated user."""
+    clean_mob = _clean_mobile(user_mobile)
+    clean_uid = str(user_id or "").strip()
+    clean_target = os.path.basename(str(target_or_filename or "")).strip()
+    if (not clean_mob and not clean_uid) or not clean_target:
+        return False
+    with _audit_lock:
+        if not os.path.exists(AUDIT_LOG_FILE):
+            return False
+        try:
+            with open(AUDIT_LOG_FILE, "r", encoding="utf-8") as f:
+                logs = json.load(f)
+        except Exception:
+            return False
+        for item in logs:
+            if _is_audit_item_owned_by(item, user_mobile=clean_mob, user_id=clean_uid) and _audit_item_matches_target(item, clean_target):
+                return True
+        return False
+
+
+def delete_export_audit(
+    target: str,
+    user_mobile: str | None = None,
+    user_id: str | None = None,
+) -> bool:
     """
     Deletes an export record and its physical files from the backend.
-    Removes matching entries from AUDIT_LOG_FILE and deletes corresponding .xlsx files.
+    When user_mobile or user_id is provided, enforces strict ownership before deleting any file or entry.
     """
     with _audit_lock:
         clean_target = os.path.basename(str(target or "")).strip()
         if not clean_target:
             return False
 
+        scoped = (user_mobile is not None) or (user_id is not None)
+        clean_mob = _clean_mobile(user_mobile) if user_mobile is not None else ""
+        clean_uid = str(user_id or "").strip()
+        if scoped and not clean_mob and not clean_uid:
+            return False
+
         deleted_any = False
-        # 1. Search and delete physical files from export directories
+        allowed_filenames: set[str] = set()
+
+        # 1. Inspect and update AUDIT_LOG_FILE first (strictly verifying owner when scoped)
+        if os.path.exists(AUDIT_LOG_FILE):
+            try:
+                with open(AUDIT_LOG_FILE, "r", encoding="utf-8") as f:
+                    logs = json.load(f)
+                remaining_logs = []
+                matched_owned_entry = False
+                for item in logs:
+                    if _audit_item_matches_target(item, clean_target):
+                        if scoped and not _is_audit_item_owned_by(item, user_mobile=clean_mob, user_id=clean_uid):
+                            remaining_logs.append(item)
+                            continue
+                        matched_owned_entry = True
+                        deleted_any = True
+                        for key_name in ("filename", "audit_export_filename", "audit_filename"):
+                            val = str(item.get(key_name) or "").strip()
+                            if val:
+                                allowed_filenames.add(os.path.basename(val).lower())
+                        continue
+                    remaining_logs.append(item)
+                if scoped and not matched_owned_entry:
+                    return False
+                if len(remaining_logs) != len(logs):
+                    safe_atomic_write(AUDIT_LOG_FILE, json.dumps(remaining_logs, indent=2).encode("utf-8"))
+            except Exception as ex:
+                print(f"[Audit Snapshot] Failed to update audit log on delete: {ex}")
+                if scoped:
+                    return False
+        elif scoped:
+            return False
+
+        # 2. Search and delete corresponding physical files
         search_dirs = [SNAPSHOTS_EXCEL_DIR, SNAPSHOTS_DIR, EXPORTS_DIR]
         for d in search_dirs:
             if not os.path.isdir(d):
@@ -783,7 +894,10 @@ def delete_export_audit(target: str) -> bool:
                     continue
                 fn_low = fn.lower()
                 tgt_low = clean_target.lower()
-                matches = (fn_low == tgt_low) or (len(clean_target) >= 8 and clean_target in fn)
+                if scoped:
+                    matches = fn_low in allowed_filenames
+                else:
+                    matches = (fn_low == tgt_low) or (len(clean_target) >= 8 and clean_target in fn)
                 if matches:
                     fp = os.path.join(d, fn)
                     try:
@@ -793,29 +907,14 @@ def delete_export_audit(target: str) -> bool:
                     except Exception as ex:
                         print(f"[Audit Snapshot] Failed to remove file {fp}: {ex}")
 
-        # 2. Synchronize AUDIT_LOG_FILE
-        if os.path.exists(AUDIT_LOG_FILE):
-            try:
-                with open(AUDIT_LOG_FILE, "r", encoding="utf-8") as f:
-                    logs = json.load(f)
-                remaining_logs = []
-                for item in logs:
-                    eid = str(item.get("export_id") or "").strip()
-                    fn = str(item.get("filename") or "").strip()
-                    afn = str(item.get("audit_export_filename") or item.get("audit_filename") or "").strip()
-                    if clean_target and (clean_target == eid or clean_target in fn or clean_target in afn or clean_target.lower() == fn.lower() or clean_target.lower() == afn.lower()):
-                        deleted_any = True
-                        continue
-                    remaining_logs.append(item)
-                if len(remaining_logs) != len(logs):
-                    safe_atomic_write(AUDIT_LOG_FILE, json.dumps(remaining_logs, indent=2).encode("utf-8"))
-            except Exception as ex:
-                print(f"[Audit Snapshot] Failed to update audit log on delete: {ex}")
-
         return deleted_any
 
 
-def get_user_audit_history(user_mobile: str | None = None, limit: int = 100) -> list:
+def get_user_audit_history(
+    user_mobile: str | None = None,
+    limit: int = 100,
+    user_id: str | None = None,
+) -> list:
     """
     Reads export audit history strictly isolated for the given user's mobile number,
     enforcing throttled background retention cleanup and populating exact 49-column documents for UI display.
@@ -871,9 +970,8 @@ def get_user_audit_history(user_mobile: str | None = None, limit: int = 100) -> 
 
                 surviving_logs.append(item)
 
-                item_mob = _clean_mobile(item.get("mobile") or item.get("user_mobile"))
-                # Strict User Isolation: if user_mobile is provided, strictly filter
-                if target_mobile and item_mob != target_mobile:
+                # Strict User Isolation: user_id primary, mobile fallback when user_id absent, rejects conflicts
+                if (target_mobile or user_id) and not _is_audit_item_owned_by(item, user_mobile=target_mobile, user_id=user_id):
                     continue
 
                 if not item.get("filename"):

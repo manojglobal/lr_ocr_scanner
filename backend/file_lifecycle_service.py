@@ -29,6 +29,46 @@ _lock = threading.RLock()
 _EXIFTOOL_PATH: Optional[str] = shutil.which("exiftool")
 
 
+def _clean_mobile(mobile: Any) -> str:
+    digits = "".join(c for c in str(mobile or "") if c.isdigit())
+    if digits.startswith("91") and len(digits) == 12:
+        digits = digits[2:]
+    elif digits.startswith("0") and len(digits) == 11:
+        digits = digits[1:]
+    return digits
+
+
+def is_entry_owned_by(
+    entry: Optional[dict[str, Any]],
+    user_mobile: str = "",
+    user_id: str = "",
+) -> bool:
+    """Checks strict ownership: user_id primary, mobile fallback only when entry lacks user_id, rejects conflicts."""
+    if not isinstance(entry, dict):
+        return False
+    cm = entry.get("custom_meta") or {}
+    req_uid = str(user_id or "").strip()
+    entry_uid = str(entry.get("user_id") or cm.get("user_id") or "").strip()
+    clean_req_mob = _clean_mobile(user_mobile)
+    clean_entry_mob = _clean_mobile(entry.get("user_mobile") or cm.get("user_mobile") or "")
+
+    # Reject any conflicting ownership metadata when both identifiers are present
+    if req_uid and entry_uid and req_uid != entry_uid:
+        return False
+    if clean_req_mob and clean_entry_mob and clean_req_mob != clean_entry_mob:
+        return False
+
+    # 1. Primary ownership check: user_id
+    if entry_uid:
+        return bool(req_uid and req_uid == entry_uid)
+
+    # 2. Fallback for legacy records without user_id: mobile number
+    if clean_entry_mob:
+        return bool(clean_req_mob and clean_req_mob == clean_entry_mob)
+
+    return False
+
+
 def get_current_timestamp() -> str:
     """Returns local ISO-8601 formatted timestamp with timezone offset."""
     return datetime.now().astimezone().isoformat(timespec="seconds")
@@ -297,6 +337,7 @@ def record_export_batch_lifecycle(
     format_type: str,
     exported_at: str,
     doc_refs: list[dict[str, str]],
+    user_id: Optional[str] = None,
 ) -> dict[str, Any]:
     """
     Records user Excel creation, audit Excel creation, initial browser download event,
@@ -309,6 +350,7 @@ def record_export_batch_lifecycle(
             file_type="excel",
             user_name=user_name,
             user_mobile=user_mobile,
+            user_id=user_id,
             file_bytes=None,
             file_id=export_id,
             custom_meta={
@@ -318,7 +360,9 @@ def record_export_batch_lifecycle(
                 "user_export_filename": user_filename,
                 "audit_copy": audit_filename,
                 "generated_by": user_name,
-                "generated_at": exported_at
+                "generated_at": exported_at,
+                "user_id": user_id or "",
+                "user_mobile": user_mobile or "",
             }
         )
         registry[fid_user] = excel_meta
@@ -328,6 +372,7 @@ def record_export_batch_lifecycle(
             file_type="excel_audit",
             user_name=user_name,
             user_mobile=user_mobile,
+            user_id=user_id,
             file_bytes=audit_bytes,
             file_id=f"{export_id}_audit",
             custom_meta={
@@ -335,7 +380,9 @@ def record_export_batch_lifecycle(
                 "total_records": len(doc_refs),
                 "original_filename": user_filename,
                 "generated_by": user_name,
-                "generated_at": exported_at
+                "generated_at": exported_at,
+                "user_id": user_id or "",
+                "user_mobile": user_mobile or "",
             }
         )
         registry[fid_audit] = audit_meta
@@ -620,13 +667,20 @@ def record_file_deletion(
 def get_all_metadata(
     file_type: Optional[str] = None,
     include_deleted: bool = False,
-    limit: int = 200
+    limit: int = 200,
+    user_mobile: Optional[str] = None,
+    user_id: Optional[str] = None,
 ) -> list[dict[str, Any]]:
     """Retrieves list of file lifecycle entries sorted by creation time descending."""
     with _lock:
         registry = _load_registry()
         items = list(registry.values())
 
+    if user_mobile is not None or user_id is not None:
+        items = [
+            i for i in items
+            if is_entry_owned_by(i, user_mobile=user_mobile or "", user_id=user_id or "")
+        ]
     if not include_deleted:
         items = [i for i in items if not i.get("is_deleted", False)]
     if file_type:
@@ -636,11 +690,20 @@ def get_all_metadata(
     return items[:limit]
 
 
-def get_deleted_files(limit: int = 100) -> list[dict[str, Any]]:
+def get_deleted_files(
+    limit: int = 100,
+    user_mobile: Optional[str] = None,
+    user_id: Optional[str] = None,
+) -> list[dict[str, Any]]:
     """Retrieves list of deleted files with their Deleted At timestamps and reasons."""
     with _lock:
         registry = _load_registry()
         items = [i for i in registry.values() if i.get("is_deleted", False)]
+    if user_mobile is not None or user_id is not None:
+        items = [
+            i for i in items
+            if is_entry_owned_by(i, user_mobile=user_mobile or "", user_id=user_id or "")
+        ]
     items.sort(key=lambda x: x.get("deleted_at", ""), reverse=True)
     return items[:limit]
 

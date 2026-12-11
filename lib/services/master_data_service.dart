@@ -230,26 +230,29 @@ class MasterDataService {
 
   /// Dynamically synchronizes master data from backend endpoints (/api/master/manifest & /api/master/counters)
   /// using the actual Excel files as the single source of truth.
-  Future<void> fetchMasterDataFromBackend({String? baseUrl}) async {
+  Future<void> fetchMasterDataFromBackend({String? baseUrl, String? sessionToken}) async {
     try {
       final effectiveBase = (baseUrl != null && baseUrl.isNotEmpty) ? baseUrl : AppConfigService.instance.baseUrl;
+      final authHeaders = AppConfigService.instance.buildAuthHeaders(sessionToken);
       final manifestUri = Uri.parse('$effectiveBase/api/master/manifest');
       final countersUri = Uri.parse('$effectiveBase/api/master/counters');
 
-      final respManifest = await http.get(manifestUri).timeout(const Duration(seconds: 4));
-      if (respManifest.statusCode == 200) {
-        final data = jsonDecode(respManifest.body);
-        if (data['success'] == true && data['mapping'] is Map) {
-          final Map<String, List<String>> parsed = {};
-          (data['mapping'] as Map).forEach((k, v) {
-            if (v is List) {
-              parsed[k.toString()] = v.map((e) => e.toString()).toList();
+      if (authHeaders != null) {
+        final respManifest = await http.get(manifestUri, headers: authHeaders).timeout(const Duration(seconds: 4));
+        if (respManifest.statusCode == 200) {
+          final data = jsonDecode(respManifest.body);
+          if (data['success'] == true && data['mapping'] is Map) {
+            final Map<String, List<String>> parsed = {};
+            (data['mapping'] as Map).forEach((k, v) {
+              if (v is List) {
+                parsed[k.toString()] = v.map((e) => e.toString()).toList();
+              }
+            });
+            if (parsed.isNotEmpty) {
+              _manifestCustomerDepartments = parsed;
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setString(_prefKeyManifestCache, jsonEncode(_manifestCustomerDepartments));
             }
-          });
-          if (parsed.isNotEmpty) {
-            _manifestCustomerDepartments = parsed;
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.setString(_prefKeyManifestCache, jsonEncode(_manifestCustomerDepartments));
           }
         }
       }
@@ -284,25 +287,27 @@ class MasterDataService {
         }
       }
 
-      // Sync Parties GST map
-      try {
-        final respParties = await http.get(Uri.parse('$effectiveBase/api/master/parties')).timeout(const Duration(seconds: 4));
-        if (respParties.statusCode == 200) {
-          final dParties = jsonDecode(respParties.body);
-          if (dParties['success'] == true && dParties['gst_map'] is Map) {
-            final parsedGst = <String, String>{};
-            (dParties['gst_map'] as Map).forEach((k, v) {
-              final ks = k.toString().trim();
-              final vs = v.toString().trim();
-              if (ks.isNotEmpty && vs.isNotEmpty) parsedGst[ks] = vs;
-            });
-            _partyGstMap = parsedGst;
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.setString(_prefKeyPartiesCache, jsonEncode(_partyGstMap));
+      // Sync Parties GST map (requires active login session)
+      if (authHeaders != null) {
+        try {
+          final respParties = await http.get(Uri.parse('$effectiveBase/api/master/parties'), headers: authHeaders).timeout(const Duration(seconds: 4));
+          if (respParties.statusCode == 200) {
+            final dParties = jsonDecode(respParties.body);
+            if (dParties['success'] == true && dParties['gst_map'] is Map) {
+              final parsedGst = <String, String>{};
+              (dParties['gst_map'] as Map).forEach((k, v) {
+                final ks = k.toString().trim();
+                final vs = v.toString().trim();
+                if (ks.isNotEmpty && vs.isNotEmpty) parsedGst[ks] = vs;
+              });
+              _partyGstMap = parsedGst;
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setString(_prefKeyPartiesCache, jsonEncode(_partyGstMap));
+            }
           }
+        } catch (e) {
+          debugPrint('[MasterDataService] Parties sync notice: $e');
         }
-      } catch (e) {
-        debugPrint('[MasterDataService] Parties sync notice: $e');
       }
 
       // Sync VehicleTypeMaster
@@ -891,7 +896,7 @@ class MasterDataService {
     if (backend != null) {
       try {
         final uri = Uri.parse('${backend.serverUrl}/api/master/driver?vehicle_no=$cleanVeh');
-        final resp = await http.get(uri).timeout(const Duration(seconds: 4));
+        final resp = await http.get(uri, headers: AppConfigService.instance.buildAuthHeaders()).timeout(const Duration(seconds: 4));
         if (resp.statusCode == 200) {
           final json = jsonDecode(resp.body);
           if (json['success'] == true && json['driver'] != null) {

@@ -983,31 +983,21 @@ class GeminiBackendService {
   }) async {
 
     try {
-
+      final headers = <String, String>{
+        'Content-Type': 'application/json',
+        ...?AppConfigService.instance.buildAuthHeaders(sessionToken),
+      };
       final response = await _postWithRediscover(
-
         '/api/export-excel-meta',
-
-        headers: {'Content-Type': 'application/json'},
-
+        headers: headers,
         body: jsonEncode({
-
           'documents': documents,
-
           'format_type': formatType,
-
           'user_name': userName,
-
           'user_mobile': userMobile,
-
-          'session_token': sessionToken,
-
           'client_source': 'web',
-
         }),
-
         timeout: const Duration(seconds: 45),
-
       );
 
 
@@ -1025,35 +1015,21 @@ class GeminiBackendService {
 
 
   /// Downloads the generated Excel file bytes from the backend server.
-
-  Future<List<int>?> downloadExportedFile(String downloadUrl) async {
-
+  Future<List<int>?> downloadExportedFile(String downloadUrl, {String? sessionToken}) async {
     try {
-
       final fullUrl = downloadUrl.startsWith('http')
-
           ? downloadUrl
-
           : '$_currentServerUrl${downloadUrl.startsWith('/') ? downloadUrl : '/$downloadUrl'}';
-
       final uri = Uri.parse(fullUrl);
-
-      final response = await http.get(uri).timeout(const Duration(seconds: 30));
-
+      final headers = AppConfigService.instance.buildAuthHeaders(sessionToken);
+      final response = await http.get(uri, headers: headers).timeout(const Duration(seconds: 30));
       if (response.statusCode == 200) {
-
         return response.bodyBytes;
-
       }
-
       return null;
-
     } catch (_) {
-
       return null;
-
     }
-
   }
 
 
@@ -1180,9 +1156,12 @@ class GeminiBackendService {
   }
 
   /// Fetches parties & GST mapping from GET /api/master/parties.
-  Future<Map<String, dynamic>?> fetchMasterParties() async {
+  Future<Map<String, dynamic>?> fetchMasterParties({String? sessionToken}) async {
     try {
-      final response = await _getWithRediscover('/api/master/parties');
+      final response = await _getWithRediscover(
+        '/api/master/parties',
+        headers: AppConfigService.instance.buildAuthHeaders(sessionToken),
+      );
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
         if (decoded is Map<String, dynamic>) return decoded;
@@ -1355,10 +1334,8 @@ class GeminiBackendService {
     final headers = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
+      ...?AppConfigService.instance.buildAuthHeaders(sessionToken),
     };
-    if (sessionToken != null && sessionToken.isNotEmpty) {
-      headers['Authorization'] = 'Bearer $sessionToken';
-    }
     try {
       final response = await http
           .post(
@@ -1380,7 +1357,7 @@ class GeminiBackendService {
         }
       }
       final errStatus = response.statusCode == 401
-          ? 'auth_error'
+          ? 'session_expired'
           : (response.statusCode == 403
               ? 'access_denied'
               : (response.statusCode == 429 ? 'rate_limited' : 'server_error'));

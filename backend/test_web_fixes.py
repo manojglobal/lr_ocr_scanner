@@ -10,6 +10,7 @@ CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, CURRENT_DIR)
 
 import main
+from auth_test_helpers import test_session
 
 
 class TestWebVersionFixes(unittest.TestCase):
@@ -152,6 +153,7 @@ class TestWebVersionFixes(unittest.TestCase):
         wb_audit.close()
 
     def test_generate_excel_endpoint_web_vs_default(self):
+        auth = self.enterContext(test_session())
         async def _consume_streaming(resp):
             chunks = []
             async for chunk in resp.body_iterator:
@@ -181,7 +183,7 @@ class TestWebVersionFixes(unittest.TestCase):
             format_type="gr_bnf_49",
             client_source="web",
         )
-        resp_web = asyncio.run(main.generate_excel(req_web))
+        resp_web = asyncio.run(main.generate_excel(req_web, authorization=auth))
         self.assertEqual(resp_web.status_code, 200)
         raw_web = asyncio.run(_consume_streaming(resp_web))
         wb = openpyxl.load_workbook(io.BytesIO(raw_web), data_only=True)
@@ -200,7 +202,7 @@ class TestWebVersionFixes(unittest.TestCase):
             documents=req_web.documents,
             format_type="gr_bnf_49",
         )
-        resp_default = asyncio.run(main.generate_excel(req_default))
+        resp_default = asyncio.run(main.generate_excel(req_default, authorization=auth))
         raw_default = asyncio.run(_consume_streaming(resp_default))
         wb_def = openpyxl.load_workbook(io.BytesIO(raw_default), data_only=True)
         ws_def = wb_def["Sheet1"]
@@ -213,6 +215,7 @@ class TestWebVersionFixes(unittest.TestCase):
         wb_def.close()
 
     def test_export_excel_meta_and_download_all_web_mode(self):
+        auth = self.enterContext(test_session())
         async def _consume_streaming(resp):
             chunks = []
             async for chunk in resp.body_iterator:
@@ -254,7 +257,7 @@ class TestWebVersionFixes(unittest.TestCase):
             patch.object(main.file_lifecycle_service, "record_file_export", return_value=None),
             patch.object(main.user_cloud_service, "record_generated_excel", return_value=None),
         ):
-            res = asyncio.run(main.api_export_excel_meta(req_meta))
+            res = asyncio.run(main.api_export_excel_meta(req_meta, authorization=auth))
             self.assertTrue(res.get("success"))
             user_bytes = main._USER_EXCEL_BYTES_CACHE.get(res["export_id"])
             self.assertIsNotNone(user_bytes)
@@ -285,7 +288,7 @@ class TestWebVersionFixes(unittest.TestCase):
             }
         ]
         with patch.object(main.audit_snapshot, "get_user_audit_history", return_value=fake_logs):
-            resp_all = asyncio.run(main.download_all_user_exports(mobile="9876543210", client_source="web"))
+            resp_all = asyncio.run(main.download_all_user_exports(authorization=auth, mobile="9876543210", client_source="web"))
             raw_all = asyncio.run(_consume_streaming(resp_all))
             wb_all = openpyxl.load_workbook(io.BytesIO(raw_all), data_only=True)
             ws_all = wb_all["Sheet1"]
@@ -351,6 +354,7 @@ class TestWebVersionFixes(unittest.TestCase):
         self.assertEqual(row_him[col_idx["Customer"]], "HIMALAYA WELLNESS COMPANY")
 
     def test_extract_handwriting_unicharm_web_vs_default(self):
+        auth = self.enterContext(test_session())
         from starlette.datastructures import FormData, Headers, UploadFile
         from PIL import Image, ImageDraw
 
@@ -416,7 +420,7 @@ class TestWebVersionFixes(unittest.TestCase):
             uf_web = UploadFile(io.BytesIO(img_bytes), filename="33306.jpg", headers=Headers({"content-type": "image/jpeg"}))
             parsed_web = asyncio.run(
                 main.extract_handwriting(
-                    request=_FakeRequest(uf_web, client_source="web"),
+                    authorization=auth, request=_FakeRequest(uf_web, client_source="web"),
                     file=uf_web,
                     user_mobile="9876543210",
                     user_name="Web QA",
@@ -433,7 +437,7 @@ class TestWebVersionFixes(unittest.TestCase):
             uf_android = UploadFile(io.BytesIO(img_bytes), filename="33306.jpg", headers=Headers({"content-type": "image/jpeg"}))
             parsed_android = asyncio.run(
                 main.extract_handwriting(
-                    request=_FakeRequest(uf_android, client_source=None),
+                    authorization=auth, request=_FakeRequest(uf_android, client_source=None),
                     file=uf_android,
                     user_mobile="9876543210",
                     user_name="Android QA",
@@ -450,7 +454,7 @@ class TestWebVersionFixes(unittest.TestCase):
                 uf_pdf = UploadFile(io.BytesIO(pdf_bytes), filename="33306.pdf", headers=Headers({"content-type": "application/pdf"}))
                 parsed_pdf = asyncio.run(
                     main.extract_handwriting(
-                        request=_FakeRequest(uf_pdf, client_source="web"),
+                        authorization=auth, request=_FakeRequest(uf_pdf, client_source="web"),
                         file=uf_pdf,
                         user_mobile="9876543210",
                         user_name="Web QA",
@@ -501,6 +505,7 @@ class TestWebVersionFixes(unittest.TestCase):
         self.assertIn("_suppressDropdownOpen", html)
 
     def test_extract_handwriting_logs_gemini_diagnostics_on_json_error(self):
+        auth = self.enterContext(test_session())
         from starlette.datastructures import FormData, Headers, UploadFile
         from PIL import Image, ImageDraw
         from fastapi import HTTPException
@@ -558,7 +563,7 @@ class TestWebVersionFixes(unittest.TestCase):
             with self.assertRaises(HTTPException) as ctx:
                 asyncio.run(
                     main.extract_handwriting(
-                        request=_FakeRequest(uf),
+                        authorization=auth, request=_FakeRequest(uf),
                         file=uf,
                         user_mobile="9876543210",
                         user_name="Diag QA",

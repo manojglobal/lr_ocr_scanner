@@ -248,14 +248,14 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
   }
 
   // The exact 58 columns of GTInfiniti BNF GR Import format
-  final List<String> _headers = DocumentSchema.grBnf.fields.map((f) => f.key).toList();
+  final List<String> _headers = ExcelService.lrFormat58Headers;
 
   String _getCellValue(BatchItem item, String header) {
     final rec = Map<String, String>.from(item.record);
     MasterDataService.normalizeUnicharmCustomer(rec, rawText: item.rawOcrText);
 
     String res = '';
-    if (header == 'branchrefcode') {
+    if (header == 'branchrefcode' || header == 'Branch') {
       final cnt = (rec['Counter'] ?? rec['Counter name'] ?? rec['counter'] ?? rec['Countername'] ?? '').trim();
       final mapped = MasterDataService.instance.getBranchNameForCounter(cnt);
       if (mapped.isNotEmpty) {
@@ -264,21 +264,28 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
         final rawBr = (rec['Branch'] ?? rec['branchrefcode'] ?? '').trim();
         res = (rawBr.isNotEmpty && rawBr != cnt) ? rawBr : '';
       }
-    } else if (header == 'custrefcode' || header == 'staxpaidby' || header == 'dlvtype' || header == 'pmark') {
+    } else if (header == 'custrefcode' || header == 'CustomerRefcode' || header == 'staxpaidby' || header == 'dlvtype' || header == 'DeliveryType' || header == 'pmark' || header == 'PMark') {
       res = '';
-    } else if (header == 'Customer Name *') {
+    } else if (header == 'Customer Name *' || header == 'Customer') {
       final directCust = (rec['Customer Name *'] ?? rec['Customer Name'] ?? rec['Customer'] ?? rec['customer_name'] ?? rec['customer'] ?? '').trim();
       if (directCust.isNotEmpty) {
         res = directCust;
       } else if (!rec.containsKey('Customer Name *')) {
         res = (rec['cngr *'] ?? rec['cngr'] ?? '').trim();
       }
+    } else if (header == 'Origen') {
+      res = ExcelService.stripStateCodeSuffix((rec['orgrefcode'] ?? rec['Origen'] ?? rec['from'] ?? rec['origin'] ?? '').trim());
+    } else if (header == 'Destination') {
+      res = ExcelService.stripStateCodeSuffix((rec['destrefcode'] ?? rec['Destination'] ?? rec['to'] ?? rec['destination'] ?? '').trim());
     } else if (header == 'PickupPoint') {
       final pp = (rec['PickupPoint'] ?? rec['pickup_point'] ?? rec['pickuppoint'] ?? '').trim();
-      res = pp.isNotEmpty ? pp : (rec['orgrefcode'] ?? rec['Origen'] ?? rec['from'] ?? rec['origin'] ?? '').trim();
+      res = ExcelService.stripStateCodeSuffix(pp.isNotEmpty ? pp : (rec['orgrefcode'] ?? rec['Origen'] ?? rec['from'] ?? rec['origin'] ?? '').trim());
     } else if (header == 'DeliveryPoint') {
       final dp = (rec['DeliveryPoint'] ?? rec['delivery_point'] ?? rec['deliverypoint'] ?? '').trim();
-      res = dp.isNotEmpty ? dp : (rec['destrefcode'] ?? rec['Destination'] ?? rec['to'] ?? rec['destination'] ?? '').trim();
+      res = ExcelService.stripStateCodeSuffix(dp.isNotEmpty ? dp : (rec['destrefcode'] ?? rec['Destination'] ?? rec['to'] ?? rec['destination'] ?? '').trim());
+    } else if (header == 'FTL') {
+      final rawFtl = (rec['FTL'] ?? rec['ftl'] ?? rec['full_truck_load'] ?? rec['full truck load'] ?? '').trim();
+      res = rawFtl.toUpperCase() == 'FTL' ? 'F' : (rawFtl.isEmpty ? 'N' : rawFtl);
     } else if (header == 'EwayBillDate' || header == 'ewaybilldt') {
       final ewd = (rec['EwayBillDate'] ?? rec['ewaybilldate'] ?? rec['ewaybilldt'] ?? rec['grdt *'] ?? rec['grdt'] ?? rec['date'] ?? '').trim();
       res = ewd;
@@ -287,8 +294,59 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
       final isManualGoods = rec['_goods_manual'] == 'true' || rec['is_verified'] == 'true';
       final matchedG = MasterDataService.instance.matchValidGoods(gRaw);
       res = (matchedG != null && matchedG.isNotEmpty) ? matchedG : (isManualGoods ? gRaw : '');
-    } else if (header == 'Vehicle Type *') {
+    } else if (header == 'Vehicle Type *' || header == 'VehicleTypeName') {
       res = (rec['VehicleTypeName'] ?? rec['Vehicle Type *'] ?? rec['Vehicle Type'] ?? rec['vehtype'] ?? '').trim();
+    } else if (header == 'GrNo') {
+      res = (rec['GrNo'] ?? rec['grno (*)'] ?? rec['grno'] ?? rec['LR No *'] ?? rec['lrno'] ?? '').trim();
+    } else if (header == 'GrDate') {
+      res = (rec['GrDate'] ?? rec['grdt *'] ?? rec['grdt'] ?? rec['date'] ?? '').trim();
+    } else if (header == 'CustomerDepartment') {
+      res = (rec['CustomerDepartment'] ?? rec['Depatment Name'] ?? rec['Department Name'] ?? rec['department'] ?? '').trim();
+    } else if (header == 'Countername') {
+      res = (rec['Countername'] ?? rec['Counter name'] ?? rec['Counter'] ?? rec['counter'] ?? '').trim();
+    } else if (header == 'Consignor') {
+      res = (rec['Consignor'] ?? rec['cngr *'] ?? rec['cngr'] ?? '').trim();
+    } else if (header == 'ConsignorGST') {
+      res = (rec['ConsignorGST'] ?? rec['cngrgstno *'] ?? rec['cngrgstno'] ?? '').trim();
+    } else if (header == 'Consignee') {
+      res = (rec['Consignee'] ?? rec['cnge *'] ?? rec['cnge'] ?? '').trim();
+    } else if (header == 'ConsigneeGST') {
+      res = (rec['ConsigneeGST'] ?? rec['cngegstno *'] ?? rec['cngegstno'] ?? '').trim();
+    } else if (header == 'ProductName') {
+      res = (rec['ProductName'] ?? rec['product_type'] ?? rec['Product Type'] ?? rec['productcode'] ?? '').trim();
+      if (res.isEmpty) res = 'Surface-FTL';
+    } else if (header == 'VehicleNo') {
+      res = (rec['VehicleNo'] ?? rec['Vehicle No *'] ?? rec['vehno'] ?? '').trim();
+    } else if (header == 'DriverName') {
+      res = (rec['DriverName'] ?? rec['Driver Name *'] ?? rec['driver'] ?? '').trim();
+    } else if (header == 'DriverMobileNo') {
+      res = (rec['DriverMobileNo'] ?? rec['Mobile no   *'] ?? rec['mobile'] ?? '').trim();
+    } else if (header == 'DrivingLicenseNo') {
+      res = (rec['DrivingLicenseNo'] ?? rec['Liscense No *'] ?? rec['license'] ?? '').trim();
+    } else if (header == 'Freight') {
+      res = (rec['Freight'] ?? rec['freight  *'] ?? rec['freight'] ?? '').trim();
+    } else if (header == 'OtherAmount') {
+      res = (rec['OtherAmount'] ?? rec['oamount'] ?? '').trim();
+    } else if (header == 'CollectionBranch') {
+      res = (rec['CollectionBranch'] ?? rec['collectionstncode'] ?? rec['orgrefcode'] ?? rec['Origen'] ?? rec['from'] ?? '').trim();
+    } else if (header == 'PCS') {
+      res = (rec['PCS'] ?? rec['pckgs'] ?? rec['bookedpckgs'] ?? rec['pkgs'] ?? '').trim();
+    } else if (header == 'OrderWeight') {
+      res = (rec['OrderWeight'] ?? rec['Order Weight'] ?? '').trim();
+    } else if (header == 'ActualWeight') {
+      res = (rec['ActualWeight'] ?? rec['aweight'] ?? rec['bookedaweight'] ?? '').trim();
+    } else if (header == 'ChargableWeight') {
+      res = (rec['ChargableWeight'] ?? rec['cweight'] ?? rec['bookedcweight'] ?? '').trim();
+    } else if (header == 'ContractWeight') {
+      res = (rec['ContractWeight'] ?? rec['Contract wt'] ?? '').trim();
+    } else if (header == 'ExtraMt') {
+      res = (rec['ExtraMt'] ?? rec['Extra Mt'] ?? '').trim();
+    } else if (header == 'InvoiceNo') {
+      res = (rec['InvoiceNo'] ?? rec['invoiceno'] ?? '').trim();
+    } else if (header == 'InvoieDate') {
+      res = (rec['InvoieDate'] ?? rec['invoiedt'] ?? '').trim();
+    } else if (header == 'ValueOfGoods') {
+      res = (rec['ValueOfGoods'] ?? rec['valgoods'] ?? '').trim();
     } else if (header == 'Valid Upto' || header == 'ValidUpto') {
       final ewbRaw = (rec['Valid Upto'] ?? rec['ValidUpto'] ?? rec['validupto'] ?? rec['ewb valid upto'] ?? rec['ewb_valid_upto'] ?? '').trim();
       return ExcelService.sanitizeEwbValidUptoOrList(ewbRaw);

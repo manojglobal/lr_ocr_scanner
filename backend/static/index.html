@@ -5116,7 +5116,7 @@
 
               try {
 
-                await fetch('/api/user-cloud-storage/save-batch', {
+                await authFetch('/api/user-cloud-storage/save-batch', {
 
                   method: 'POST',
 
@@ -5712,13 +5712,7 @@
 
 
 
-        const headers = {};
-
-        if (currentUser.token) headers['Authorization'] = 'Bearer ' + currentUser.token;
-
-
-
-        const res = await fetch('/api/user-cloud-storage?' + query.toString(), { headers });
+        const res = await authFetch('/api/user-cloud-storage?' + query.toString());
 
         if (!res.ok) return;
 
@@ -5755,7 +5749,9 @@
         // 1. Hydrate active batch from cloud JSON DB safely without clobbering newer local edits or in-flight uploads
         if (cloudActive.length > 0) {
 
-          const merged = cloudActive.filter(ca => ca && !isItemTombstonedByUser(ca));
+          // Backend active_batch is the source of truth for the LR List: LR List deletion removes items from it,
+          // while Previous Uploads removal only touches uploaded_lrs, so its tombstones must not filter active_batch.
+          const merged = cloudActive.filter(Boolean);
 
           (verifiedBatch || []).forEach(localItem => {
 
@@ -5983,7 +5979,7 @@
 
 
 
-          await fetch('/api/user-cloud-storage/save-batch', {
+          await authFetch('/api/user-cloud-storage/save-batch', {
 
             method: 'POST',
 
@@ -6100,6 +6096,21 @@
 
 
 
+    function getWebAuthHeaders(extra) {
+      const h = Object.assign({}, extra || {});
+      const tok = currentUser && currentUser.token ? String(currentUser.token).trim() : '';
+      if (tok && !/^bnf_\d+$/.test(tok) && !tok.startsWith('dev_session_') && tok !== 'bnf_dev') {
+        h['Authorization'] = 'Bearer ' + tok;
+      }
+      return h;
+    }
+
+    function authFetch(url, options) {
+      const opts = Object.assign({ credentials: 'same-origin' }, options || {});
+      opts.headers = getWebAuthHeaders(opts.headers);
+      return fetch(url, opts);
+    }
+
     function openExcelPreviewScreen() {
 
       if (!currentUser) {
@@ -6116,13 +6127,9 @@
 
       if (!currentUser) {
 
-        // Fallback default user so preview is never blocked by login redirect
+        navigateTo('screen1_login');
 
-        currentUser = { id: '26a4e888', name: 'Ruchita Patel', mobile: '9876543210', token: 'dev_session_' + Date.now() };
-
-        try { localStorage.setItem('bnf_user', JSON.stringify(currentUser)); } catch(e) {}
-
-        if (typeof updateUserBadge === 'function') updateUserBadge();
+        return;
 
       }
 
@@ -6167,9 +6174,12 @@
         id: userData.id || null,
         name: userData.name || (userData.mobile ? 'User ' + userData.mobile : 'Logistics User'),
         mobile: userData.mobile || '',
-        token: token || userData.token || ('bnf_' + Date.now())
+        token: token || userData.token || null
       };
       localStorage.setItem('bnf_user', JSON.stringify(currentUser));
+
+      // Load master data now that session is authenticated
+      initMasterDataWeb();
 
       // Restore user's persisted pending LR records (loadUserBatches sequences cloud + previous-uploads sync)
       loadUserBatches();
@@ -6203,8 +6213,6 @@
 
       initLrPreviewInteractions();
 
-      initMasterDataWeb();
-
       // Browser Back Button Resilience: Prevent accidental logout on Back navigation
       window.addEventListener('popstate', (e) => {
         if (e.state && e.state.screen) {
@@ -6222,16 +6230,29 @@
       // 24-Hour Session Persistence: Check active session with backend before showing login screen
       async function checkAndRestoreSession() {
         try {
+          let savedUser = null;
+          try {
+            const rawSaved = localStorage.getItem('bnf_user');
+            if (rawSaved) savedUser = JSON.parse(rawSaved);
+          } catch (_) {}
+          const probeHeaders = { 'Accept': 'application/json' };
+          const savedTok = savedUser && savedUser.token ? String(savedUser.token).trim() : '';
+          if (savedTok && !/^bnf_\d+$/.test(savedTok) && !savedTok.startsWith('dev_session_') && savedTok !== 'bnf_dev') {
+            probeHeaders['Authorization'] = 'Bearer ' + savedTok;
+          }
           const resp = await fetch('/api/auth/me', {
             method: 'GET',
             credentials: 'same-origin',
-            headers: { 'Accept': 'application/json' }
+            headers: probeHeaders
           });
           if (resp.ok) {
             const data = await resp.json();
             if (data.authenticated && data.user) {
               const u = data.user;
-              applySuccessfulLogin(u, u.token || ('bnf_' + Date.now()));
+              const matchedTok = (savedUser && savedUser.mobile === u.mobile && savedTok && !/^bnf_\d+$/.test(savedTok))
+                ? savedTok
+                : (u.token || null);
+              applySuccessfulLogin(u, matchedTok);
               return true;
             }
           }
@@ -8202,7 +8223,7 @@
 
 
 
-      const resp = await fetch('/api/assemble-pdf', {
+      const resp = await authFetch('/api/assemble-pdf', {
 
         method: 'POST',
 
@@ -10106,7 +10127,7 @@
             reqHeaders['Authorization'] = 'Bearer ' + currentUser.token;
           }
 
-          const resp = await fetch('/extract-handwriting', {
+          const resp = await authFetch('/extract-handwriting', {
             method: 'POST',
             headers: reqHeaders,
             body: formData,
@@ -10279,7 +10300,7 @@
             reqHeaders['Authorization'] = 'Bearer ' + currentUser.token;
           }
 
-          const resp = await fetch('/extract-handwriting', {
+          const resp = await authFetch('/extract-handwriting', {
             method: 'POST',
             headers: reqHeaders,
             body: formData,
@@ -10878,7 +10899,7 @@
 
       try {
 
-        const respManifest = await fetch('/api/master/manifest');
+        const respManifest = await authFetch('/api/master/manifest');
 
         const dManifest = await respManifest.json();
 
@@ -10918,7 +10939,7 @@
 
       try {
 
-        const respParties = await fetch('/api/master/parties');
+        const respParties = await authFetch('/api/master/parties');
 
         const dParties = await respParties.json();
 
@@ -12882,10 +12903,6 @@
             activeItem.ewaybill_enrichment.ocr_field_values[sk] = String((activeItem.data && activeItem.data[sk]) || '').trim();
           }
         });
-        const headers = { 'Content-Type': 'application/json' };
-        if (currentUser && currentUser.token) {
-          headers['Authorization'] = 'Bearer ' + currentUser.token;
-        }
         const rowDataSnapshot = Object.assign({}, activeItem.data || {}, {
           ewaybillno: rawEwb,
           invoiceno: row.invoice_no || '',
@@ -12894,9 +12911,9 @@
           validupto: row.valid_upto || '',
           valgoods: row.invoice_value || ''
         });
-        const resp = await fetch('/api/ewaybill/lookup', {
+        const resp = await authFetch('/api/ewaybill/lookup', {
           method: 'POST',
-          headers,
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             ewaybill_no: rawEwb,
             current_data: rowDataSnapshot,
@@ -12915,12 +12932,18 @@
         }
 
         if (!resp.ok || !payload || !payload.ewaybill_enrichment) {
-          const errStatus = resp.status === 401
-            ? 'auth_error'
-            : (resp.status === 403 ? 'access_denied' : (resp.status === 429 ? 'rate_limited' : 'server_error'));
-          const baseErrMsg = (EWB_STATUS_META_WEB[errStatus] && EWB_STATUS_META_WEB[errStatus].message) || 'E-Way Bill server error';
-          targetRow.api_field_values = {};
-          recordEwbRowFailedAttemptWeb(targetRow, rawEwb, prevAttempts + 1, errStatus, baseErrMsg);
+          if (resp.status === 401) {
+            targetRow.api_field_values = {};
+            targetRow.status = 'session_expired';
+            targetRow.message = 'Login session expired. Please log in again.';
+          } else {
+            const errStatus = resp.status === 403
+              ? 'access_denied'
+              : (resp.status === 429 ? 'rate_limited' : 'server_error');
+            const baseErrMsg = (EWB_STATUS_META_WEB[errStatus] && EWB_STATUS_META_WEB[errStatus].message) || 'E-Way Bill server error';
+            targetRow.api_field_values = {};
+            recordEwbRowFailedAttemptWeb(targetRow, rawEwb, prevAttempts + 1, errStatus, baseErrMsg);
+          }
         } else {
           const respMeta = payload.ewaybill_enrichment || {};
           const respItems = Array.isArray(respMeta.ewaybill_items) ? respMeta.ewaybill_items : [];
@@ -13191,13 +13214,9 @@
       _ewbLookupInFlightWeb = true;
       renderEwaybillStatusWeb({ status: 'loading', ewaybill_no: rawEwb });
       try {
-        const headers = { 'Content-Type': 'application/json' };
-        if (currentUser && currentUser.token) {
-          headers['Authorization'] = 'Bearer ' + currentUser.token;
-        }
-        const resp = await fetch('/api/ewaybill/lookup', {
+        const resp = await authFetch('/api/ewaybill/lookup', {
           method: 'POST',
-          headers,
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             ewaybill_no: rawEwb,
             current_data: Object.assign({}, activeItem.data || {}),
@@ -16689,21 +16708,7 @@
 
 
 
-        const headers = {};
-
-        if (currentUser.token) {
-
-          headers['Authorization'] = 'Bearer ' + currentUser.token;
-
-        }
-
-
-
-        const res = await fetch('/api/previous-uploads?' + queryParams.toString(), {
-
-          headers: headers
-
-        });
+        const res = await authFetch('/api/previous-uploads?' + queryParams.toString());
 
         if (!res.ok) return;
 
@@ -17263,9 +17268,8 @@
       }
 
       if (!currentUser) {
-
-        currentUser = { id: '26a4e888', name: 'Ruchita Patel', mobile: '9876543210', token: 'bnf_dev' };
-
+        navigateTo('screen1_login');
+        return;
       }
 
 
@@ -17618,9 +17622,9 @@
             saveUserBatches();
 
             // 2. Notify backend to delete from BOTH active_batch AND uploaded_lrs
-            fetch('/api/user-cloud-storage/delete-lr', {
+            authFetch('/api/user-cloud-storage/delete-lr', {
               method: 'POST',
-              headers: headers,
+              headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 lr_identifiers: idList,
                 lr_identifier: removed.saved_filename || removed.filename || removed.id || targetId,
@@ -17635,9 +17639,9 @@
           } else {
             // VERIFIED LR in Step 3 (LR List):
             // Intentionally keep in verifiedBatch (Step 3 LR List intact) and dismiss from uploaded_lrs history ONLY
-            fetch('/api/user-cloud-storage/delete-upload-history', {
+            authFetch('/api/user-cloud-storage/delete-upload-history', {
               method: 'POST',
-              headers: headers,
+              headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 lr_identifiers: idList,
                 lr_identifier: removed.saved_filename || removed.filename || removed.id || targetId,
@@ -18799,17 +18803,11 @@
 
           try {
 
-            const headers = { 'Content-Type': 'application/json' };
-
-            if (currentUser.token) headers['Authorization'] = 'Bearer ' + currentUser.token;
-
-
-
-            const res = await fetch('/api/user-cloud-storage/delete-lr', {
+            const res = await authFetch('/api/user-cloud-storage/delete-lr', {
 
               method: 'POST',
 
-              headers: headers,
+              headers: { 'Content-Type': 'application/json' },
 
               body: JSON.stringify({
 
@@ -18851,11 +18849,11 @@
 
             if (fileTarget) {
 
-              fetch('/api/previous-uploads/delete', {
+              authFetch('/api/previous-uploads/delete', {
 
                 method: 'POST',
 
-                headers: headers,
+                headers: { 'Content-Type': 'application/json' },
 
                 body: JSON.stringify({
 
@@ -19231,15 +19229,11 @@
 
           const headers = { 'Content-Type': 'application/json' };
 
-          if (currentUser.token) headers['Authorization'] = 'Bearer ' + currentUser.token;
-
-
-
-          await fetch('/api/user-cloud-storage/clear-all', {
+          await authFetch('/api/user-cloud-storage/clear-all', {
 
             method: 'POST',
 
-            headers: headers,
+            headers: { 'Content-Type': 'application/json' },
 
             body: JSON.stringify({
 
@@ -19255,11 +19249,11 @@
 
 
 
-          await fetch('/api/previous-uploads/clear-all', {
+          await authFetch('/api/previous-uploads/clear-all', {
 
             method: 'POST',
 
-            headers: headers,
+            headers: { 'Content-Type': 'application/json' },
 
             body: JSON.stringify({
 
@@ -20315,17 +20309,11 @@
 
         const mob = currentUser?.mobile || '';
 
-        const sessionToken = localStorage.getItem('bnf_session_token') || '';
-
-        const headers = {};
-
-        if (sessionToken) headers['Authorization'] = `Bearer ${sessionToken}`;
-
         const url = mob ? `/api/export-audit/history?mobile=${encodeURIComponent(mob)}` : '/api/export-audit/history';
 
 
 
-        const resp = await fetch(url, { headers });
+        const resp = await authFetch(url);
 
         if (!resp.ok) throw new Error('Failed to fetch history');
 
@@ -20827,7 +20815,7 @@
 
         // Non-blocking report to server
 
-        fetch('/api/files/restore-version', {
+        authFetch('/api/files/restore-version', {
 
           method: 'POST',
 
@@ -20961,7 +20949,7 @@
 
       // Report to server
 
-      fetch('/api/files/restore-deleted', {
+      authFetch('/api/files/restore-deleted', {
 
         method: 'POST',
 
@@ -21007,7 +20995,7 @@
 
       try {
 
-        const resp = await fetch('/api/export-audit/cleanup-expired?days=30', { method: 'POST' });
+        const resp = await authFetch('/api/export-audit/cleanup-expired?days=30', { method: 'POST' });
 
         const res = await resp.json();
 
@@ -21346,19 +21334,22 @@
 
         client_source: 'web',
 
-        user_name: currentUser?.name || 'Ruchita Patel',
+        user_name: currentUser?.name || '',
 
-        user_mobile: currentUser?.mobile || '9876543210',
-
-        token: currentUser?.token || null
+        user_mobile: currentUser?.mobile || ''
 
       };
 
 
 
+      if (!currentUser) {
+        navigateTo('screen1_login');
+        return;
+      }
+
       try {
 
-        const resp = await fetch('/api/export-excel-meta', {
+        const resp = await authFetch('/api/export-excel-meta', {
 
           method: 'POST',
 

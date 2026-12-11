@@ -80,6 +80,7 @@ class BatchProcessingController extends ChangeNotifier {
     GeminiBackendService? geminiService,
     Uuid? uuid,
     bool useGeminiBackend = true,
+    bool loadSavedSessionOnInit = true,
   })  : _permissionService = permissionService ?? PermissionService(),
         _imageService = imageService ?? ImageService(),
         _ocrService = ocrService ?? OcrService(),
@@ -92,7 +93,9 @@ class BatchProcessingController extends ChangeNotifier {
     // Automated 30-day snapshot and data retention purge
     FileLifecycleService.instance.purgeLocalSnapshotsOlderThan(days: 30);
     _purgeOldItems();
-    _loadSavedSession();
+    if (loadSavedSessionOnInit) {
+      _loadSavedSession();
+    }
     MasterDataService.instance.fetchMasterDataFromBackend(baseUrl: AppConfigService.instance.baseUrl);
   }
 
@@ -869,6 +872,12 @@ bool _duplicateNoticePending = false;
       final mob = prefs.getString('bnf_user_mobile');
       final name = prefs.getString('bnf_user_name');
       final token = prefs.getString('bnf_user_token') ?? prefs.getString('bnf_session_token');
+      final expiresAt = prefs.getInt('bnf_session_expires_at');
+      final now = DateTime.now().millisecondsSinceEpoch;
+      // Never load private data before LoginScreen validates a token-backed or expired session
+      if ((expiresAt != null && now > expiresAt) || (token != null && token.trim().isNotEmpty)) {
+        return;
+      }
       if (mob != null && mob.trim().isNotEmpty) {
         _activeUserMobile = mob.trim();
         _activeUserName = name ?? _activeUserName;
@@ -1177,6 +1186,7 @@ bool _duplicateNoticePending = false;
       _activeUserMobile = mobile;
       _activeUserName = name ?? (userChanged ? null : _activeUserName);
       _activeSessionToken = sessionToken;
+      AppConfigService.instance.setSessionToken(_activeSessionToken);
       if (!_isDisposed) notifyListeners();
       _switchUserStorageAndHydrate(mobile, previousMobile: previousMobile);
       MasterDataService.instance.fetchMasterDataFromBackend(baseUrl: _geminiService.serverUrl);
@@ -1188,6 +1198,7 @@ bool _duplicateNoticePending = false;
       }
       if (sessionToken != null && _activeSessionToken != sessionToken) {
         _activeSessionToken = sessionToken;
+        AppConfigService.instance.setSessionToken(_activeSessionToken);
         changed = true;
       }
       if (changed && !_isDisposed) notifyListeners();
@@ -1246,9 +1257,7 @@ bool _duplicateNoticePending = false;
     } catch (_) {}
   }
 
-  /// Clears in-memory batch and user session upon logout to prevent any data leak
-  void clearForLogout() {
-    final prevMobile = _activeUserMobile;
+  void _resetInMemorySessionState() {
     _cloudSyncTimer?.cancel();
     _items.clear();
     _deletedItems.clear();
@@ -1259,7 +1268,19 @@ bool _duplicateNoticePending = false;
     _activeUserMobile = null;
     _activeUserName = null;
     _activeSessionToken = null;
+    AppConfigService.instance.setSessionToken(null);
     if (!_isDisposed) notifyListeners();
+  }
+
+  /// Clears ONLY in-memory session/data when session expires, preserving saved LR caches on disk.
+  void clearExpiredSessionMemory() {
+    _resetInMemorySessionState();
+  }
+
+  /// Clears in-memory batch and user session upon logout to prevent any data leak
+  void clearForLogout() {
+    final prevMobile = _activeUserMobile;
+    _resetInMemorySessionState();
     if (prevMobile != null && prevMobile.trim().isNotEmpty) {
       clearUserCachesOnLogout(mobile: prevMobile);
     }

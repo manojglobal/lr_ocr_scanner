@@ -22,6 +22,7 @@ if CURRENT_DIR not in sys.path:
 
 import auth_service
 import main
+from auth_test_helpers import test_session
 from services import easywaybill_service
 
 
@@ -882,6 +883,7 @@ class TestEasyWayBillService(unittest.TestCase):
     # 3. FastAPI Endpoints, Excel Schema & Web Frontend Contract
     # ------------------------------------------------------------------
     def test_extract_handwriting_and_lookup_endpoint(self):
+        auth = self.enterContext(test_session())
         from PIL import Image, ImageDraw
 
         buf = BytesIO()
@@ -951,7 +953,7 @@ class TestEasyWayBillService(unittest.TestCase):
             upload = UploadFile(BytesIO(img_bytes), filename="sample.jpg", headers=Headers({"content-type": "image/jpeg"}))
             res = asyncio.run(
                 main.extract_handwriting(
-                    request=_FakeWebRequest(upload=upload, client_source="web"),
+                    authorization=auth, request=_FakeWebRequest(upload=upload, client_source="web"),
                     file=upload,
                     client_source="web",
                 )

@@ -799,6 +799,23 @@ class AppConfigService extends ChangeNotifier {
     return null;
   }
 
+  String? _sessionToken;
+  String? get sessionToken => _sessionToken;
+
+  /// Updates the active in-memory session token used by authenticated image requests.
+  void setSessionToken(String? token) {
+    final cleaned = token?.trim() ?? '';
+    _sessionToken = cleaned.isNotEmpty ? cleaned : null;
+  }
+
+  /// Returns Authorization header map when a session token is active, or null otherwise.
+  Map<String, String>? buildAuthHeaders([String? explicitToken]) {
+    final raw = (explicitToken ?? _sessionToken ?? '').trim();
+    if (raw.isEmpty) return null;
+    final headerVal = raw.startsWith('Bearer ') ? raw : 'Bearer $raw';
+    return {'Authorization': headerVal};
+  }
+
   /// Resets the cached app version for isolated widget/unit tests.
   @visibleForTesting
   static void resetAppVersionCacheForTesting() {

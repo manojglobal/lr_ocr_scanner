@@ -43,6 +43,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final expiresAt = prefs.getInt('bnf_session_expires_at');
 
     if (mobile == null || mobile.isEmpty || token == null || token.isEmpty) {
+      widget.controller.clearExpiredSessionMemory();
       return;
     }
 
@@ -121,6 +122,7 @@ class _LoginScreenState extends State<LoginScreen> {
     await prefs.remove('bnf_user_mobile');
     await prefs.remove('bnf_user_token');
     await prefs.remove('bnf_session_expires_at');
+    widget.controller.clearExpiredSessionMemory();
   }
 
   @override

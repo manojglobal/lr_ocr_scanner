@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../models/batch_item.dart';
+import '../../services/app_config_service.dart';
 import '../../services/master_data_service.dart';
 import '../../state/batch_controller.dart';
 import '../widgets/billing_image_viewer.dart';
@@ -642,6 +643,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         currentData: rowSnapshot,
         manualFields: rowManualFields,
         ocrFieldValues: preOcrVals,
+        sessionToken: widget.controller.activeSessionToken ?? AppConfigService.instance.sessionToken,
       );
       if (!mounted) return;
       if (idx >= _ewbItems.length) return;
@@ -680,6 +682,10 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
             if (respRowRaw['api_field_values'] is Map)
               ...(respRowRaw['api_field_values'] as Map).map((k, v) => MapEntry(k.toString(), v.toString())),
           };
+        } else if (nextStatus == 'session_expired') {
+          row['api_field_values'] = <String, String>{};
+          row['status'] = 'session_expired';
+          row['message'] = 'Login session expired. Please log in again.';
         } else {
           row['api_field_values'] = <String, String>{};
           _recordEwbRowFailedAttempt(row, rawEwb, prevAttempts + 1, nextStatus, nextMsg);
@@ -1559,7 +1565,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       );
       if (result != null && mounted) {
         if (result['cancelled'] == true) {
-          Navigator.of(context).pop();
+          _applyCancelAndPop();
           return;
         }
         // Synchronize updatedItem from CustomizationDriverScreen back into edit form
@@ -1607,6 +1613,26 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     }
   }
 
+  void _applyCancelAndPop() {
+    if (widget.item.isVerified) {
+      // Restore original verified item to discard any unsaved tab edits without marking cancelled/pending
+      widget.controller.updateItem(widget.item);
+    } else {
+      final rec = Map<String, String>.from(widget.item.record);
+      rec['is_cancelled'] = 'true';
+      rec['pending_verification'] = 'true';
+      widget.controller.updateItem(widget.item.copyWith(record: rec));
+    }
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _handleCancelPressed() async {
+    final shouldCancel = await showCancelVerificationConfirmation(context);
+    if (shouldCancel && mounted) {
+      _applyCancelAndPop();
+    }
+  }
+
   // ignore: unused_element
   void _proceedToDriverDetails() {
     _collectUpdatedItem();
@@ -1632,16 +1658,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         elevation: 0.5,
         leading: IconButton(
           icon: const Icon(Icons.arrow_back, color: brandNavy),
-          onPressed: () async {
-            final shouldCancel = await showCancelVerificationConfirmation(context);
-            if (shouldCancel && context.mounted) {
-              final rec = Map<String, String>.from(widget.item.record);
-              rec['is_cancelled'] = 'true';
-              rec['pending_verification'] = 'true';
-              widget.controller.updateItem(widget.item.copyWith(record: rec));
-              Navigator.of(context).pop();
-            }
-          },
+          onPressed: _handleCancelPressed,
         ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1770,6 +1787,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
                           final fullUrl = pUrl.startsWith('http') ? pUrl : '$server${pUrl.startsWith('/') ? pUrl : '/$pUrl'}';
                           return Image.network(
                             fullUrl,
+                            headers: AppConfigService.instance.buildAuthHeaders(widget.controller.activeSessionToken),
                             fit: BoxFit.cover,
                             errorBuilder: (_, _, _) => Container(
                               color: const Color(0xFFFEE2E2),
@@ -1905,16 +1923,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
                   Expanded(
                     flex: 1,
                     child: OutlinedButton(
-                      onPressed: () async {
-                        final shouldCancel = await showCancelVerificationConfirmation(context);
-                        if (shouldCancel && context.mounted) {
-                          final rec = Map<String, String>.from(widget.item.record);
-                          rec['is_cancelled'] = 'true';
-                          rec['pending_verification'] = 'true';
-                          widget.controller.updateItem(widget.item.copyWith(record: rec));
-                          Navigator.of(context).pop();
-                        }
-                      },
+                      onPressed: _handleCancelPressed,
                       style: OutlinedButton.styleFrom(
                         foregroundColor: const Color(0xFFDC2626),
                         side: const BorderSide(color: Color(0xFFFCA5A5)),

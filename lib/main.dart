@@ -57,7 +57,10 @@ class _OcrToExcelAppState extends State<OcrToExcelApp> with WidgetsBindingObserv
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _controller = BatchProcessingController(useGeminiBackend: true);
+    _controller = BatchProcessingController(
+      useGeminiBackend: true,
+      loadSavedSessionOnInit: false,
+    );
     _controller.checkLostData();
   }
 

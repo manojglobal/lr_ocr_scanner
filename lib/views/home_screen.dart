@@ -2142,6 +2142,8 @@ void _checkDuplicateNotice({bool immediate = false}) {
 
           fullUrl,
 
+          headers: AppConfigService.instance.buildAuthHeaders(widget.controller.activeSessionToken),
+
           width: double.infinity,
 
           height: double.infinity,
@@ -2293,6 +2295,8 @@ void _checkDuplicateNotice({bool immediate = false}) {
         return Image.network(
 
           fullUrl,
+
+          headers: AppConfigService.instance.buildAuthHeaders(widget.controller.activeSessionToken),
 
           width: double.infinity,
 

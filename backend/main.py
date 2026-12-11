@@ -218,15 +218,8 @@ if os.path.isdir(STATIC_DIR):
 if os.path.isdir(SAMPLE_IMAGES_DIR):
     app.mount("/sample_images", StaticFiles(directory=SAMPLE_IMAGES_DIR), name="sample_images")
 
-if os.path.isdir(UPLOAD_LR_DIR):
-    app.mount("/export/upload_LR", StaticFiles(directory=UPLOAD_LR_DIR), name="export_upload_lr")
-    # Route /uploads and /snapshots to UPLOAD_LR_DIR for full backward compatibility
-    app.mount("/uploads", StaticFiles(directory=UPLOAD_LR_DIR), name="uploads")
-    app.mount("/snapshots", StaticFiles(directory=UPLOAD_LR_DIR), name="snapshots")
-elif os.path.isdir(UPLOADS_DIR):
-    app.mount("/uploads", StaticFiles(directory=UPLOADS_DIR), name="uploads")
-    if os.path.isdir(audit_snapshot.SNAPSHOTS_DIR):
-        app.mount("/snapshots", StaticFiles(directory=audit_snapshot.SNAPSHOTS_DIR), name="snapshots")
+# Uploaded LR files, page previews, and snapshots are served via authenticated
+# ownership-checked endpoints below (never mounted as public StaticFiles).
 
 # =========================================================================
 # Standard Logistics Goods Receipt (GR / LR / Bilty) Export Column Schemas
@@ -2335,58 +2328,231 @@ def get_server_config():
     }
 
 
-def _resolve_user_from_request(
+def _extract_token_from_header(authorization: str | None) -> str | None:
+    if not authorization or not isinstance(authorization, str):
+        return None
+    clean = authorization.strip()
+    return clean if clean else None
+
+
+def _require_authenticated_user(
+    request: Request | None = None,
     authorization: str | None = None,
-    user_id: str | None = None,
-    user_mobile: str | None = None,
-    user_name: str | None = None
+    *,
+    require_admin: bool = False,
 ) -> dict[str, str]:
     """
-    Resolves the authenticated user context from session token, user_id, or mobile number.
-    Returns dict with keys: user_id, user_mobile, user_name.
+    Validates active session token from Authorization header and/or bnf_session_token cookie.
+    Enforces strict identity consistency (never silently switches accounts on header/cookie mismatch)
+    and never falls back to frontend-supplied mobile or user_id.
     """
-    resolved_id = str(user_id).strip() if (user_id and isinstance(user_id, str)) else ""
-    resolved_mobile = str(user_mobile).strip() if (user_mobile and isinstance(user_mobile, str)) else ""
-    resolved_name = str(user_name).strip() if (user_name and isinstance(user_name, str)) else ""
-    auth_header = authorization if (authorization and isinstance(authorization, str)) else None
+    header_token = _extract_token_from_header(authorization)
+    cookie_token = None
+    if request is not None and hasattr(request, "cookies") and request.cookies:
+        raw_cookie = request.cookies.get("bnf_session_token")
+        if isinstance(raw_cookie, str) and raw_cookie.strip():
+            cookie_token = raw_cookie.strip()
 
-    # 1. First attempt to resolve via active session token
-    if auth_header:
-        session_user = auth_service.get_session_user(auth_header)
-        if session_user:
-            resolved_id = session_user.get("user_id") or resolved_id
-            resolved_mobile = session_user.get("mobile") or resolved_mobile
-            resolved_name = session_user.get("name") or resolved_name
+    header_user = auth_service.get_session_user(header_token) if header_token else None
+    cookie_user = auth_service.get_session_user(cookie_token) if cookie_token else None
 
-    # 2. If mobile is present, standardize and look up in registered users.json
-    if resolved_mobile:
-        clean_mob = re.sub(r"\D", "", resolved_mobile)
-        if clean_mob.startswith("91") and len(clean_mob) == 12:
-            clean_mob = clean_mob[2:]
-        elif clean_mob.startswith("0") and len(clean_mob) == 11:
-            clean_mob = clean_mob[1:]
-        resolved_mobile = clean_mob
+    # A stale header token (e.g. old token kept in the browser) must not reject a still-valid cookie session.
+    if header_token and not header_user and not cookie_user:
+        raise HTTPException(status_code=401, detail="Unauthorized: Invalid or expired session token.")
 
-        users = auth_service._load_users()
-        if clean_mob in users:
-            u_entry = users[clean_mob]
-            resolved_id = u_entry.get("id") or resolved_id
-            resolved_name = resolved_name or u_entry.get("name") or "Logistics User"
+    if header_user and cookie_user:
+        h_mob = user_cloud_service._clean_mobile(header_user.get("mobile"))
+        c_mob = user_cloud_service._clean_mobile(cookie_user.get("mobile"))
+        h_uid = str(header_user.get("user_id") or "").strip()
+        c_uid = str(cookie_user.get("user_id") or "").strip()
+        if (h_mob and c_mob and h_mob != c_mob) or (h_uid and c_uid and h_uid != c_uid):
+            raise HTTPException(status_code=401, detail="Unauthorized: Session account mismatch.")
 
-    # 3. If only user_id is present, look up by ID in registered users.json
-    elif resolved_id:
-        users = auth_service._load_users()
-        for mob_key, u_entry in users.items():
-            if u_entry.get("id") == resolved_id:
-                resolved_mobile = mob_key
-                resolved_name = resolved_name or u_entry.get("name") or "Logistics User"
-                break
+    user = header_user or cookie_user
+    if not user:
+        raise HTTPException(status_code=401, detail="Unauthorized. Valid login session required.")
+
+    role = str(user.get("role") or "operator").strip().lower()
+    if require_admin and role != "admin":
+        raise HTTPException(status_code=403, detail="Forbidden: Administrator permissions required.")
 
     return {
-        "user_id": resolved_id,
-        "user_mobile": resolved_mobile,
-        "user_name": resolved_name or "Logistics User"
+        "user_id": str(user.get("user_id") or "").strip(),
+        "user_mobile": user_cloud_service._clean_mobile(user.get("mobile")),
+        "user_name": str(user.get("name") or "").strip(),
+        "role": role,
+        "token": str(user.get("token") or "").strip(),
     }
+
+
+def _match_owner_identity(
+    record_user_id: str | None,
+    record_mobile: str | None,
+    actor_user_id: str,
+    actor_mobile: str,
+) -> bool:
+    """user_id primary ownership check; mobile fallback only when record lacks user_id; rejects conflicts."""
+    req_uid = str(actor_user_id or "").strip()
+    rec_uid = str(record_user_id or "").strip()
+    req_mob = user_cloud_service._clean_mobile(actor_mobile)
+    rec_mob = user_cloud_service._clean_mobile(record_mobile)
+
+    if req_uid and rec_uid and req_uid != rec_uid:
+        return False
+    if req_mob and rec_mob and req_mob != rec_mob:
+        return False
+    if rec_uid:
+        return bool(req_uid and req_uid == rec_uid)
+    if rec_mob:
+        return bool(req_mob and req_mob == rec_mob)
+    return False
+
+
+def _lifecycle_entry_matches_filename(entry: dict[str, Any], target: str) -> bool:
+    cm = entry.get("custom_meta") or {}
+    candidates = [entry.get("file_name"), cm.get("saved_filename"), cm.get("preview_url")]
+    candidates.extend(cm.get("preview_pages") or [])
+    for cand in candidates:
+        if cand and os.path.basename(str(cand)) == target:
+            return True
+    upload_prefix = str(cm.get("upload_id") or entry.get("file_id") or "").strip()
+    if upload_prefix and target.startswith(upload_prefix) and ("_preview" in target or "_page_" in target):
+        return True
+    return False
+
+
+def _is_uploaded_file_owned_by_user(safe_name: str, user_mobile: str, user_id: str) -> bool:
+    """Verifies uploaded LR document or preview ownership via server-side records only."""
+    target = os.path.basename(str(safe_name or "")).strip()
+    if not target or (not user_id and not user_mobile):
+        return False
+
+    # 1. File lifecycle metadata registry is authoritative if an entry exists for this filename
+    try:
+        all_entries = file_lifecycle_service.get_all_metadata(include_deleted=True, limit=5000)
+        matching_entries = [e for e in all_entries if _lifecycle_entry_matches_filename(e, target)]
+        if matching_entries:
+            return any(
+                file_lifecycle_service.is_entry_owned_by(e, user_mobile=user_mobile, user_id=user_id)
+                for e in matching_entries
+            )
+    except Exception:
+        pass
+
+    # 2. User cloud DB active_batch & uploaded_lrs (excluding conflicting user_id)
+    if user_mobile:
+        try:
+            cloud_data = user_cloud_service.get_user_cloud_data(mobile=user_mobile, user_id=user_id)
+            if _match_owner_identity(cloud_data.get("user_id"), cloud_data.get("user_mobile"), user_id, user_mobile):
+                for section in ("active_batch", "uploaded_lrs"):
+                    for item in cloud_data.get(section, []) or []:
+                        if not isinstance(item, dict):
+                            continue
+                        candidates = [
+                            item.get("saved_filename"),
+                            item.get("preview_url"),
+                            item.get("file_url"),
+                        ]
+                        candidates.extend(item.get("preview_pages") or [])
+                        for cand in candidates:
+                            if cand and os.path.basename(str(cand)) == target:
+                                return True
+                        item_uid = str(item.get("upload_id") or item.get("id") or "").strip()
+                        if item_uid and target.startswith(item_uid) and ("_preview" in target or "_page_" in target):
+                            return True
+        except Exception:
+            pass
+
+    # 3. Export audit history documents (for previously exported user LRs)
+    try:
+        logs = audit_snapshot.get_user_audit_history(user_mobile=user_mobile, user_id=user_id, limit=500)
+        for log_item in logs:
+            for doc in log_item.get("documents", []) or []:
+                if not isinstance(doc, dict):
+                    continue
+                candidates = [
+                    doc.get("lr_document_filename"),
+                    doc.get("saved_filename"),
+                    doc.get("preview_url"),
+                    doc.get("file_url"),
+                ]
+                candidates.extend(doc.get("preview_pages") or [])
+                for cand in candidates:
+                    if cand and os.path.basename(str(cand)) == target:
+                        return True
+    except Exception:
+        pass
+
+    return False
+
+
+def _sanitize_doc_file_refs_for_user(docs: list[Any], user_mobile: str, user_id: str) -> None:
+    """Strips unowned or spoofed server file references from frontend-submitted document payloads."""
+    for doc in docs:
+        if not isinstance(doc, dict):
+            continue
+        for key in ("saved_filename", "file_url", "preview_url", "lr_document_filename"):
+            val = doc.get(key)
+            if val and isinstance(val, str):
+                bname = os.path.basename(val.strip())
+                if bname and not _is_uploaded_file_owned_by_user(bname, user_mobile, user_id):
+                    doc.pop(key, None)
+        pages = doc.get("preview_pages")
+        if isinstance(pages, list):
+            doc["preview_pages"] = [
+                p for p in pages
+                if isinstance(p, str) and p.strip()
+                and _is_uploaded_file_owned_by_user(os.path.basename(p.strip()), user_mobile, user_id)
+            ]
+
+
+def _serve_protected_uploaded_file(
+    file_path: str,
+    request: Request,
+    authorization: str | None = None,
+) -> FileResponse:
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    raw_rel = str(file_path or "").replace("\\", "/").strip("/")
+    if not raw_rel or ".." in raw_rel.split("/") or "/" in raw_rel:
+        raise HTTPException(status_code=403, detail="Access denied.")
+    safe_name = os.path.basename(raw_rel)
+    if not _is_uploaded_file_owned_by_user(safe_name, actor["user_mobile"], actor["user_id"]):
+        raise HTTPException(status_code=403, detail="Access denied. File does not belong to your account.")
+
+    candidate_dirs = [UPLOAD_LR_DIR, UPLOADS_DIR, audit_snapshot.SNAPSHOTS_DIR]
+    resolved_path = None
+    for base_dir in candidate_dirs:
+        if not os.path.isdir(base_dir):
+            continue
+        candidate = os.path.realpath(os.path.join(base_dir, safe_name))
+        if candidate.startswith(os.path.realpath(base_dir) + os.sep) and os.path.isfile(candidate):
+            resolved_path = candidate
+            break
+    if not resolved_path:
+        raise HTTPException(status_code=404, detail="File not found.")
+
+    ext = os.path.splitext(resolved_path)[1].lower()
+    media_type = "application/octet-stream"
+    if ext in (".jpg", ".jpeg"):
+        media_type = "image/jpeg"
+    elif ext == ".png":
+        media_type = "image/png"
+    elif ext == ".webp":
+        media_type = "image/webp"
+    elif ext == ".pdf":
+        media_type = "application/pdf"
+    return FileResponse(resolved_path, media_type=media_type)
+
+
+@app.get("/export/upload_LR/{file_path:path}")
+@app.get("/uploads/{file_path:path}")
+@app.get("/snapshots/{file_path:path}")
+async def get_protected_uploaded_file(
+    file_path: str,
+    request: Request,
+    authorization: str | None = Header(default=None),
+):
+    return _serve_protected_uploaded_file(file_path, request, authorization)
 
 
 
@@ -2939,11 +3105,16 @@ def canonicalize_extracted_data(data_dict: dict, web_mode: bool = False) -> dict
 
 # --- Helper: Assemble Multi-Page PDF API ---
 @app.post("/api/assemble-pdf")
-async def api_assemble_pdf(files: list[UploadFile] = File(...)):
+async def api_assemble_pdf(
+    request: Request = None,
+    files: list[UploadFile] = File(...),
+    authorization: str | None = Header(default=None),
+):
     """
     Assembles multiple uploaded images into a single multi-page PDF document.
     Enforces maximum 15 pages validation.
     """
+    _require_authenticated_user(request=request, authorization=authorization)
     if not files:
         raise HTTPException(status_code=400, detail="No files provided for PDF assembly.")
     if len(files) > 15:
@@ -3513,7 +3684,7 @@ def _persist_extracted_document_sync(
             file_type="bilty_image" if mime_type != "application/pdf" else "bilty_pdf",
             file_bytes=bytes_to_save,
             file_id=upload_id,
-            user_name=actor.get("user_name") or "Logistics User",
+            user_name=actor.get("user_name") or "",
             user_mobile=actor.get("user_mobile") or "",
             user_id=actor.get("user_id") or None,
             custom_meta={
@@ -3523,9 +3694,11 @@ def _persist_extracted_document_sync(
                 "saved_filename": snapshot_lr_filename,
                 "original_filename": primary_filename,
                 "snapshot_path": snapshot_lr_path,
+                "preview_url": preview_saved_url or f"/snapshots/{snapshot_lr_filename}",
+                "preview_pages": preview_pages_urls,
                 "user_id": actor.get("user_id") or "",
                 "user_mobile": actor.get("user_mobile") or "",
-                "created_by": actor.get("user_name") or "Logistics User",
+                "created_by": actor.get("user_name") or "",
                 "ewaybill_enrichment": ewaybill_enrichment,
             },
             initial_data=data_dict,
@@ -3570,9 +3743,9 @@ def _persist_extracted_document_sync(
     )
 
     try:
-        user_mob = actor.get("user_mobile") or user_mobile or ""
-        user_uid = actor.get("user_id") or user_id or ""
-        user_dname = actor.get("user_name") or user_name or "Logistics User"
+        user_mob = actor.get("user_mobile") or ""
+        user_uid = actor.get("user_id") or ""
+        user_dname = actor.get("user_name") or ""
         if user_mob:
             user_cloud_service.record_uploaded_lr(
                 mobile=user_mob,
@@ -3638,11 +3811,9 @@ async def extract_handwriting(
     client_source: str | None = Form(default=None),
     authorization: str | None = Header(default=None),
 ):
-    actor = _resolve_user_from_request(
+    actor = _require_authenticated_user(
+        request=request,
         authorization=authorization,
-        user_id=user_id,
-        user_mobile=user_mobile,
-        user_name=user_name
     )
 
     is_web = str(client_source or "").strip().lower() == "web"
@@ -4678,10 +4849,15 @@ def _build_workbook_for_docs(
 
 # --- ROUTE 5: Stylized Excel Generator (openpyxl) ---
 @app.post("/generate-excel")
-async def generate_excel(req: ExcelExportRequest):
+async def generate_excel(
+    req: ExcelExportRequest,
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
     """
     Generates a single, consolidated .xlsx workbook.
     """
+    actor = _require_authenticated_user(request=request, authorization=authorization)
     docs = req.documents
     if not docs:
         if req.data:
@@ -4696,7 +4872,7 @@ async def generate_excel(req: ExcelExportRequest):
         else:
             raise HTTPException(status_code=400, detail="No document data provided for Excel export")
 
-    user_name = req.user_name or "Logistics User"
+    user_name = actor["user_name"]
     is_web = str(getattr(req, "client_source", "") or "").strip().lower() == "web"
     wb, file_bytes, filename, export_id = await asyncio.to_thread(
         _build_workbook_for_docs,
@@ -4720,17 +4896,14 @@ class EwayBillLookupRequest(BaseModel):
 @app.post("/api/ewaybill/lookup")
 async def lookup_ewaybill_details(
     req: EwayBillLookupRequest,
-    request: Request,
+    request: Request = None,
     authorization: str | None = Header(default=None),
 ):
     """
     Controlled authenticated refresh endpoint for Easy Way Bill lookup when a user
     manually updates the E-Way Bill number and explicitly clicks Refresh.
     """
-    token = authorization or (request.cookies.get("bnf_session_token") if hasattr(request, "cookies") else None)
-    session_user = auth_service.get_session_user(token)
-    if not session_user:
-        raise HTTPException(status_code=401, detail="Unauthorized. Valid session required for E-Way Bill lookup.")
+    _require_authenticated_user(request=request, authorization=authorization)
 
     is_web = str(req.client_source or "").strip().lower() == "web"
     manual_set = {str(k).strip() for k in (req.manual_fields or []) if str(k).strip()}
@@ -4832,22 +5005,25 @@ async def api_verify_otp(req: VerifyOtpRequest, response: Response, request: Req
 
 @app.get("/api/auth/me")
 async def api_get_me(request: Request, authorization: str | None = Header(default=None)):
-    token = authorization or request.cookies.get("bnf_session_token")
-    user = auth_service.get_session_user(token)
-    if not user:
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    session_user = auth_service.get_session_user(actor["token"]) or {}
+    safe_user = {k: v for k, v in session_user.items() if k != "token"}
+    if "id" not in safe_user and safe_user.get("user_id"):
+        safe_user["id"] = safe_user["user_id"]
     return {
         "authenticated": True,
-        "user": user,
-        "expires_at": user.get("expires_at_epoch"),
-        "remaining_seconds": user.get("remaining_seconds")
+        "user": safe_user,
+        "expires_at": session_user.get("expires_at_epoch"),
+        "remaining_seconds": session_user.get("remaining_seconds"),
     }
 
 
 @app.post("/api/auth/logout")
 async def api_logout(response: Response, request: Request, authorization: str | None = Header(default=None)):
-    token = authorization or request.cookies.get("bnf_session_token")
-    auth_service.logout_session(token)
+    header_tok = _extract_token_from_header(authorization)
+    cookie_tok = request.cookies.get("bnf_session_token") if hasattr(request, "cookies") else None
+    for tok in {t for t in (header_tok, cookie_tok) if t}:
+        auth_service.logout_session(tok)
     response.delete_cookie(key="bnf_session_token")
     return {"success": True, "message": "Logged out successfully"}
 
@@ -5416,12 +5592,20 @@ def _save_driver_master(record: dict[str, str]):
 _load_driver_master()
 
 @app.get("/api/master/manifest")
-async def api_get_master_manifest():
+async def api_get_master_manifest(
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    _require_authenticated_user(request=request, authorization=authorization)
     data = _load_manifest_data()
     return {"success": True, "customers": list(data.keys()), "mapping": data}
 
 @app.get("/api/master/parties")
-async def api_get_master_parties():
+async def api_get_master_parties(
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    _require_authenticated_user(request=request, authorization=authorization)
     parties, gst_map = _load_manifest_parties()
     return {"success": True, "parties": parties, "gst_map": gst_map}
 
@@ -5448,7 +5632,12 @@ async def api_get_master_goods_alias():
     return await api_get_master_goods()
 
 @app.get("/api/master/driver")
-async def api_get_master_driver(vehicle_no: str = Query(default="")):
+async def api_get_master_driver(
+    vehicle_no: str = Query(default=""),
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    _require_authenticated_user(request=request, authorization=authorization)
     registry = _load_driver_master()
     v_clean = "".join(c for c in vehicle_no.upper() if c.isalnum())
     match = None
@@ -5461,7 +5650,12 @@ async def api_get_master_driver(vehicle_no: str = Query(default="")):
     return {"success": False, "driver": None}
 
 @app.post("/api/master/register-driver")
-async def api_register_master_driver(record: dict[str, Any]):
+async def api_register_master_driver(
+    record: dict[str, Any],
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    _require_authenticated_user(request=request, authorization=authorization)
     v_no = str(record.get("vehicle_no") or record.get("Vehicle No *") or "").strip()
     if v_no:
         reg_item = {
@@ -5494,6 +5688,7 @@ class ExportMetaRequest(BaseModel):
 
 # In-memory ephemeral cache for clean user-facing Excel bytes (avoids saving user files to disk)
 _USER_EXCEL_BYTES_CACHE: dict[str, bytes] = {}
+_USER_EXCEL_OWNER_CACHE: dict[str, dict[str, str]] = {}
 _USER_EXCEL_CACHE_LOCK = threading.RLock()
 
 def _build_dual_workbooks_sync(
@@ -5539,6 +5734,7 @@ def _persist_export_outputs_sync(
     active_token: str | None,
     format_type: str,
     exported_at: str,
+    user_id: str | None = None,
 ) -> dict[str, Any]:
     """Saves snapshot Excel, updates lifecycle registry in one atomic write, and logs audit + cloud DB."""
     user_filename, _, audit_filename, backend_audit_path = audit_snapshot.save_dual_exports(
@@ -5570,6 +5766,7 @@ def _persist_export_outputs_sync(
         audit_bytes=audit_bytes,
         user_name=user_name,
         user_mobile=user_mobile,
+        user_id=user_id,
         format_type=format_type,
         exported_at=exported_at,
         doc_refs=doc_refs,
@@ -5580,6 +5777,7 @@ def _persist_export_outputs_sync(
         filename=user_filename,
         user_name=user_name,
         user_mobile=user_mobile,
+        user_id=user_id,
         documents=plain_docs,
         file_bytes=audit_bytes,
         audit_filename=audit_filename,
@@ -5605,7 +5803,7 @@ def _persist_export_outputs_sync(
                     "generated_by": user_name,
                     "documents": plain_docs,
                 },
-                user_id=active_token,
+                user_id=user_id,
                 user_name=user_name,
             )
     except Exception as cloud_ex:
@@ -5620,19 +5818,20 @@ def _persist_export_outputs_sync(
 
 
 @app.post("/api/export-excel-meta")
-async def api_export_excel_meta(req: ExportMetaRequest):
+async def api_export_excel_meta(
+    req: ExportMetaRequest,
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    actor = _require_authenticated_user(request=request, authorization=authorization)
     docs = req.documents
     if not docs:
         raise HTTPException(status_code=400, detail="No document data provided for export")
 
-    user_name = req.user_name or "Logistics User"
-    user_mobile = req.user_mobile or ""
-    active_token = req.session_token or req.token
-    if active_token:
-        session_user = auth_service.get_session_user(active_token)
-        if session_user:
-            user_name = session_user.get("name", user_name)
-            user_mobile = session_user.get("mobile", user_mobile)
+    user_name = actor["user_name"]
+    user_mobile = actor["user_mobile"]
+    user_id = actor["user_id"]
+    active_token = actor["token"]
 
     now = datetime.now()
     export_date = now.strftime("%d-%b-%Y")
@@ -5649,14 +5848,21 @@ async def api_export_excel_meta(req: ExportMetaRequest):
 
     user_filename, audit_filename = audit_snapshot.generate_export_filenames(now)
 
+    owner_meta = {"user_id": user_id, "user_mobile": user_mobile}
+    alias_name = f"USER_EXPORT_GR_Import_BNF_EXP_{export_id}_{len(docs)}LRs.xlsx"
     with _USER_EXCEL_CACHE_LOCK:
         _USER_EXCEL_BYTES_CACHE[user_filename] = user_bytes
         _USER_EXCEL_BYTES_CACHE[audit_filename] = audit_bytes
         _USER_EXCEL_BYTES_CACHE[export_id] = user_bytes
-        _USER_EXCEL_BYTES_CACHE[f"USER_EXPORT_GR_Import_BNF_EXP_{export_id}_{len(docs)}LRs.xlsx"] = user_bytes
+        _USER_EXCEL_BYTES_CACHE[alias_name] = user_bytes
+        _USER_EXCEL_OWNER_CACHE[user_filename] = owner_meta
+        _USER_EXCEL_OWNER_CACHE[audit_filename] = owner_meta
+        _USER_EXCEL_OWNER_CACHE[export_id] = owner_meta
+        _USER_EXCEL_OWNER_CACHE[alias_name] = owner_meta
         while len(_USER_EXCEL_BYTES_CACHE) > 50:
             first_k = next(iter(_USER_EXCEL_BYTES_CACHE))
             _USER_EXCEL_BYTES_CACHE.pop(first_k, None)
+            _USER_EXCEL_OWNER_CACHE.pop(first_k, None)
 
     persist_res = await asyncio.to_thread(
         _persist_export_outputs_sync,
@@ -5671,6 +5877,7 @@ async def api_export_excel_meta(req: ExportMetaRequest):
         active_token=active_token,
         format_type=fmt_type,
         exported_at=exported_at,
+        user_id=user_id,
     )
     user_filename = persist_res["user_filename"]
     audit_filename = persist_res["audit_filename"]
@@ -5712,7 +5919,10 @@ def _record_device_download_safe(file_name: str, actor_name: str) -> None:
         pass
 
 
-def _load_fallback_download_bytes_sync(safe_name: str) -> bytes | None:
+def _load_fallback_download_bytes_sync(
+    safe_name: str,
+    owner_meta: dict[str, str] | None = None,
+) -> bytes | None:
     """
     Loads legacy clean workbook bytes from disk or reconstructs a clean report
     from snapshots_excel off the asyncio event loop.
@@ -5760,6 +5970,8 @@ def _load_fallback_download_bytes_sync(safe_name: str) -> bytes | None:
             clean_bytes = ensure_excel_date_number_formats(buf.getvalue())
             with _USER_EXCEL_CACHE_LOCK:
                 _USER_EXCEL_BYTES_CACHE[safe_name] = clean_bytes
+                if owner_meta is not None:
+                    _USER_EXCEL_OWNER_CACHE[safe_name] = owner_meta
             return clean_bytes
         except Exception as e_stream:
             print(f"[Export Download Stream Error] {e_stream}")
@@ -5774,27 +5986,102 @@ def _load_fallback_download_bytes_sync(safe_name: str) -> bytes | None:
     return None
 
 
+def _is_excel_owned_by_user(safe_name: str, user_mobile: str, user_id: str) -> bool:
+    """Verifies Excel ownership via owner cache, export_audit_log, lifecycle registry, or cloud DB."""
+    if not safe_name or (not user_id and not user_mobile):
+        return False
+
+    # 1. In-memory owner cache
+    with _USER_EXCEL_CACHE_LOCK:
+        owner = _USER_EXCEL_OWNER_CACHE.get(safe_name)
+        if not owner:
+            exp_match = re.search(r"EXP_[0-9]+_[a-f0-9]+", safe_name)
+            if exp_match:
+                owner = _USER_EXCEL_OWNER_CACHE.get(exp_match.group(0))
+        if owner:
+            return _match_owner_identity(owner.get("user_id"), owner.get("user_mobile"), user_id, user_mobile)
+
+    # 2. Export audit log (user_id primary -> mobile fallback)
+    if audit_snapshot.is_export_owned_by(safe_name, user_mobile=user_mobile, user_id=user_id):
+        return True
+    if safe_name.startswith("Audit_LR_Report_"):
+        mapped_user = safe_name[len("Audit_"):]
+        if audit_snapshot.is_export_owned_by(mapped_user, user_mobile=user_mobile, user_id=user_id):
+            return True
+
+    # 3. File lifecycle registry (user_id primary -> mobile fallback)
+    try:
+        entries = file_lifecycle_service.get_all_metadata(
+            include_deleted=False,
+            limit=5000,
+            user_mobile=user_mobile,
+            user_id=user_id,
+        )
+        tgt_low = safe_name.lower()
+        for entry in entries:
+            if entry.get("file_type") not in ("excel", "excel_audit"):
+                continue
+            cm = entry.get("custom_meta") or {}
+            for cand in (
+                entry.get("file_name"),
+                cm.get("user_export_filename"),
+                cm.get("audit_copy"),
+                cm.get("original_filename"),
+            ):
+                if cand and os.path.basename(str(cand)).lower() == tgt_low:
+                    return True
+    except Exception:
+        pass
+
+    # 4. Cloud DB generated_excels (verify non-conflicting user_id)
+    if user_mobile:
+        try:
+            cloud_data = user_cloud_service.get_user_cloud_data(mobile=user_mobile, user_id=user_id)
+            if _match_owner_identity(cloud_data.get("user_id"), cloud_data.get("user_mobile"), user_id, user_mobile):
+                tgt_low = safe_name.lower()
+                for ex in cloud_data.get("generated_excels", []) or []:
+                    if not isinstance(ex, dict):
+                        continue
+                    for cand in (ex.get("filename"), ex.get("user_export_filename"), ex.get("audit_filename")):
+                        if cand and os.path.basename(str(cand)).lower() == tgt_low:
+                            return True
+                    eid = str(ex.get("export_id") or "").strip()
+                    if eid and eid in safe_name:
+                        return True
+        except Exception:
+            pass
+
+    return False
+
+
 @app.get("/api/download-export/{filename}")
 async def download_exported_file(
     filename: str,
+    request: Request = None,
     user_name: str | None = None,
     authorization: str | None = Header(default=None),
     background_tasks: BackgroundTasks = None,
 ):
+    actor = _require_authenticated_user(request=request, authorization=authorization)
     safe_name = os.path.basename(filename)
-    actor_name = user_name or "Logistics User"
-    if authorization:
-        session_user = auth_service.get_session_user(authorization)
-        if session_user:
-            actor_name = session_user.get("name") or actor_name
+    if not _is_excel_owned_by_user(safe_name, actor["user_mobile"], actor["user_id"]):
+        raise HTTPException(status_code=403, detail="Access denied. Export file does not belong to your account.")
+    actor_name = actor["user_name"]
 
-    # 1. Primary path: Stream cached clean in-memory user bytes immediately (already number-format patched)
+    # 1. Primary path: Stream cached clean in-memory user bytes only if cache owner matches atomically
+    clean_bytes = None
     with _USER_EXCEL_CACHE_LOCK:
-        clean_bytes = _USER_EXCEL_BYTES_CACHE.get(safe_name)
-        if not clean_bytes:
+        cache_key = None
+        if safe_name in _USER_EXCEL_BYTES_CACHE:
+            cache_key = safe_name
+        else:
             exp_match = re.search(r'EXP_[0-9]+_[a-f0-9]+', safe_name)
             if exp_match and exp_match.group(0) in _USER_EXCEL_BYTES_CACHE:
-                clean_bytes = _USER_EXCEL_BYTES_CACHE[exp_match.group(0)]
+                cache_key = exp_match.group(0)
+        if cache_key:
+            owner = _USER_EXCEL_OWNER_CACHE.get(cache_key)
+            if owner and _match_owner_identity(owner.get("user_id"), owner.get("user_mobile"), actor["user_id"], actor["user_mobile"]):
+                clean_bytes = _USER_EXCEL_BYTES_CACHE.get(cache_key)
 
     if clean_bytes:
         if background_tasks is not None:
@@ -5815,7 +6102,11 @@ async def download_exported_file(
         )
 
     # 2 & 3. Fallback disk read / snapshot reconstruction executed off the event loop
-    fallback_bytes = await asyncio.to_thread(_load_fallback_download_bytes_sync, safe_name)
+    fallback_bytes = await asyncio.to_thread(
+        _load_fallback_download_bytes_sync,
+        safe_name,
+        {"user_id": actor["user_id"], "user_mobile": actor["user_mobile"]},
+    )
     if fallback_bytes is not None:
         if background_tasks is not None:
             background_tasks.add_task(_record_device_download_safe, safe_name, actor_name)
@@ -5838,9 +6129,16 @@ async def download_exported_file(
 
 
 @app.get("/api/download-audit-export/{filename}")
-async def download_audit_exported_file(filename: str):
+async def download_audit_exported_file(
+    filename: str,
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
     """Allows authorized inspection or download of the backend audit copy."""
+    actor = _require_authenticated_user(request=request, authorization=authorization)
     safe_name = os.path.basename(filename)
+    if not _is_excel_owned_by_user(safe_name, actor["user_mobile"], actor["user_id"]):
+        raise HTTPException(status_code=403, detail="Access denied. Audit export does not belong to your account.")
     file_path = audit_snapshot.resolve_file_path(safe_name)
     if not file_path:
         if safe_name.startswith("LR_Report_"):
@@ -5871,26 +6169,21 @@ async def get_audit_snapshot_image(export_id: str):
 
 @app.get("/api/export-audit/history")
 async def get_export_audit_history(
+    request: Request = None,
     mobile: str | None = Query(default=None),
     authorization: str | None = Header(default=None)
 ):
-    target_mobile = mobile
-    if not target_mobile and authorization:
-        session_user = auth_service.get_session_user(authorization)
-        if session_user:
-            target_mobile = session_user.get("mobile")
-
-    if not target_mobile:
-        # Strictly enforce user data isolation: unauthenticated requests must never access any user's history
-        return {
-            "success": True,
-            "count": 0,
-            "history": [],
-            "user_mobile": ""
-        }
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    target_mobile = actor["user_mobile"]
+    target_uid = actor["user_id"]
 
     # Automatically prune any Excel exports whose physical files were deleted from the backend disk
-    valid_excels = user_cloud_service.prune_user_deleted_excels(target_mobile)
+    cloud_data = user_cloud_service.get_user_cloud_data(mobile=target_mobile, user_id=target_uid)
+    valid_excels = (
+        user_cloud_service.prune_user_deleted_excels(target_mobile)
+        if _match_owner_identity(cloud_data.get("user_id"), cloud_data.get("user_mobile"), target_uid, target_mobile)
+        else []
+    )
     if isinstance(valid_excels, list) and len(valid_excels) > 0:
         return {
             "success": True,
@@ -5899,11 +6192,11 @@ async def get_export_audit_history(
             "user_mobile": target_mobile
         }
 
-    logs = audit_snapshot.get_user_audit_history(user_mobile=target_mobile, limit=100)
+    logs = audit_snapshot.get_user_audit_history(user_mobile=target_mobile, user_id=target_uid, limit=100)
     if logs and target_mobile:
         for l in logs:
             try:
-                user_cloud_service.record_generated_excel(target_mobile, l)
+                user_cloud_service.record_generated_excel(target_mobile, l, user_id=target_uid, user_name=actor["user_name"])
             except Exception:
                 pass
     return {
@@ -5919,32 +6212,34 @@ async def get_export_audit_history(
 async def api_delete_export_audit(
     target: str | None = None,
     export_id: str | None = Query(default=None),
-    filename: str | None = Query(default=None)
+    filename: str | None = Query(default=None),
+    request: Request = None,
+    authorization: str | None = Header(default=None),
 ):
+    actor = _require_authenticated_user(request=request, authorization=authorization)
     key = target or export_id or filename
     if not key:
         raise HTTPException(status_code=400, detail="Missing export identifier or filename")
-    deleted = audit_snapshot.delete_export_audit(key)
+    if not audit_snapshot.is_export_owned_by(key, user_mobile=actor["user_mobile"], user_id=actor["user_id"]):
+        raise HTTPException(status_code=403, detail="Access denied. Export record does not belong to your account.")
+    deleted = audit_snapshot.delete_export_audit(key, user_mobile=actor["user_mobile"], user_id=actor["user_id"])
     return {"success": True, "deleted": deleted, "target": key}
 
 
 @app.get("/api/export-audit/download-all")
 async def download_all_user_exports(
+    request: Request = None,
     mobile: str | None = Query(default=None),
     client_source: str | None = Query(default=None),
     authorization: str | None = Header(default=None)
 ):
-    """Consolidates all of a user's exported LR records into a single 49-column Excel file."""
-    target_mobile = mobile
-    if authorization:
-        session_user = auth_service.get_session_user(authorization)
-        if session_user and not target_mobile:
-            target_mobile = session_user.get("mobile")
-
-    logs = audit_snapshot.get_user_audit_history(user_mobile=target_mobile, limit=500) if target_mobile else []
-    if not logs:
-        # Fallback to all export logs if user-specific logs are empty or mobile not provided
-        logs = audit_snapshot.get_user_audit_history(limit=500)
+    """Consolidates all of the authenticated user's exported LR records into a single 58-column Excel file."""
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    logs = audit_snapshot.get_user_audit_history(
+        user_mobile=actor["user_mobile"],
+        user_id=actor["user_id"],
+        limit=500,
+    )
 
     if not logs:
         raise HTTPException(status_code=404, detail="No exported LR data found in export history.")
@@ -5971,7 +6266,7 @@ async def download_all_user_exports(
     if not all_docs:
         raise HTTPException(status_code=404, detail="No consignment records found in export history.")
 
-    user_label = target_mobile or "Consolidated"
+    user_label = actor["user_mobile"] or "Consolidated"
     is_web = str(client_source or "").strip().lower() == "web"
     wb, file_bytes, filename, export_id = _build_workbook_for_docs(all_docs, "gr_bnf_49", user_name=user_label, include_audit_meta=False, web_mode=is_web)
     export_filename = f"All_Exported_LRs_{user_label}_{export_id}.xlsx"
@@ -5994,6 +6289,7 @@ async def download_all_user_exports(
 # =========================================================================
 @app.get("/api/previous-uploads")
 async def get_previous_uploads(
+    request: Request = None,
     user_id: str | None = Query(default=None),
     user_mobile: str | None = Query(default=None),
     authorization: str | None = Header(default=None),
@@ -6006,18 +6302,10 @@ async def get_previous_uploads(
     Excludes any dummy test stubs, deleted items, or files belonging to other users.
     When only_pending=True (default), excludes already exported/completed LR documents.
     """
+    actor = _require_authenticated_user(request=request, authorization=authorization)
     try:
-        actor = _resolve_user_from_request(
-            authorization=authorization,
-            user_id=user_id,
-            user_mobile=user_mobile
-        )
-        req_user_id = actor.get("user_id") or ""
-        req_mobile = actor.get("user_mobile") or ""
-
-        # Strictly require valid user context to prevent any cross-user leakage
-        if not req_user_id and not req_mobile:
-            return {"success": True, "total": 0, "uploads": []}
+        req_user_id = actor["user_id"]
+        req_mobile = actor["user_mobile"]
 
         clean_req_mob = user_cloud_service._clean_mobile(req_mobile)
         items_map = {}
@@ -6025,23 +6313,29 @@ async def get_previous_uploads(
 
         # 1. Check user's dedicated cloud JSON DB first for user isolation and cross-device sync
         if clean_req_mob:
-            cloud_data = user_cloud_service.get_user_cloud_data(clean_req_mob)
-            dismissed_set = set(str(d).strip().lower() for d in cloud_data.get("dismissed_uploads", []))
-            cloud_uploads = cloud_data.get("uploaded_lrs")
-            if isinstance(cloud_uploads, list):
-                for u in cloud_uploads:
-                    if not isinstance(u, dict):
-                        continue
-                    if any(str(u.get(k) or "").strip().lower() in dismissed_set for k in ("id", "saved_filename", "filename", "file_name", "file_id", "lrNo")):
-                        continue
-                    if u.get("error_code") == "INVALID_LR" or str(u.get("status", "")).lower() == "failed" or u.get("is_valid_lr") is False:
-                        continue
-                    key = str(u.get("saved_filename") or u.get("filename") or u.get("id") or "").strip().lower()
-                    if key:
-                        items_map[key] = dict(u)
+            cloud_data = user_cloud_service.get_user_cloud_data(clean_req_mob, user_id=req_user_id)
+            if _match_owner_identity(cloud_data.get("user_id"), cloud_data.get("user_mobile"), req_user_id, clean_req_mob):
+                dismissed_set = set(str(d).strip().lower() for d in cloud_data.get("dismissed_uploads", []))
+                cloud_uploads = cloud_data.get("uploaded_lrs")
+                if isinstance(cloud_uploads, list):
+                    for u in cloud_uploads:
+                        if not isinstance(u, dict):
+                            continue
+                        if any(str(u.get(k) or "").strip().lower() in dismissed_set for k in ("id", "saved_filename", "filename", "file_name", "file_id", "lrNo")):
+                            continue
+                        if u.get("error_code") == "INVALID_LR" or str(u.get("status", "")).lower() == "failed" or u.get("is_valid_lr") is False:
+                            continue
+                        key = str(u.get("saved_filename") or u.get("filename") or u.get("id") or "").strip().lower()
+                        if key:
+                            items_map[key] = dict(u)
 
         # 2. Query file lifecycle service and disk files strictly isolated to this authenticated user
-        all_metadata = file_lifecycle_service.get_all_metadata(include_deleted=False, limit=200)
+        all_metadata = file_lifecycle_service.get_all_metadata(
+            include_deleted=False,
+            limit=200,
+            user_mobile=clean_req_mob,
+            user_id=req_user_id,
+        )
         try:
             upload_lr_jpgs = [f for f in sorted(os.listdir(UPLOAD_LR_DIR)) if f.endswith(".jpg")]
         except Exception:
@@ -6053,21 +6347,10 @@ async def get_previous_uploads(
             if only_pending and (meta.get("is_exported", False) or meta.get("exported_at")):
                 continue
 
-            # Strict user isolation check: must match user_id or user_mobile
-            custom_meta = meta.get("custom_meta") or {}
-            meta_user_id = str(meta.get("user_id") or custom_meta.get("user_id") or "").strip()
-            meta_mobile = str(meta.get("user_mobile") or custom_meta.get("user_mobile") or "").strip()
-            clean_meta_mob = user_cloud_service._clean_mobile(meta_mobile)
-
-            match_user = False
-            if req_user_id and meta_user_id and req_user_id == meta_user_id:
-                match_user = True
-            elif clean_req_mob and clean_meta_mob and clean_req_mob == clean_meta_mob:
-                match_user = True
-
-            # If this record does not belong to the authenticated user, strictly skip it
-            if not match_user:
+            # Strict user isolation check: user_id primary -> mobile fallback when user_id absent -> reject conflicts
+            if not file_lifecycle_service.is_entry_owned_by(meta, user_mobile=clean_req_mob, user_id=req_user_id):
                 continue
+            custom_meta = meta.get("custom_meta") or {}
 
             file_type = meta.get("file_type")
             if file_type not in ("bilty_image", "bilty_pdf"):
@@ -6183,52 +6466,48 @@ class DeletePreviousUploadRequest(BaseModel):
 @app.post("/api/previous-uploads/delete")
 async def delete_previous_upload(
     req: DeletePreviousUploadRequest,
+    request: Request = None,
     authorization: str | None = Header(default=None)
 ):
     """
     Soft-deletes a previously uploaded LR document for the authenticated user,
     ensuring it is removed from previous uploads and never reappears on reload or re-login.
     """
-    actor = _resolve_user_from_request(
-        authorization=authorization,
-        user_id=req.user_id,
-        user_mobile=req.user_mobile,
-        user_name=req.user_name
-    )
-    user_display = actor.get("user_name") or req.user_name or "Logistics User"
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    user_display = actor["user_name"]
+    req_mobile = actor["user_mobile"]
+    req_uid = actor["user_id"]
 
-    res = file_lifecycle_service.record_file_deletion(
-        file_id_or_path=req.file_id_or_name,
-        user_name=user_display,
-        reason="Removed from previous uploads by user"
-    )
-
-    # If not found directly by file_id_or_path, try finding in registry via saved_filename or custom_meta
-    if not res:
+    res = None
+    target_key = req.file_id_or_name.strip()
+    matched_entry = file_lifecycle_service.get_metadata_by_id(target_key)
+    if not matched_entry:
         with file_lifecycle_service._lock:
             reg = file_lifecycle_service._load_registry()
-            matched_fid = None
-            target_key = req.file_id_or_name.strip()
             for fid, entry in reg.items():
+                if not file_lifecycle_service.is_entry_owned_by(entry, user_mobile=req_mobile, user_id=req_uid):
+                    continue
                 cm = entry.get("custom_meta") or {}
                 if target_key in (fid, entry.get("file_name"), cm.get("saved_filename"), cm.get("original_filename"), cm.get("upload_id")):
-                    matched_fid = fid
+                    matched_entry = entry
                     break
-            if matched_fid:
-                res = file_lifecycle_service.record_file_deletion(
-                    file_id_or_path=matched_fid,
-                    user_name=user_display,
-                    reason="Removed from previous uploads by user"
-                )
+
+    if matched_entry:
+        if not file_lifecycle_service.is_entry_owned_by(matched_entry, user_mobile=req_mobile, user_id=req_uid):
+            raise HTTPException(status_code=403, detail="Access denied. File does not belong to your account.")
+        res = file_lifecycle_service.record_file_deletion(
+            file_id_or_path=matched_entry["file_id"],
+            user_name=user_display,
+            reason="Removed from previous uploads by user"
+        )
 
     # Also remove from user's dedicated cloud JSON DB (active_batch & uploaded_lrs)
-    req_mobile = actor.get("user_mobile") or req.user_mobile or ""
     if req_mobile:
         try:
             user_cloud_service.delete_user_lr_record(
                 mobile=req_mobile,
                 lr_identifiers=[req.file_id_or_name],
-                user_id=actor.get("user_id") or req.user_id
+                user_id=req_uid
             )
         except Exception as c_err:
             print(f"[UserCloudService] Delete LR notice: {c_err}")
@@ -6239,27 +6518,23 @@ async def delete_previous_upload(
 class ClearAllPreviousUploadsRequest(BaseModel):
     user_id: str | None = None
     user_mobile: str | None = None
-    user_name: str | None = "Logistics User"
+    user_name: str | None = ""
 
 
 @app.post("/api/previous-uploads/clear-all")
 async def clear_all_previous_uploads(
     req: ClearAllPreviousUploadsRequest,
+    request: Request = None,
     authorization: str | None = Header(default=None)
 ):
     """
     Soft-deletes all previous LR document uploads for the authenticated user upon
     clicking 'Clear All', ensuring they do not reappear in previous uploads or batch on refresh.
     """
-    actor = _resolve_user_from_request(
-        authorization=authorization,
-        user_id=req.user_id,
-        user_mobile=req.user_mobile,
-        user_name=req.user_name
-    )
-    req_user_id = actor.get("user_id") or req.user_id or ""
-    req_mobile = actor.get("user_mobile") or req.user_mobile or ""
-    user_display = actor.get("user_name") or req.user_name or "Logistics User"
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    req_user_id = actor["user_id"]
+    req_mobile = actor["user_mobile"]
+    user_display = actor["user_name"]
 
     if not req_user_id and not req_mobile:
         return {"success": True, "cleared_count": 0}
@@ -6280,10 +6555,15 @@ async def clear_all_previous_uploads(
             meta_uid = entry.get("user_id") or cm.get("user_id") or ""
             meta_mob = entry.get("user_mobile") or cm.get("user_mobile") or ""
 
+            if req_user_id and meta_uid and req_user_id != meta_uid:
+                continue
+
             match_user = False
             if req_user_id and meta_uid and req_user_id == meta_uid:
+                if req_mobile and meta_mob and req_mobile != meta_mob:
+                    continue
                 match_user = True
-            elif req_mobile and meta_mob and req_mobile == meta_mob:
+            elif not meta_uid and req_mobile and meta_mob and req_mobile == meta_mob:
                 match_user = True
 
             if match_user:
@@ -6326,6 +6606,7 @@ class ClearUserCloudStorageRequest(BaseModel):
 
 @app.get("/api/user-cloud-storage")
 async def get_user_cloud_storage(
+    request: Request = None,
     user_mobile: str | None = Query(default=None),
     user_id: str | None = Query(default=None),
     authorization: str | None = Header(default=None)
@@ -6335,49 +6616,34 @@ async def get_user_cloud_storage(
     containing their active LR batch, previously uploaded LRs, and generated Excel files.
     Allows viewing history and downloading Excels from any device or after browser closure.
     """
-    actor = _resolve_user_from_request(
-        authorization=authorization,
-        user_id=user_id,
-        user_mobile=user_mobile
-    )
-    req_mobile = actor.get("user_mobile") or user_mobile or ""
-    req_user_id = actor.get("user_id") or user_id or ""
-
-    if not req_mobile and not req_user_id:
-        return {
-            "success": True,
-            "data": {
-                "user_mobile": "",
-                "active_batch": [],
-                "uploaded_lrs": [],
-                "generated_excels": []
-            }
-        }
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    req_mobile = actor["user_mobile"]
+    req_user_id = actor["user_id"]
 
     cloud_data = user_cloud_service.get_user_cloud_data(mobile=req_mobile, user_id=req_user_id)
+    if not _match_owner_identity(cloud_data.get("user_id"), cloud_data.get("user_mobile"), req_user_id, req_mobile):
+        raise HTTPException(status_code=403, detail="Access denied. Cloud storage ownership mismatch.")
     return {"success": True, "data": cloud_data}
 
 
 @app.post("/api/user-cloud-storage/save-batch")
 async def save_user_cloud_batch(
     req: SaveUserCloudBatchRequest,
+    request: Request = None,
     authorization: str | None = Header(default=None)
 ):
     """
     Persists the user's active LR batch into their dedicated server-side JSON database.
     """
-    actor = _resolve_user_from_request(
-        authorization=authorization,
-        user_id=req.user_id,
-        user_mobile=req.user_mobile,
-        user_name=req.user_name
-    )
-    req_mobile = actor.get("user_mobile") or req.user_mobile or ""
-    req_user_id = actor.get("user_id") or req.user_id or ""
-    req_user_name = actor.get("user_name") or req.user_name or "Logistics User"
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    req_mobile = actor["user_mobile"]
+    req_user_id = actor["user_id"]
+    req_user_name = actor["user_name"]
 
     if not req_mobile:
-        return {"success": False, "error": "User mobile is required"}
+        raise HTTPException(status_code=401, detail="Authenticated user mobile is required.")
+
+    _sanitize_doc_file_refs_for_user(req.documents, req_mobile, req_user_id)
 
     for doc in req.documents:
         if isinstance(doc, dict):
@@ -6404,6 +6670,7 @@ async def save_user_cloud_batch(
 @app.post("/api/user-cloud-storage/clear-all")
 async def clear_user_cloud_storage(
     req: ClearUserCloudStorageRequest,
+    request: Request = None,
     authorization: str | None = Header(default=None)
 ):
     """
@@ -6412,16 +6679,12 @@ async def clear_user_cloud_storage(
     Keeps all uploaded LR images, PDFs, previews, and generated Excel files on the server.
     Ensures other users' data and files remain 100% unaffected.
     """
-    actor = _resolve_user_from_request(
-        authorization=authorization,
-        user_id=req.user_id,
-        user_mobile=req.user_mobile
-    )
-    req_mobile = actor.get("user_mobile") or req.user_mobile or ""
-    req_user_id = actor.get("user_id") or req.user_id or ""
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    req_mobile = actor["user_mobile"]
+    req_user_id = actor["user_id"]
 
     if not req_mobile:
-        return {"success": False, "error": "User mobile is required"}
+        raise HTTPException(status_code=401, detail="Authenticated user mobile is required.")
 
     result = user_cloud_service.clear_user_cloud_database(
         mobile=req_mobile,
@@ -6441,6 +6704,7 @@ class DeleteUserCloudLRRequest(BaseModel):
 @app.post("/api/user-cloud-storage/delete-lr")
 async def delete_user_cloud_lr(
     req: DeleteUserCloudLRRequest,
+    request: Request = None,
     authorization: str | None = Header(default=None)
 ):
     """
@@ -6449,16 +6713,12 @@ async def delete_user_cloud_lr(
     Does NOT affect other records or other users.
     Does NOT delete physical files from disk.
     """
-    actor = _resolve_user_from_request(
-        authorization=authorization,
-        user_id=req.user_id,
-        user_mobile=req.user_mobile
-    )
-    req_mobile = actor.get("user_mobile") or req.user_mobile or ""
-    req_user_id = actor.get("user_id") or req.user_id or ""
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    req_mobile = actor["user_mobile"]
+    req_user_id = actor["user_id"]
 
     if not req_mobile:
-        return {"success": False, "error": "User mobile is required"}
+        raise HTTPException(status_code=401, detail="Authenticated user mobile is required.")
 
     ids_to_delete = list(req.lr_identifiers) if req.lr_identifiers else []
     if req.lr_identifier and req.lr_identifier not in ids_to_delete:
@@ -6473,17 +6733,19 @@ async def delete_user_cloud_lr(
         user_id=req_user_id
     )
 
-    # Also soft-delete in file_lifecycle_service so previous_uploads & lifecycle stay synchronized
+    # Also soft-delete in file_lifecycle_service ONLY for entries owned by this authenticated user
     try:
-        user_display = actor.get("user_name") or "Logistics User"
+        user_display = actor["user_name"]
         for ident in ids_to_delete:
             ident_clean = str(ident).strip()
             if ident_clean:
-                file_lifecycle_service.record_file_deletion(
-                    file_id_or_path=ident_clean,
-                    user_name=user_display,
-                    reason="LR deleted from batch by user"
-                )
+                meta = file_lifecycle_service.get_metadata_by_id(ident_clean)
+                if meta and file_lifecycle_service.is_entry_owned_by(meta, user_mobile=req_mobile, user_id=req_user_id):
+                    file_lifecycle_service.record_file_deletion(
+                        file_id_or_path=meta["file_id"],
+                        user_name=user_display,
+                        reason="LR deleted from batch by user"
+                    )
     except Exception as e:
         logger.warning(f"[delete_user_cloud_lr] Lifecycle sync notice: {e}")
 
@@ -6492,6 +6754,7 @@ async def delete_user_cloud_lr(
 @app.post("/api/user-cloud-storage/delete-upload-history")
 async def delete_user_cloud_upload_history(
     req: DeleteUserCloudLRRequest,
+    request: Request = None,
     authorization: str | None = Header(default=None)
 ):
     """
@@ -6500,16 +6763,12 @@ async def delete_user_cloud_upload_history(
     Does NOT affect verified LR records in the LR List or Excel exports.
     Does NOT delete physical files from disk.
     """
-    actor = _resolve_user_from_request(
-        authorization=authorization,
-        user_id=req.user_id,
-        user_mobile=req.user_mobile
-    )
-    req_mobile = actor.get("user_mobile") or req.user_mobile or ""
-    req_user_id = actor.get("user_id") or req.user_id or ""
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    req_mobile = actor["user_mobile"]
+    req_user_id = actor["user_id"]
 
     if not req_mobile:
-        return {"success": False, "error": "User mobile is required"}
+        raise HTTPException(status_code=401, detail="Authenticated user mobile is required.")
 
     ids_to_delete = list(req.lr_identifiers) if req.lr_identifiers else []
     if req.lr_identifier and req.lr_identifier not in ids_to_delete:
@@ -6529,22 +6788,19 @@ async def delete_user_cloud_upload_history(
 @app.post("/api/user-cloud-storage/undismiss-upload")
 async def undismiss_user_cloud_upload(
     req: DeleteUserCloudLRRequest,
+    request: Request = None,
     authorization: str | None = Header(default=None)
 ):
     """
     Clears specified identifiers from dismissed_uploads in the user's cloud DB,
     ensuring newly uploaded or re-uploaded LRs immediately appear in Previously Uploaded LRs.
     """
-    actor = _resolve_user_from_request(
-        authorization=authorization,
-        user_id=req.user_id,
-        user_mobile=req.user_mobile
-    )
-    req_mobile = actor.get("user_mobile") or req.user_mobile or ""
-    req_user_id = actor.get("user_id") or req.user_id or ""
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    req_mobile = actor["user_mobile"]
+    req_user_id = actor["user_id"]
 
     if not req_mobile:
-        return {"success": False, "error": "User mobile is required"}
+        raise HTTPException(status_code=401, detail="Authenticated user mobile is required.")
 
     ids_to_clear = list(req.lr_identifiers) if req.lr_identifiers else []
     if req.lr_identifier and req.lr_identifier not in ids_to_clear:
@@ -6563,31 +6819,64 @@ async def undismiss_user_cloud_upload(
 # =========================================================================
 # ROUTE 8: FILE LIFECYCLE & AUDIT METADATA ENDPOINTS
 # =========================================================================
+def _require_owned_lifecycle_entry(
+    file_id_or_name: str,
+    actor: dict[str, str],
+) -> dict[str, Any]:
+    meta = file_lifecycle_service.get_metadata_by_id(file_id_or_name)
+    if not meta:
+        raise HTTPException(status_code=404, detail="File metadata entry not found.")
+    if not file_lifecycle_service.is_entry_owned_by(meta, user_mobile=actor["user_mobile"], user_id=actor["user_id"]):
+        # Filename lookups return the first match; retry within the actor's own entries before denying.
+        base = os.path.basename(str(file_id_or_name or "").replace("\\", "/"))
+        for own in file_lifecycle_service.get_all_metadata(
+            include_deleted=True, limit=100000,
+            user_mobile=actor["user_mobile"], user_id=actor["user_id"],
+        ):
+            if own.get("file_id") == file_id_or_name or own.get("file_name") in (file_id_or_name, base):
+                return own
+        raise HTTPException(status_code=403, detail="Access denied. File does not belong to your account.")
+    return meta
+
+
 @app.get("/api/files/metadata")
-async def get_files_lifecycle_metadata(file_type: str | None = None, include_deleted: bool = False):
-    """Returns lifecycle history for all files (Excel, snapshots, screenshots, bilties)."""
-    # Trigger automated 30-day snapshot purge
+async def get_files_lifecycle_metadata(
+    file_type: str | None = None,
+    include_deleted: bool = False,
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    """Returns lifecycle history strictly isolated to the authenticated user."""
+    actor = _require_authenticated_user(request=request, authorization=authorization)
     try:
         file_lifecycle_service.purge_snapshots_older_than(days=30)
     except Exception:
         pass
-    files = file_lifecycle_service.get_all_metadata(file_type=file_type, include_deleted=include_deleted)
+    files = file_lifecycle_service.get_all_metadata(
+        file_type=file_type,
+        include_deleted=include_deleted,
+        user_mobile=actor["user_mobile"],
+        user_id=actor["user_id"],
+    )
     return {"success": True, "total": len(files), "files": files}
 
 
 @app.get("/api/files/metadata/{file_id}")
-async def get_single_file_metadata(file_id: str):
-    """Returns specific file lifecycle history, including granular edit events."""
-    meta = file_lifecycle_service.get_metadata_by_id(file_id)
-    if not meta:
-        raise HTTPException(status_code=404, detail="File metadata entry not found.")
+async def get_single_file_metadata(
+    file_id: str,
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    """Returns specific file lifecycle history, enforcing strict user ownership."""
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    meta = _require_owned_lifecycle_entry(file_id, actor)
     return {"success": True, "metadata": meta}
 
 
 class RecordLifecycleEventRequest(BaseModel):
     file_id_or_name: str
     action: str  # "edit", "export", "delete", "create"
-    user_name: str = "Logistics User"
+    user_name: str = ""
     details: Any = None
     file_type: str | None = None
     diff: dict[str, Any] | None = None
@@ -6595,59 +6884,83 @@ class RecordLifecycleEventRequest(BaseModel):
 
 
 @app.post("/api/files/metadata/record-event")
-async def record_lifecycle_event(req: RecordLifecycleEventRequest):
-    """Allows Web & Android clients to record granular edit, export, or deletion events."""
+async def record_lifecycle_event(
+    req: RecordLifecycleEventRequest,
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    """Allows authenticated clients to record granular edit, export, or deletion events on their own files."""
+    actor = _require_authenticated_user(request=request, authorization=authorization)
     action = (req.action or "").lower().strip()
+    actor_name = actor["user_name"]
     res = None
-    if action == "edit":
-        res = file_lifecycle_service.record_file_edit(
-            file_id_or_path=req.file_id_or_name,
-            user_name=req.user_name,
-            action="manual_edit",
-            details=req.details,
-            diff=req.diff,
-            new_data=req.new_data
-        )
-    elif action == "export":
-        res = file_lifecycle_service.record_file_export(
-            file_id_or_path=req.file_id_or_name,
-            user_name=req.user_name,
-            destination="client_export",
-            extra_details={"details": req.details} if req.details else None
-        )
-    elif action == "delete":
-        res = file_lifecycle_service.record_file_deletion(
-            file_id_or_path=req.file_id_or_name,
-            user_name=req.user_name,
-            reason=str(req.details or "Deleted by user")
-        )
+    if action in ("edit", "export", "delete"):
+        meta = _require_owned_lifecycle_entry(req.file_id_or_name, actor)
+        target_id = meta["file_id"]
+        if action == "edit":
+            res = file_lifecycle_service.record_file_edit(
+                file_id_or_path=target_id,
+                user_name=actor_name,
+                action="manual_edit",
+                details=req.details,
+                diff=req.diff,
+                new_data=req.new_data
+            )
+        elif action == "export":
+            res = file_lifecycle_service.record_file_export(
+                file_id_or_path=target_id,
+                user_name=actor_name,
+                destination="client_export",
+                extra_details={"details": req.details} if req.details else None
+            )
+        elif action == "delete":
+            res = file_lifecycle_service.record_file_deletion(
+                file_id_or_path=target_id,
+                user_name=actor_name,
+                reason=str(req.details or "Deleted by user")
+            )
     elif action == "create":
         res = file_lifecycle_service.record_file_creation(
             file_path=req.file_id_or_name,
             file_type=req.file_type or "unknown",
-            user_name=req.user_name,
-            custom_meta={"details": req.details} if req.details else None,
+            user_name=actor_name,
+            user_mobile=actor["user_mobile"],
+            user_id=actor["user_id"],
+            custom_meta={"details": req.details, "user_id": actor["user_id"], "user_mobile": actor["user_mobile"]} if req.details else {"user_id": actor["user_id"], "user_mobile": actor["user_mobile"]},
             initial_data=req.new_data
         )
     return {"success": True, "action": action, "entry": res}
 
 
 @app.get("/api/files/deleted")
-async def get_deleted_files():
-    """Returns soft-deleted items with their Deleted At timestamps and reasons."""
-    deleted_items = file_lifecycle_service.get_deleted_files()
+async def get_deleted_files(
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    """Returns soft-deleted items strictly isolated to the authenticated user."""
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    deleted_items = file_lifecycle_service.get_deleted_files(
+        user_mobile=actor["user_mobile"],
+        user_id=actor["user_id"],
+    )
     return {"success": True, "count": len(deleted_items), "deleted_files": deleted_items}
 
 
 class RestoreDeletedRequest(BaseModel):
     file_id_or_name: str
-    user_name: str = "Logistics User"
+    user_name: str = ""
 
 
 @app.post("/api/files/restore-deleted")
-async def restore_deleted_file_endpoint(req: RestoreDeletedRequest):
-    """Restores a previously deleted file back into the active list."""
-    res = file_lifecycle_service.restore_deleted_file(req.file_id_or_name, req.user_name)
+async def restore_deleted_file_endpoint(
+    req: RestoreDeletedRequest,
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    """Restores a previously deleted file belonging to the authenticated user."""
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    meta = _require_owned_lifecycle_entry(req.file_id_or_name, actor)
+    res = file_lifecycle_service.restore_deleted_file(meta["file_id"], actor["user_name"])
     if not res:
         raise HTTPException(status_code=404, detail="File not found or cannot be restored.")
     return {"success": True, "restored_file": res}
@@ -6656,25 +6969,39 @@ async def restore_deleted_file_endpoint(req: RestoreDeletedRequest):
 class RestoreVersionRequest(BaseModel):
     file_id_or_name: str
     target_version: int
-    user_name: str = "Logistics User"
+    user_name: str = ""
 
 
 @app.post("/api/files/restore-version")
-async def restore_version_endpoint(req: RestoreVersionRequest):
-    """Restores an earlier version snapshot (v1, v2...) as a new active version."""
-    res = file_lifecycle_service.restore_file_version(req.file_id_or_name, req.target_version, req.user_name)
+async def restore_version_endpoint(
+    req: RestoreVersionRequest,
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    """Restores an earlier version snapshot belonging to the authenticated user."""
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    meta = _require_owned_lifecycle_entry(req.file_id_or_name, actor)
+    res = file_lifecycle_service.restore_file_version(meta["file_id"], req.target_version, actor["user_name"])
     if not res:
         raise HTTPException(status_code=404, detail="Version not found or cannot be restored.")
     return {"success": True, "entry": res}
 
 
 @app.get("/api/files/snapshots/{file_id}/{snapshot_file}")
-async def get_vault_snapshot_file(file_id: str, snapshot_file: str):
-    """Serves a historical version snapshot file from the vault."""
+async def get_vault_snapshot_file(
+    file_id: str,
+    snapshot_file: str,
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    """Serves a historical version snapshot file from the vault after ownership verification."""
+    actor = _require_authenticated_user(request=request, authorization=authorization)
     safe_fid = os.path.basename(file_id)
+    _require_owned_lifecycle_entry(safe_fid, actor)
     safe_sname = os.path.basename(snapshot_file)
-    snap_path = os.path.join(file_lifecycle_service.SNAPSHOTS_DIR, safe_fid, safe_sname)
-    if os.path.isfile(snap_path):
+    snap_path = os.path.realpath(os.path.join(file_lifecycle_service.SNAPSHOTS_DIR, safe_fid, safe_sname))
+    base_snaps = os.path.realpath(file_lifecycle_service.SNAPSHOTS_DIR)
+    if snap_path.startswith(base_snaps + os.sep) and os.path.isfile(snap_path):
         media_type = "image/jpeg"
         if snap_path.endswith(".png"):
             media_type = "image/png"
@@ -6687,8 +7014,13 @@ async def get_vault_snapshot_file(file_id: str, snapshot_file: str):
 
 
 @app.post("/api/export-audit/cleanup-expired")
-async def cleanup_expired_snapshots(days: int = 30):
-    """Automated or manual trigger to purge snapshots older than 30 days."""
+async def cleanup_expired_snapshots(
+    days: int = 30,
+    request: Request = None,
+    authorization: str | None = Header(default=None),
+):
+    """Administrator-only trigger to purge snapshots older than retention period."""
+    _require_authenticated_user(request=request, authorization=authorization, require_admin=True)
     purged = file_lifecycle_service.purge_snapshots_older_than(days=days)
     return {"success": True, "purged_count": len(purged), "purged_files": purged, "retention_days": days}
 

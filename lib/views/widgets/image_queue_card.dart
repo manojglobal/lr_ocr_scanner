@@ -68,7 +68,12 @@ class ImageQueueCard extends StatelessWidget {
                           final pUrl = item.record['preview_url'] ?? '';
                           if (pUrl.isNotEmpty) {
                             final fullUrl = pUrl.startsWith('http') ? pUrl : '${AppConfigService.instance.baseUrl}${pUrl.startsWith('/') ? pUrl : '/$pUrl'}';
-                            return Image.network(fullUrl, fit: BoxFit.cover, errorBuilder: (_, _, _) => _thumbnailFallback(colorScheme));
+                            return Image.network(
+                              fullUrl,
+                              headers: AppConfigService.instance.buildAuthHeaders(),
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => _thumbnailFallback(colorScheme),
+                            );
                           }
                           if (!isPdf && File(item.imagePath).existsSync()) {
                             return Image.file(

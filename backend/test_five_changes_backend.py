@@ -1,4 +1,5 @@
 import unittest
+from auth_test_helpers import test_session
 import os
 import sys
 import asyncio
@@ -216,7 +217,8 @@ class TestFiveChangesBackend(unittest.TestCase):
         self.assertNotIn(" ", row[cnge_gst_idx])
 
     def test_api_endpoints_manifest_and_counters(self):
-        data_m = asyncio.run(api_get_master_manifest())
+        auth = self.enterContext(test_session())
+        data_m = asyncio.run(api_get_master_manifest(authorization=auth))
         self.assertTrue(data_m.get("success"))
         self.assertIn("HIMALAYA WELLNESS COMPANY", data_m.get("mapping", {}))
         self.assertIn("HIMALAYA-ZIRAKPUR ", data_m["mapping"]["HIMALAYA WELLNESS COMPANY"])

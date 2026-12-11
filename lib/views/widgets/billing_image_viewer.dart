@@ -162,7 +162,7 @@ class BillingImageViewer extends StatefulWidget {
           final full = resolveFullUrlStatic(p, serverUrl);
           if (full != null) {
             try {
-              precacheImage(NetworkImage(full), context);
+              precacheImage(NetworkImage(full, headers: AppConfigService.instance.buildAuthHeaders()), context);
             } catch (_) {}
           }
         }
@@ -172,7 +172,7 @@ class BillingImageViewer extends StatefulWidget {
         final full = resolveFullUrlStatic(purl, serverUrl);
         if (full != null) {
           try {
-            precacheImage(NetworkImage(full), context);
+            precacheImage(NetworkImage(full, headers: AppConfigService.instance.buildAuthHeaders()), context);
           } catch (_) {}
         }
       }
@@ -209,24 +209,26 @@ class _BillingImageViewerState extends State<BillingImageViewer> {
     if (widget.items.isNotEmpty && _currentIndex < widget.items.length) {
       final current = widget.items[_currentIndex];
       BillingImageViewer.resolveBase64Bytes(current);
+      final authHeaders = AppConfigService.instance.buildAuthHeaders(widget.controller?.activeSessionToken);
       final currentPages = _getPdfPreviewPages(current);
       for (final p in currentPages) {
         final full = _resolveFullUrl(p);
         if (full != null) {
           try {
-            precacheImage(NetworkImage(full), context);
+            precacheImage(NetworkImage(full, headers: authHeaders), context);
           } catch (_) {}
         }
       }
       final curUrl = _resolvePreviewUrl(current);
       if (curUrl != null) {
         try {
-          precacheImage(NetworkImage(curUrl), context);
+          precacheImage(NetworkImage(curUrl, headers: authHeaders), context);
         } catch (_) {}
       }
     }
 
     // 2. Precache remaining documents in background
+    final bgAuthHeaders = AppConfigService.instance.buildAuthHeaders(widget.controller?.activeSessionToken);
     for (int i = 0; i < widget.items.length; i++) {
       if (i == _currentIndex) continue;
       final it = widget.items[i];
@@ -236,14 +238,14 @@ class _BillingImageViewerState extends State<BillingImageViewer> {
         final full = _resolveFullUrl(p);
         if (full != null) {
           try {
-            precacheImage(NetworkImage(full), context);
+            precacheImage(NetworkImage(full, headers: bgAuthHeaders), context);
           } catch (_) {}
         }
       }
       final purl = _resolvePreviewUrl(it);
       if (purl != null) {
         try {
-          precacheImage(NetworkImage(purl), context);
+          precacheImage(NetworkImage(purl, headers: bgAuthHeaders), context);
         } catch (_) {}
       }
     }
@@ -586,6 +588,7 @@ class _BillingImageViewerState extends State<BillingImageViewer> {
                           } else if (currentPdfPageUrl != null) {
                             contentWidget = Image.network(
                               currentPdfPageUrl,
+                              headers: AppConfigService.instance.buildAuthHeaders(widget.controller?.activeSessionToken),
                               fit: BoxFit.contain,
                               gaplessPlayback: true,
                               frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
@@ -643,6 +646,7 @@ class _BillingImageViewerState extends State<BillingImageViewer> {
                         } else if (item.imagePath.startsWith('http://') || item.imagePath.startsWith('https://')) {
                           contentWidget = Image.network(
                             item.imagePath,
+                            headers: AppConfigService.instance.buildAuthHeaders(widget.controller?.activeSessionToken),
                             fit: BoxFit.contain,
                             errorBuilder: (context, error, stackTrace) => const Column(
                               mainAxisSize: MainAxisSize.min,
@@ -796,6 +800,7 @@ class _BillingImageViewerState extends State<BillingImageViewer> {
                           } else if (previewUrl != null) {
                             thumbWidget = Image.network(
                               previewUrl,
+                              headers: AppConfigService.instance.buildAuthHeaders(widget.controller?.activeSessionToken),
                               fit: BoxFit.cover,
                               gaplessPlayback: true,
                               errorBuilder: (_, _, _) => Container(
