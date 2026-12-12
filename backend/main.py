@@ -3798,6 +3798,38 @@ def _extract_gemini_response_diagnostics(response: Any, raw_text: str | None = N
     }
 
 
+def _parse_gemini_ocr_json(cleaned_text: str, finish_reason: str) -> dict[str, Any]:
+    """Parses Gemini OCR JSON, repairing only missing closing brackets on complete STOP responses."""
+    try:
+        parsed = json.loads(cleaned_text)
+    except json.JSONDecodeError as exc:
+        is_complete = "STOP" in str(finish_reason or "").upper()
+        if not is_complete or "unterminated string" in exc.msg.lower():
+            raise
+        stack: list[str] = []
+        in_str = False
+        escaped = False
+        for ch in cleaned_text:
+            if escaped:
+                escaped = False
+            elif ch == "\\" and in_str:
+                escaped = True
+            elif ch == '"':
+                in_str = not in_str
+            elif not in_str:
+                if ch in "{[":
+                    stack.append("}" if ch == "{" else "]")
+                elif ch in "}]" and stack and stack[-1] == ch:
+                    stack.pop()
+        if in_str or not stack or cleaned_text.rstrip().endswith((",", ":")):
+            raise
+        parsed = json.loads(cleaned_text + "".join(reversed(stack)))
+
+    if not isinstance(parsed, dict) or not isinstance(parsed.get("key_value_pairs"), list):
+        raise ValueError("Incomplete OCR JSON structure: missing object or key_value_pairs list.")
+    return parsed
+
+
 # --- ROUTE 4: Image Extraction API (Web & Android) ---
 @app.post("/extract-handwriting", response_model=ParsedDocument)
 async def extract_handwriting(
@@ -3929,52 +3961,65 @@ async def extract_handwriting(
             len(p["data"]) for p in gemini_parts if isinstance(p, dict) and isinstance(p.get("data"), (bytes, bytearray))
         )
         loop = asyncio.get_running_loop()
-        t_gemini_start = loop.time()
-        response = await asyncio.to_thread(_sync_gemini_call)
-        gemini_elapsed_s = loop.time() - t_gemini_start
-        print("[Step 5/5] Response received from Gemini. Parsing JSON into key-value pairs...")
+        raw_result: dict[str, Any] | None = None
+        diag: dict[str, Any] = {}
+        gemini_elapsed_s = 0.0
 
-        try:
-            raw_response_text = response.text or ""
-        except Exception as txt_exc:
-            diag = _extract_gemini_response_diagnostics(response, None)
-            is_disconn = await request.is_disconnected() if hasattr(request, "is_disconnected") else None
-            print(
-                f"[Gemini Diag] text_access_error duration={gemini_elapsed_s:.2f}s mime={mime_type} "
-                f"parts={len(gemini_parts)} payload_bytes={payload_bytes} disconnected={is_disconn} "
-                f"finish_reason={diag['finish_reason']} block_reason={diag['block_reason']} "
-                f"candidates={diag['candidates']} prompt_tokens={diag['prompt_tokens']} "
-                f"output_tokens={diag['output_tokens']} total_tokens={diag['total_tokens']} "
-                f"err={type(txt_exc).__name__}"
-            )
-            raise
+        for attempt in (1, 2):
+            t_gemini_start = loop.time()
+            response = await asyncio.to_thread(_sync_gemini_call)
+            gemini_elapsed_s = loop.time() - t_gemini_start
+            print("[Step 5/5] Response received from Gemini. Parsing JSON into key-value pairs...")
 
-        diag = _extract_gemini_response_diagnostics(response, raw_response_text)
-        raw_text = raw_response_text.strip()
-        if raw_text.startswith("```json"):
-            raw_text = raw_text[7:]
-        if raw_text.startswith("```"):
-            raw_text = raw_text[3:]
-        if raw_text.endswith("```"):
-            raw_text = raw_text[:-3]
-        cleaned_text = raw_text.strip()
+            try:
+                raw_response_text = response.text or ""
+            except Exception as txt_exc:
+                diag = _extract_gemini_response_diagnostics(response, None)
+                is_disconn = await request.is_disconnected() if hasattr(request, "is_disconnected") else None
+                print(
+                    f"[Gemini Diag] text_access_error attempt={attempt}/2 duration={gemini_elapsed_s:.2f}s mime={mime_type} "
+                    f"parts={len(gemini_parts)} payload_bytes={payload_bytes} disconnected={is_disconn} "
+                    f"finish_reason={diag['finish_reason']} block_reason={diag['block_reason']} "
+                    f"candidates={diag['candidates']} prompt_tokens={diag['prompt_tokens']} "
+                    f"output_tokens={diag['output_tokens']} total_tokens={diag['total_tokens']} "
+                    f"err={type(txt_exc).__name__}"
+                )
+                raise
 
-        try:
-            raw_result = json.loads(cleaned_text)
-        except json.JSONDecodeError as json_exc:
-            is_disconn = await request.is_disconnected() if hasattr(request, "is_disconnected") else None
-            print(
-                f"[Gemini Diag] json_parse_error duration={gemini_elapsed_s:.2f}s mime={mime_type} "
-                f"parts={len(gemini_parts)} payload_bytes={payload_bytes} disconnected={is_disconn} "
-                f"finish_reason={diag['finish_reason']} block_reason={diag['block_reason']} "
-                f"candidates={diag['candidates']} response_chars={diag['response_chars']} "
-                f"cleaned_chars={len(cleaned_text)} line_count={diag['line_count']} "
-                f"prompt_tokens={diag['prompt_tokens']} output_tokens={diag['output_tokens']} "
-                f"total_tokens={diag['total_tokens']} "
-                f"err_pos={json_exc.pos} err_line={json_exc.lineno} err_col={json_exc.colno}"
-            )
-            raise
+            diag = _extract_gemini_response_diagnostics(response, raw_response_text)
+            raw_text = raw_response_text.strip()
+            if raw_text.startswith("```json"):
+                raw_text = raw_text[7:]
+            if raw_text.startswith("```"):
+                raw_text = raw_text[3:]
+            if raw_text.endswith("```"):
+                raw_text = raw_text[:-3]
+            cleaned_text = raw_text.strip()
 
+            try:
+                raw_result = _parse_gemini_ocr_json(cleaned_text, diag["finish_reason"])
+                break
+            except (json.JSONDecodeError, ValueError) as json_exc:
+                is_disconn = await request.is_disconnected() if hasattr(request, "is_disconnected") else None
+                print(
+                    f"[Gemini Diag] json_parse_error attempt={attempt}/2 duration={gemini_elapsed_s:.2f}s mime={mime_type} "
+                    f"parts={len(gemini_parts)} payload_bytes={payload_bytes} disconnected={is_disconn} "
+                    f"finish_reason={diag['finish_reason']} block_reason={diag['block_reason']} "
+                    f"candidates={diag['candidates']} response_chars={diag['response_chars']} "
+                    f"cleaned_chars={len(cleaned_text)} line_count={diag['line_count']} "
+                    f"prompt_tokens={diag['prompt_tokens']} output_tokens={diag['output_tokens']} "
+                    f"total_tokens={diag['total_tokens']} "
+                    f"err_pos={getattr(json_exc, 'pos', None)} err_line={getattr(json_exc, 'lineno', None)} err_col={getattr(json_exc, 'colno', None)}"
+                )
+                if attempt == 1 and not is_disconn:
+                    print("[Gemini Retry] Invalid JSON response; retrying once...")
+                    continue
+                raise HTTPException(
+                    status_code=502,
+                    detail="OCR failed: Gemini returned an invalid or incomplete JSON response. Please try again.",
+                ) from json_exc
+
+        assert raw_result is not None
         print(
             f"[Gemini Diag] ok duration={gemini_elapsed_s:.2f}s mime={mime_type} parts={len(gemini_parts)} "
             f"response_chars={diag['response_chars']} finish_reason={diag['finish_reason']} "
@@ -4354,6 +4399,8 @@ async def extract_handwriting(
         print(f"[Output Title] {parsed_output.document_title}")
         return parsed_output
 
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"[Error] Inference pipeline failed: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Inference pipeline failed: {str(e)}")
