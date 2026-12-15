@@ -4325,7 +4325,11 @@ async def extract_handwriting(
         data_dict = canonicalize_extracted_data(data_dict, web_mode=is_web)
 
         try:
-            data_dict, ewaybill_enrichment = await easywaybill_service.enrich_ocr_result(data_dict)
+            ewb_rr_key = str((actor or {}).get("id") or (actor or {}).get("mobile") or "").strip()
+            data_dict, ewaybill_enrichment = await easywaybill_service.enrich_ocr_result(
+                data_dict,
+                round_robin_key=ewb_rr_key or None,
+            )
             if ewaybill_enrichment.get("status") in ("success", "partial_success", "verified"):
                 _post_ewb_recompute_delivery_fields(data_dict, web_mode=is_web)
         except Exception as e_ewb:
@@ -4950,7 +4954,8 @@ async def lookup_ewaybill_details(
     Controlled authenticated refresh endpoint for Easy Way Bill lookup when a user
     manually updates the E-Way Bill number and explicitly clicks Refresh.
     """
-    _require_authenticated_user(request=request, authorization=authorization)
+    actor = _require_authenticated_user(request=request, authorization=authorization)
+    ewb_rr_key = str((actor or {}).get("id") or (actor or {}).get("mobile") or "").strip()
 
     is_web = str(req.client_source or "").strip().lower() == "web"
     manual_set = {str(k).strip() for k in (req.manual_fields or []) if str(k).strip()}
@@ -4962,6 +4967,7 @@ async def lookup_ewaybill_details(
             manual_fields=manual_set,
             requested_ewaybill_no=req.ewaybill_no,
             ocr_field_values=req.ocr_field_values,
+            round_robin_key=ewb_rr_key or None,
         )
         if enrichment_meta.get("status") in ("success", "partial_success", "verified"):
             _post_ewb_recompute_delivery_fields(enriched_data, web_mode=is_web)

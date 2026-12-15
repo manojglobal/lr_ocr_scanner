@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
+import contextlib
 import hashlib
 import json
 import os
@@ -92,7 +94,7 @@ class EasyWayBillConfig:
     max_auth_failures_before_cooldown: int = 3
     org_id_hint: str = ""
     gstin_hint: str = ""
-    max_concurrent_requests: int = 6
+    max_concurrent_requests: int = 12
 
 
 def _parse_bool_env(val: str | None, default: bool = False) -> bool:
@@ -138,7 +140,7 @@ def load_ewaybill_config() -> EasyWayBillConfig:
         max_auth_failures_before_cooldown=3,
         org_id_hint=os.getenv("EWAYBILL_ORG_ID", "").strip(),
         gstin_hint=os.getenv("EWAYBILL_GSTIN", "").strip().upper(),
-        max_concurrent_requests=_parse_int_env(os.getenv("EWAYBILL_MAX_CONCURRENT_REQUESTS"), default=6, min_val=1),
+        max_concurrent_requests=_parse_int_env(os.getenv("EWAYBILL_MAX_CONCURRENT_REQUESTS"), default=12, min_val=1),
     )
 
 
@@ -1129,26 +1131,139 @@ class EasyWayBillSessionManager:
 
 _DEFAULT_SESSION_MANAGER = EasyWayBillSessionManager()
 _EWB_SEMAPHORE_LOCK = threading.RLock()
-_EWB_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, asyncio.Semaphore]] = (
+_EWB_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, "RoundRobinSemaphore"]] = (
     weakref.WeakKeyDictionary()
 )
+
+
+class RoundRobinSemaphore:
+    """
+    Async concurrency limiter (default 12 slots) with fair round-robin turn-taking
+    across users / LR jobs so one large multi-EWB upload cannot block other users.
+    """
+
+    def __init__(self, value: int = 12):
+        if value < 1:
+            raise ValueError("Semaphore initial value must be >= 1")
+        self._capacity = int(value)
+        self._value = int(value)
+        self._rr_keys: collections.deque[str] = collections.deque()
+        self._waiters: dict[str, collections.deque[asyncio.Future[None]]] = {}
+
+    @property
+    def capacity(self) -> int:
+        return self._capacity
+
+    def _has_live_waiters(self) -> bool:
+        for q in self._waiters.values():
+            for fut in q:
+                if not fut.done():
+                    return True
+        return False
+
+    async def acquire_for(self, key: str | None = None) -> bool:
+        tenant = str(key or "default").strip() or "default"
+        if self._value > 0 and not self._has_live_waiters():
+            self._value -= 1
+            return True
+
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[None] = loop.create_future()
+        q = self._waiters.get(tenant)
+        if q is None:
+            q = collections.deque()
+            self._waiters[tenant] = q
+            self._rr_keys.append(tenant)
+        elif tenant not in self._rr_keys:
+            self._rr_keys.append(tenant)
+        q.append(fut)
+
+        try:
+            await fut
+            return True
+        except BaseException:
+            if fut.done() and not fut.cancelled():
+                self.release()
+            else:
+                try:
+                    q.remove(fut)
+                except ValueError:
+                    pass
+                if not q and self._waiters.get(tenant) is q:
+                    self._waiters.pop(tenant, None)
+                    try:
+                        self._rr_keys.remove(tenant)
+                    except ValueError:
+                        pass
+            raise
+
+    def release(self) -> None:
+        while self._rr_keys:
+            tenant = self._rr_keys.popleft()
+            q = self._waiters.get(tenant)
+            if not q:
+                self._waiters.pop(tenant, None)
+                continue
+            granted = False
+            while q:
+                fut = q.popleft()
+                if not fut.done():
+                    fut.set_result(None)
+                    granted = True
+                    break
+            if q:
+                self._rr_keys.append(tenant)
+            else:
+                self._waiters.pop(tenant, None)
+            if granted:
+                return
+        self._value += 1
+
+    async def acquire(self) -> bool:
+        return await self.acquire_for("default")
+
+    async def __aenter__(self) -> "RoundRobinSemaphore":
+        await self.acquire_for("default")
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.release()
+
+    @contextlib.asynccontextmanager
+    async def slot(self, key: str | None = None):
+        await self.acquire_for(key)
+        try:
+            yield self
+        finally:
+            self.release()
+
+
+@contextlib.asynccontextmanager
+async def _acquire_ewb_slot(sem: Any, key: str | None = None):
+    if hasattr(sem, "slot"):
+        async with sem.slot(key):
+            yield
+    else:
+        async with sem:
+            yield
 
 
 def get_default_session_manager() -> EasyWayBillSessionManager:
     return _DEFAULT_SESSION_MANAGER
 
 
-def get_ewb_request_semaphore(max_concurrent: int = 6) -> asyncio.Semaphore:
+def get_ewb_request_semaphore(max_concurrent: int = 12) -> RoundRobinSemaphore:
     """
-    Returns a process-wide asyncio.Semaphore (bound to the running event loop)
-    capping simultaneous Easy Way Bill /ewb/data API requests at `max_concurrent`.
+    Returns a process-wide RoundRobinSemaphore (bound to the running event loop)
+    capping simultaneous Easy Way Bill API requests at `max_concurrent` (default 12)
+    with fair round-robin scheduling across users / LR batches.
     """
-    limit = max(1, int(max_concurrent or 6))
+    limit = max(1, int(max_concurrent or 12))
     loop = asyncio.get_running_loop()
     with _EWB_SEMAPHORE_LOCK:
         entry = _EWB_SEMAPHORES.get(loop)
         if entry is None or entry[0] != limit:
-            sem = asyncio.Semaphore(limit)
+            sem = RoundRobinSemaphore(limit)
             _EWB_SEMAPHORES[loop] = (limit, sem)
             return sem
         return entry[1]
@@ -1300,13 +1415,14 @@ async def fetch_ewaybill_details(
     session_manager: EasyWayBillSessionManager | None = None,
     client: httpx.AsyncClient | None = None,
     context: dict[str, Any] | None = None,
-    semaphore: asyncio.Semaphore | None = None,
+    semaphore: asyncio.Semaphore | RoundRobinSemaphore | None = None,
+    round_robin_key: str | None = None,
 ) -> dict[str, Any]:
     """
     Fetches E-Way Bill details using primary `GET /ewb/refreshEwb` (live NIC data),
     renews authentication at most once on expired/invalid tokens, and falls back at most once
     to `GET /ewb/data` ONLY on eligible upstream retrieval failures.
-    Respects the shared concurrency semaphore for every HTTP call.
+    Respects the shared fair round-robin concurrency semaphore (default 12) for every HTTP call.
     """
     cfg = config or load_ewaybill_config()
     if not cfg.enabled:
@@ -1330,7 +1446,7 @@ async def fetch_ewaybill_details(
             return {"ok": False, "status": sess_res.get("status", "auth_error")}
 
         active_sess = sess_res["session"]
-        async with sem:
+        async with _acquire_ewb_slot(sem, round_robin_key):
             first_res = await _call_ewb_data_once(
                 http_client,
                 cfg,
@@ -1357,7 +1473,7 @@ async def fetch_ewaybill_details(
                 return {"ok": False, "status": refresh_res.get("status", "auth_error"), "fallback_used": False}
 
             active_sess = refresh_res["session"]
-            async with sem:
+            async with _acquire_ewb_slot(sem, round_robin_key):
                 second_res = await _call_ewb_data_once(
                     http_client,
                     cfg,
@@ -1384,7 +1500,7 @@ async def fetch_ewaybill_details(
             }
 
         print(f"[EasyWayBill] Primary /ewb/refreshEwb failed with {primary_status} for ewbNo={normalized_ewb}; invoking fallback /ewb/data once")
-        async with sem:
+        async with _acquire_ewb_slot(sem, round_robin_key):
             fallback_res = await _call_ewb_data_once(
                 http_client,
                 cfg,
@@ -2116,8 +2232,9 @@ async def enrich_ocr_result(
     session_manager: EasyWayBillSessionManager | None = None,
     client: httpx.AsyncClient | None = None,
     requested_ewaybill_no: str | None = None,
-    semaphore: asyncio.Semaphore | None = None,
+    semaphore: asyncio.Semaphore | RoundRobinSemaphore | None = None,
     ocr_field_values: dict[str, Any] | None = None,
+    round_robin_key: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """
     Fetches Easy Way Bill details for 1 or multiple valid 12-digit E-Way Bill numbers
@@ -2189,6 +2306,7 @@ async def enrich_ocr_result(
 
     mgr = session_manager or _DEFAULT_SESSION_MANAGER
     sem = semaphore or get_ewb_request_semaphore(cfg.max_concurrent_requests)
+    rr_key = str(round_robin_key or "").strip() or f"lr_{uuid.uuid4().hex[:8]}"
     owns_client = client is None
     http_client = client or httpx.AsyncClient()
 
@@ -2212,6 +2330,7 @@ async def enrich_ocr_result(
                     client=http_client,
                     context=context,
                     semaphore=sem,
+                    round_robin_key=rr_key,
                 )
             except asyncio.CancelledError:
                 raise
