@@ -364,11 +364,51 @@
 
     <!-- ==================================================================== -->
 
+    <!-- SCREEN 0: INITIAL SESSION CHECK LOADER / SERVER ERROR RETRY VIEW    -->
+
+    <!-- ==================================================================== -->
+
+    <section id="screen0_auth_loading" class="screen-view active max-w-md w-full mx-auto my-auto justify-center items-center p-4">
+
+      <div id="authLoadingView" class="flex flex-col items-center justify-center space-y-3 text-center">
+
+        <div class="w-9 h-9 rounded-full border-4 border-slate-200 border-t-sky-600 ewb-spin" aria-hidden="true"></div>
+
+        <p class="text-sm font-medium text-slate-600">Loading...</p>
+
+      </div>
+
+      <div id="authErrorView" class="hidden flex flex-col items-center justify-center space-y-3 text-center w-full max-w-sm">
+
+        <div class="w-11 h-11 rounded-full bg-red-50 border border-red-200 flex items-center justify-center text-red-600">
+
+          <i data-lucide="wifi-off" class="w-5 h-5"></i>
+
+        </div>
+
+        <p id="authErrorMessage" class="text-xs sm:text-sm text-slate-600 leading-relaxed">Unable to verify session. Please check your connection and try again.</p>
+
+        <button id="authRetryBtn" type="button" onclick="window.retrySessionRestore && window.retrySessionRestore()" class="inline-flex items-center space-x-1.5 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-semibold shadow-sm transition cursor-pointer">
+
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+
+          <span>Retry</span>
+
+        </button>
+
+      </div>
+
+    </section>
+
+
+
+    <!-- ==================================================================== -->
+
     <!-- SCREEN 1: LOGIN SCREEN (Mandatory OTP Validation First) -->
 
     <!-- ==================================================================== -->
 
-    <section id="screen1_login" class="screen-view active max-w-md w-full mx-auto my-auto overflow-y-auto" style="display: block;">
+    <section id="screen1_login" class="screen-view max-w-md w-full mx-auto my-auto overflow-y-auto" hidden style="display: none !important;">
 
       <div class="bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden">
 
@@ -6227,8 +6267,54 @@
 
 
 
-      // 24-Hour Session Persistence: Check active session with backend before showing login screen
-      async function checkAndRestoreSession() {
+      // 24-Hour Session Persistence: Check active session with backend before showing login/upload screen
+      const SESSION_PROBE_TIMEOUT_MS = 15000;
+      let _sessionCheckPromise = null;
+
+      function setAuthLoaderState(mode, errorText) {
+        const loaderSection = document.getElementById('screen0_auth_loading');
+        const loadingView = document.getElementById('authLoadingView');
+        const errorView = document.getElementById('authErrorView');
+        const errorMsgEl = document.getElementById('authErrorMessage');
+        const retryBtn = document.getElementById('authRetryBtn');
+        if (loaderSection) {
+          document.querySelectorAll('.screen-view').forEach(s => {
+            if (s.id === 'screen0_auth_loading') {
+              s.hidden = false;
+              s.removeAttribute('hidden');
+              s.classList.remove('hidden');
+              s.classList.add('active');
+              s.style.removeProperty('display');
+            } else {
+              s.hidden = true;
+              s.setAttribute('hidden', '');
+              s.classList.add('hidden');
+              s.classList.remove('active');
+              s.style.setProperty('display', 'none', 'important');
+            }
+          });
+        }
+        if (mode === 'error') {
+          if (loadingView) loadingView.classList.add('hidden');
+          if (errorView) errorView.classList.remove('hidden');
+          if (errorMsgEl && errorText) errorMsgEl.textContent = errorText;
+          if (retryBtn) retryBtn.disabled = false;
+        } else {
+          if (errorView) errorView.classList.add('hidden');
+          if (loadingView) loadingView.classList.remove('hidden');
+          if (retryBtn) retryBtn.disabled = true;
+        }
+        if (window.lucide && lucide.createIcons) lucide.createIcons();
+      }
+
+      async function _runSessionCheck() {
+        setAuthLoaderState('loading');
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timeoutId = controller ? setTimeout(() => controller.abort(), SESSION_PROBE_TIMEOUT_MS) : null;
+        let isServerOrNetworkError = false;
+        let errorMessage = 'Unable to connect to the server. Please check your connection and try again.';
+
+        let verifiedPayload = null;
         try {
           let savedUser = null;
           try {
@@ -6240,27 +6326,59 @@
           if (savedTok && !/^bnf_\d+$/.test(savedTok) && !savedTok.startsWith('dev_session_') && savedTok !== 'bnf_dev') {
             probeHeaders['Authorization'] = 'Bearer ' + savedTok;
           }
-          const resp = await fetch('/api/auth/me', {
+          const fetchOpts = {
             method: 'GET',
             credentials: 'same-origin',
             headers: probeHeaders
-          });
+          };
+          if (controller) fetchOpts.signal = controller.signal;
+
+          const resp = await fetch('/api/auth/me', fetchOpts);
           if (resp.ok) {
-            const data = await resp.json();
-            if (data.authenticated && data.user) {
+            let data = null;
+            try {
+              data = await resp.json();
+            } catch (_) {
+              data = null;
+            }
+            if (data && typeof data === 'object' && data.authenticated === true && data.user && typeof data.user === 'object') {
               const u = data.user;
               const matchedTok = (savedUser && savedUser.mobile === u.mobile && savedTok && !/^bnf_\d+$/.test(savedTok))
                 ? savedTok
                 : (u.token || null);
-              applySuccessfulLogin(u, matchedTok);
-              return true;
+              verifiedPayload = { user: u, token: matchedTok };
+            } else if (!data || typeof data !== 'object' || typeof data.authenticated !== 'boolean' || (data.authenticated === true && !data.user)) {
+              isServerOrNetworkError = true;
+              errorMessage = 'Received an invalid response from the server. Please retry.';
             }
+          } else if (resp.status !== 401 && resp.status !== 403) {
+            isServerOrNetworkError = true;
+            errorMessage = `Server unavailable (${resp.status}). Please retry.`;
           }
         } catch (e) {
-          console.warn('[Auth] Session probe offline/error:', e);
+          isServerOrNetworkError = true;
+          if (e && e.name === 'AbortError') {
+            errorMessage = 'Connection timed out due to slow network. Please retry.';
+          } else {
+            console.warn('[Auth] Session probe offline/error:', e);
+          }
+        } finally {
+          if (timeoutId !== null) clearTimeout(timeoutId);
         }
 
-        // Only when probe fails or session expired/unauthorized:
+        if (verifiedPayload) {
+          applySuccessfulLogin(verifiedPayload.user, verifiedPayload.token);
+          return true;
+        }
+
+        if (isServerOrNetworkError) {
+          currentUser = null;
+          updateUserBadge();
+          setAuthLoaderState('error', errorMessage);
+          return false;
+        }
+
+        // Expired session (401/403) or first-time user (authenticated: false):
         currentUser = null;
         verifiedBatch = [];
         deletedBatch = [];
@@ -6277,6 +6395,15 @@
         return false;
       }
 
+      function checkAndRestoreSession() {
+        if (_sessionCheckPromise) return _sessionCheckPromise;
+        _sessionCheckPromise = _runSessionCheck().finally(() => {
+          _sessionCheckPromise = null;
+        });
+        return _sessionCheckPromise;
+      }
+
+      window.retrySessionRestore = checkAndRestoreSession;
       checkAndRestoreSession();
 
 
@@ -6431,7 +6558,7 @@
 
     // --- Screen Router ---
 
-    let currentActiveScreenId = 'screen1_login';
+    let currentActiveScreenId = 'screen0_auth_loading';
 
     let step2OriginScreen = 'screen2_upload';
 
