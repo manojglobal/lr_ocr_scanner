@@ -660,7 +660,7 @@ class ExcelService {
                 return normRecord['ewaybillno'] ?? normRecord['ewaybill'] ?? '';
               case 'EwayBillDate':
                 final ewd = normRecord['ewaybilldate'] ?? normRecord['ewaybilldt'] ?? normRecord['grdate'] ?? normRecord['grdt'] ?? normRecord['date'] ?? '';
-                return ewd.isNotEmpty ? formatToDdMmYyyy(ewd) : '';
+                return ewd.isNotEmpty ? formatDateOrListToDdMmYyyy(ewd) : '';
               case 'ValidUpto':
                 return ewbValidUptoResolved;
               case 'InvoiceNo':
@@ -717,7 +717,7 @@ class ExcelService {
             }
             if (f.key == 'EwayBillDate' || f.key == 'ewaybilldt') {
               final ewd = normRecord['ewaybilldate'] ?? normRecord['ewaybilldt'] ?? normRecord['grdate'] ?? normRecord['grdt'] ?? normRecord['date'] ?? '';
-              return ewd.isNotEmpty ? formatToDdMmYyyy(ewd) : '';
+              return ewd.isNotEmpty ? formatDateOrListToDdMmYyyy(ewd) : '';
             }
             if (f.key == 'goods') {
               final gRaw = normRecord['goods'] ?? normRecord['commodity'] ?? normRecord['goodsdescription'] ?? '';
@@ -1548,7 +1548,7 @@ class ExcelService {
       }
       if (f.key == 'EwayBillDate' || f.key == 'ewaybilldt') {
         final ewd = (data['EwayBillDate'] ?? data['ewaybilldate'] ?? data['ewaybilldt'] ?? data['grdt *'] ?? data['grdt'] ?? data['date'] ?? '').trim();
-        return ewd.isNotEmpty ? formatToDdMmYyyy(ewd) : '';
+        return ewd.isNotEmpty ? formatDateOrListToDdMmYyyy(ewd) : '';
       }
       if (f.key == 'goods') {
         final gRaw = (data['goods'] ?? data['Goods'] ?? data['commodity'] ?? '').trim();

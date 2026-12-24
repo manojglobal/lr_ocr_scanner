@@ -1417,9 +1417,23 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
     contract_wt = clean_num(get_val("Contract wt", "contract wt", "contract_wt", "contract weight"))
     extra_mt = clean_num(get_val("Extra Mt", "extra mt", "extra_mt"))
     eway = get_val("ewaybillno", "eway bill no", "e-way bill", "ewb no")
-    eway_dt = _format_date_ddmmyyyy(
-        get_val("EwayBillDate", "ewaybilldate", "ewaybilldt", "eway_bill_date", "E-Way Bill Date", "e-way bill date", "ewb date", default=grdt)
-    )
+    raw_eway_dt = get_val("EwayBillDate", "ewaybilldate", "ewaybilldt", "eway_bill_date", "E-Way Bill Date", "e-way bill date", "ewb date", default=grdt)
+    ewb_meta_obj = data.get("ewaybill_enrichment") if isinstance(data.get("ewaybill_enrichment"), dict) else {}
+    ewb_items_list = ewb_meta_obj.get("ewaybill_items") if isinstance(ewb_meta_obj.get("ewaybill_items"), list) else []
+    ewb_manual_set = {str(k).strip() for k in (data.get("ewaybill_manual_fields") or []) if str(k).strip()}
+    if (
+        len(ewb_items_list) > 1
+        and "ewaybilldt" not in ewb_manual_set
+        and "," not in str(raw_eway_dt or "")
+    ):
+        row_ewb_dts = [
+            str(it.get("ewaybill_date") or "").strip()
+            for it in ewb_items_list
+            if isinstance(it, dict) and str(it.get("ewaybill_date") or "").strip()
+        ]
+        if row_ewb_dts:
+            raw_eway_dt = ", ".join(row_ewb_dts)
+    eway_dt = _format_date_or_list_ddmmyyyy(raw_eway_dt)
     invno = get_val("invoiceno", "invoice no", "bill no", "invoice number")
     invdt = _format_date_or_list_ddmmyyyy(get_val("invoiedt", "invoice date", "bill date", default=grdt))
 
@@ -1784,9 +1798,9 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
             v = None
         if h in ("Valid Upto", "ValidUpto"):
             v = _sanitize_ewb_valid_upto_or_list(v) or None
-        elif h in ("invoiedt", "InvoieDate"):
+        elif h in ("invoiedt", "InvoieDate", "ewaybilldt", "EwayBillDate"):
             v = _format_date_or_list_ddmmyyyy(v) or None
-        elif h in ("grdt", "grdt *", "stockdt", "stockdt ", "Loading Start date *", "ewaybilldt", "Valid Up to *", "GrDate", "DrivingValidUpto", "LoadingStartDate", "EwayBillDate", "ExpectedDeliveryDate", "OrderDate"):
+        elif h in ("grdt", "grdt *", "stockdt", "stockdt ", "Loading Start date *", "Valid Up to *", "GrDate", "DrivingValidUpto", "LoadingStartDate", "ExpectedDeliveryDate", "OrderDate"):
             v = _format_date_ddmmyyyy(v) or None
         elif h in ("LoadingTime", "Loading Time", "Loading Time *"):
             v = _format_time_hhmm(v) or None
@@ -2734,7 +2748,7 @@ def canonicalize_extracted_data(data_dict: dict, web_mode: bool = False) -> dict
         data_dict["Loading Start date *"] = valid_loading_dt
         data_dict["LoadingStartDate"] = valid_loading_dt
     raw_ewb_dt = get_val("EwayBillDate", "ewaybilldate", "ewaybilldt", "eway_bill_date", "E-Way Bill Date", "e-way bill date", "ewb date", default=formatted_date)
-    formatted_ewb_dt = _format_date_ddmmyyyy(raw_ewb_dt) if raw_ewb_dt else formatted_date
+    formatted_ewb_dt = _format_date_or_list_ddmmyyyy(raw_ewb_dt) if raw_ewb_dt else formatted_date
     if formatted_ewb_dt:
         data_dict["ewaybilldt"] = formatted_ewb_dt
         data_dict["EwayBillDate"] = formatted_ewb_dt

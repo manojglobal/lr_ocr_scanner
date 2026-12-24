@@ -1617,7 +1617,6 @@ def _extract_current_vehicle_no(ewb_data: dict[str, Any]) -> str:
 
 
 SHARED_EWB_LR_KEYS: tuple[str, ...] = (
-    "ewaybilldt",
     "cngr *",
     "cngrgstno *",
     "cnge *",
@@ -1852,8 +1851,12 @@ def _extract_aligned_ocr_rows(
         lr_ocr_summary["valgoods"] = raw_val
     if valid_dts:
         lr_ocr_summary["Valid Upto"] = ", ".join(valid_dts)
+    if ewb_dts:
+        lr_ocr_summary["ewaybilldt"] = ", ".join(ewb_dts)
 
     caller_ocr = ocr_field_values if isinstance(ocr_field_values, dict) else {}
+    if "ewaybilldt" in caller_ocr:
+        lr_ocr_summary["ewaybilldt"] = "" if caller_ocr["ewaybilldt"] is None else str(caller_ocr["ewaybilldt"]).strip()
     for sk in SHARED_EWB_LR_KEYS:
         if sk in caller_ocr:
             lr_ocr_summary[sk] = "" if caller_ocr[sk] is None else str(caller_ocr[sk]).strip()
@@ -2429,6 +2432,9 @@ async def enrich_ocr_result(
             if single_shared.get(sk):
                 candidate_fields[sk] = single_shared[sk]
                 api_backed_lr_fields.add(sk)
+        if single_item["ewaybill_date"] and "ewaybill_date" in single_uf:
+            candidate_fields["ewaybilldt"] = single_item["ewaybill_date"]
+            api_backed_lr_fields.add("ewaybilldt")
         if single_item["valid_upto"] and "valid_upto" in single_uf:
             candidate_fields["Valid Upto"] = single_item["valid_upto"]
             api_backed_lr_fields.add("Valid Upto")
@@ -2452,6 +2458,12 @@ async def enrich_ocr_result(
                 api_backed_lr_fields.add(sk)
             elif sk not in manual_set and isinstance(ocr_field_values, dict) and sk in ocr_field_values:
                 _apply_field_aliases(working, sk, lr_ocr_summary.get(sk, ""))
+
+        ewb_dt_vals = [it["ewaybill_date"] for it in row_items if it.get("ewaybill_date")]
+        if ewb_dt_vals:
+            candidate_fields["ewaybilldt"] = ", ".join(ewb_dt_vals)
+            if any("ewaybill_date" in (it.get("updated_fields") or []) for it in row_items):
+                api_backed_lr_fields.add("ewaybilldt")
 
         inv_nos = [it["invoice_no"] for it in row_items if it["invoice_no"]]
         if inv_nos:

@@ -395,7 +395,7 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
       'ExpectedDeliveryDate', 'Expected Delivery Date', 'OrderDate', 'Order Date', 'orderdt'
     };
     if (dateHeaders.contains(header) && res.isNotEmpty) {
-      if (header == 'invoiedt' || header == 'InvoieDate') {
+      if (header == 'invoiedt' || header == 'InvoieDate' || header == 'EwayBillDate' || header == 'ewaybilldt' || header == 'ewaybilldate') {
         return ExcelService.formatDateOrListToDdMmYyyy(res);
       }
       if (header == 'Valid Upto') {

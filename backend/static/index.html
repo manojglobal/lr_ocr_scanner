@@ -4300,7 +4300,7 @@
           break;
         case 'EwayBillDate': {
           const ewd = data['EwayBillDate'] || data['ewaybilldate'] || data['ewaybilldt'] || data['eway_bill_date'] || data['E-Way Bill Date'] || data['GrDate'] || data['grdt *'] || data['grdt'] || data['date'] || '';
-          return ewd ? formatDdMmYyyyWeb(ewd) : '';
+          return ewd ? formatDateOrListDdMmYyyyWeb(ewd) : '';
         }
         case 'ValidUpto': {
           const vuRaw = data['Valid Upto'] || data['ValidUpto'] || data['validupto'] || data['ewb valid upto'] || data['ewb_valid_upto'] || data['e-way bill valid upto'] || '';
@@ -10659,7 +10659,7 @@
 
       for (const dk of ['grdt', 'grdt *', 'stockdt', 'invoiedt', 'ewaybilldt', 'EwayBillDate', 'Valid Up to *', 'OrderDate', 'Order Date', 'ExpectedDeliveryDate', 'Expected Delivery Date']) {
         if (result.data[dk]) {
-          result.data[dk] = (dk === 'invoiedt')
+          result.data[dk] = (dk === 'invoiedt' || dk === 'ewaybilldt' || dk === 'EwayBillDate')
             ? formatDateOrListDdMmYyyyWeb(result.data[dk])
             : formatDdMmYyyyWeb(result.data[dk]);
         }
@@ -12337,6 +12337,7 @@
         ewaybill_no: ewbNo,
         invoice_no: String(it.invoice_no || it.invoiceno || '').trim(),
         invoice_date: formatDdMmYyyyWeb(it.invoice_date || it.invoiedt || ''),
+        ewaybill_date: formatDdMmYyyyWeb(it.ewaybill_date || it.ewaybilldt || ''),
         valid_upto: sanitizeEwbValidUptoWeb(it.valid_upto || it.validUpto || ''),
         invoice_value: String(it.invoice_value || it.valgoods || '').trim(),
         status,
@@ -12532,6 +12533,7 @@
 
       const joinCol = (getter) => nonEmpty.map(getter).filter(Boolean).join(', ');
       const ewbCsv = joinCol(r => String(r.ewaybill_no || '').trim());
+      const ewbDtCsv = joinCol(r => formatDdMmYyyyWeb(r.ewaybill_date || ''));
       const invNoCsv = joinCol(r => String(r.invoice_no || '').trim());
       const invDtCsv = joinCol(r => formatDdMmYyyyWeb(r.invoice_date || ''));
       const validUptoCsv = joinCol(r => sanitizeEwbValidUptoWeb(r.valid_upto || ''));
@@ -12541,6 +12543,10 @@
       d['invoiedt'] = invDtCsv;
       d['Valid Upto'] = validUptoCsv;
       d['validupto'] = validUptoCsv;
+      if (ewbDtCsv) {
+        d['ewaybilldt'] = ewbDtCsv;
+        d['EwayBillDate'] = ewbDtCsv;
+      }
 
       const setHiddenVal = (id, v) => {
         const el = document.getElementById(id);
@@ -12550,12 +12556,14 @@
       setHiddenVal('edit_invno', invNoCsv);
       setHiddenVal('edit_invdt', invDtCsv);
       setHiddenVal('edit_validupto', validUptoCsv);
+      if (ewbDtCsv) setHiddenVal('edit_ewaybilldt', ewbDtCsv);
 
       if (activeItem.ewaybill_enrichment) {
         activeItem.ewaybill_enrichment.ewaybill_no = ewbCsv;
         const aggUpdated = new Set(Array.isArray(activeItem.ewaybill_enrichment.updated_fields) ? activeItem.ewaybill_enrichment.updated_fields : []);
         [
           ['ewaybill_no', 'ewaybillno'],
+          ['ewaybill_date', 'ewaybilldt'],
           ['invoice_no', 'invoiceno'],
           ['invoice_date', 'invoiedt'],
           ['valid_upto', 'Valid Upto']
@@ -12906,14 +12914,14 @@
 
     function getSharedEwbLrKeysWeb() {
       return [
-        'ewaybilldt', 'cngr *', 'cngrgstno *', 'cnge *', 'cngegstno *',
+        'cngr *', 'cngrgstno *', 'cnge *', 'cngegstno *',
         'orgrefcode', 'destrefcode', 'PickupPoint', 'DeliveryPoint', 'Vehicle No *'
       ];
     }
 
     function reconcileSharedEwbFieldsAfterRowFetchWeb(targetItem, targetMeta, targetRow, respMeta, mergedPayloadData) {
       const sharedEwbLrKeys = getSharedEwbLrKeysWeb();
-      const rowOnlyKeys = new Set(['ewaybillno', 'invoiceno', 'invoiedt', 'Valid Upto', 'valgoods']);
+      const rowOnlyKeys = new Set(['ewaybillno', 'ewaybilldt', 'invoiceno', 'invoiedt', 'Valid Upto', 'valgoods']);
       const dataObj = (targetItem && targetItem.data) ? targetItem.data : {};
       const respApiVals = (respMeta.api_field_values && typeof respMeta.api_field_values === 'object') ? respMeta.api_field_values : {};
       const respUpdatedSet = new Set(Array.isArray(respMeta.updated_fields) ? respMeta.updated_fields : []);
@@ -13121,6 +13129,7 @@
             recordEwbRowFailedAttemptWeb(targetRow, rawEwb, prevAttempts + 1, nextStatus, nextBaseMsg);
           }
           targetRow.ewaybill_no = String(respRow.ewaybill_no || rawEwb).trim();
+          targetRow.ewaybill_date = formatDdMmYyyyWeb(respRow.ewaybill_date || mergedPayloadData['ewaybilldt'] || targetRow.ewaybill_date || '');
           targetRow.invoice_no = String(respRow.invoice_no || mergedPayloadData['invoiceno'] || targetRow.invoice_no || '').trim();
           targetRow.invoice_date = formatDdMmYyyyWeb(respRow.invoice_date || mergedPayloadData['invoiedt'] || targetRow.invoice_date || '');
           targetRow.valid_upto = sanitizeEwbValidUptoWeb(respRow.valid_upto || mergedPayloadData['Valid Upto'] || targetRow.valid_upto || '');
@@ -14136,7 +14145,7 @@
       const grdtFmtVal = formatDdMmYyyyWeb(d['grdt'] || d['grdt *'] || d['stockdt'] || d['stockdt '] || '');
       setVal('edit_grdt', grdtFmtVal);
       const rawEwbDtVal = d['EwayBillDate'] || d['ewaybilldt'] || d['eway_bill_date'] || d['E-Way Bill Date'] || '';
-      const ewbDtFmtVal = formatDdMmYyyyWeb(ewbProtected.has('ewaybilldt') && rawEwbDtVal ? rawEwbDtVal : (rawEwbDtVal || grdtFmtVal || ''));
+      const ewbDtFmtVal = formatDateOrListDdMmYyyyWeb(ewbProtected.has('ewaybilldt') && rawEwbDtVal ? rawEwbDtVal : (rawEwbDtVal || grdtFmtVal || ''));
       setVal('edit_ewaybilldt', ewbDtFmtVal);
       const grdtInputEl = document.getElementById('edit_grdt');
       if (grdtInputEl) grdtInputEl.dataset.prevMirrorVal = grdtFmtVal;
