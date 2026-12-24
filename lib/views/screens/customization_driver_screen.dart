@@ -5,6 +5,7 @@ import '../../state/batch_controller.dart';
 import '../widgets/billing_image_viewer.dart';
 import '../widgets/date_picker_field_helper.dart';
 import '../widgets/inline_searchable_dropdown_field.dart';
+import '../widgets/multi_lr_switcher_bar.dart';
 import '../widgets/step_indicator_bar.dart';
 import 'batch_queue_screen.dart';
 import 'edit_bilty_screen.dart';
@@ -726,6 +727,20 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
       clearExportedAt: true,
     );
     widget.controller.updateItem(newItem);
+
+    final nextPending = MultiLrSwitcherBar.nextPendingFor(widget.controller, newItem);
+    if (nextPending != null) {
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => EditBiltyScreen(
+            item: nextPending,
+            controller: widget.controller,
+          ),
+        ),
+        (route) => route.isFirst,
+      );
+      return;
+    }
 
     // Web Parity: Navigate directly to Step 3: LR List (BatchQueueScreen)
     Navigator.of(context).pushAndRemoveUntil(

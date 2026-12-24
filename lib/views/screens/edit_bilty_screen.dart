@@ -9,6 +9,7 @@ import '../../state/batch_controller.dart';
 import '../widgets/billing_image_viewer.dart';
 import '../widgets/date_picker_field_helper.dart';
 import '../widgets/inline_searchable_dropdown_field.dart';
+import '../widgets/multi_lr_switcher_bar.dart';
 import '../widgets/step_indicator_bar.dart';
 import 'batch_queue_screen.dart';
 import 'customization_driver_screen.dart';
@@ -1732,6 +1733,22 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       ),
       body: Column(
         children: [
+          MultiLrSwitcherBar(
+            currentItem: _currentItem,
+            controller: widget.controller,
+            onSelectItem: (nextItem) {
+              widget.controller.updateItem(_collectUpdatedItem());
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(
+                  builder: (_) => EditBiltyScreen(
+                    item: nextItem,
+                    controller: widget.controller,
+                    onVerified: widget.onVerified,
+                  ),
+                ),
+              );
+            },
+          ),
           // Fallback notice banner if any
           if (_currentItem.isFallbackOcr)
             Container(

@@ -241,6 +241,9 @@ class GeminiBackendService {
     }
 
     request.fields['client_source'] = 'web';
+    if (lowerPath.endsWith('.pdf')) {
+      request.fields['allow_multi_lr'] = 'true';
+    }
 
     if (sessionToken != null && sessionToken.isNotEmpty) {
 
@@ -265,6 +268,70 @@ class GeminiBackendService {
       final Map<String, dynamic> jsonResponse = jsonDecode(responseBody);
       if (jsonResponse['success'] == false) {
         return _parseFailureFromMap(200, jsonResponse, responseBody);
+      }
+
+      if (jsonResponse['multi_lr'] == true && jsonResponse['documents'] is List) {
+        final rawDocs = jsonResponse['documents'] as List;
+        final batchId = (jsonResponse['batch_id'] ?? '').toString();
+        final sourceFilename = (jsonResponse['source_filename'] ?? sendFileName).toString();
+        final totalPages = (jsonResponse['total_pages'] ?? '').toString();
+        final sourceFileUrl = (jsonResponse['source_file_url'] ?? '').toString();
+        final sourceSavedFilename = (jsonResponse['source_saved_filename'] ?? '').toString();
+        final parsedDocs = <ExtractionResult>[];
+        for (var i = 0; i < rawDocs.length; i++) {
+          final entry = rawDocs[i];
+          if (entry is! Map) continue;
+          final docJson = Map<String, dynamic>.from(entry);
+          final dTitle = docJson['document_title'] ?? 'Handwritten Document';
+          final dNotes = docJson['confidence_notes'] ?? '';
+          final dRaw = (docJson['data'] is Map) ? Map<String, dynamic>.from(docJson['data'] as Map) : <String, dynamic>{};
+          final dData = <String, String>{};
+          dRaw.forEach((k, v) => dData[k.toString()] = v?.toString() ?? '');
+          for (final metaKey in ['preview_image', 'preview_url', 'file_url', 'saved_filename', 'file_path', 'upload_id', 'page_count', 'multi_lr_batch_id', 'source_filename', 'source_total_pages', 'source_file_url', 'source_saved_filename', 'group_index', 'group_count']) {
+            if (docJson[metaKey] != null && docJson[metaKey].toString().isNotEmpty) {
+              dData[metaKey] = docJson[metaKey].toString();
+            }
+          }
+          if (docJson['preview_pages'] is List) {
+            dData['preview_pages'] = jsonEncode(docJson['preview_pages']);
+          }
+          if ((dData['multi_lr_batch_id'] ?? '').isEmpty && batchId.isNotEmpty) dData['multi_lr_batch_id'] = batchId;
+          if ((dData['source_filename'] ?? '').isEmpty && sourceFilename.isNotEmpty) dData['source_filename'] = sourceFilename;
+          if ((dData['source_total_pages'] ?? '').isEmpty && totalPages.isNotEmpty) dData['source_total_pages'] = totalPages;
+          if ((dData['source_file_url'] ?? '').isEmpty && sourceFileUrl.isNotEmpty) dData['source_file_url'] = sourceFileUrl;
+          if ((dData['source_saved_filename'] ?? '').isEmpty && sourceSavedFilename.isNotEmpty) dData['source_saved_filename'] = sourceSavedFilename;
+          dData.putIfAbsent('group_index', () => '$i');
+          dData.putIfAbsent('group_count', () => '${rawDocs.length}');
+          final tInfo = _detectTableOrColumns(dData, dTitle.toString());
+          parsedDocs.add(
+            ExtractionResult.success(
+              data: dData,
+              missingFields: const [],
+              rawText: 'Document: $dTitle\nNotes: $dNotes',
+              tableHeaders: tInfo.headers,
+              tableRows: tInfo.rows,
+              structureType: tInfo.rows.isNotEmpty ? 'mixed' : 'form',
+              message: dNotes.toString().isNotEmpty ? dNotes.toString() : null,
+              ewaybillEnrichment: docJson['ewaybill_enrichment'] is Map
+                  ? Map<String, dynamic>.from(docJson['ewaybill_enrichment'] as Map)
+                  : null,
+            ),
+          );
+        }
+        if (parsedDocs.isNotEmpty) {
+          final first = parsedDocs.first;
+          return ExtractionResult.success(
+            data: first.data,
+            missingFields: first.missingFields,
+            rawText: first.rawText,
+            tableHeaders: first.tableHeaders,
+            tableRows: first.tableRows,
+            structureType: first.structureType,
+            message: first.message,
+            ewaybillEnrichment: first.ewaybillEnrichment,
+            multiDocuments: parsedDocs,
+          );
+        }
       }
 
       final String documentTitle = jsonResponse['document_title'] ?? 'Handwritten Document';

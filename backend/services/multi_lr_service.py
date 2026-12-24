@@ -1,0 +1,518 @@
+"""Isolated service for handling Multiple LRs in a Single PDF.
+
+Design guarantees:
+- Reuses existing OCR, validation, E-Way Bill enrichment, storage, and cloud sync.
+- Zero extra Gemini calls for normal single-LR PDFs (invoked only after text-layer
+  pre-check OR the existing first Gemini call confirms multiple distinct LRs).
+- Preserves the original uploaded PDF untouched alongside the separated LR PDFs.
+- Processes each detected LR sequentially (one by one) with per-LR failure isolation
+  so successful LRs remain available even if one LR fails.
+- Enforces no additional max-LR cap beyond the existing 15-page upload limit.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import os
+import re
+import uuid
+from datetime import datetime
+from typing import Any, Awaitable, Callable
+
+import fitz
+import google.generativeai as genai
+from fastapi import UploadFile
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+
+class MultiLrGroupSchema(BaseModel):
+    lr_number: str
+    pages: list[int]
+
+
+class MultiLrGroupingResponse(BaseModel):
+    groups: list[MultiLrGroupSchema]
+
+
+class _EmptyForm(dict):
+    def getlist(self, _key: str) -> list[Any]:
+        return []
+
+
+class InternalSplitRequest:
+    """Minimal Request proxy forwarding auth/disconnect info with an empty form.
+
+    Lets multi-LR processing reuse the untouched single-LR endpoint handler for
+    each split PDF without duplicating OCR, validation, EWB, or storage logic.
+    """
+
+    def __init__(self, source_request: Any):
+        self._src = source_request
+        self._empty_form = _EmptyForm()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._src, name)
+
+    async def form(self) -> Any:
+        return self._empty_form
+
+    async def is_disconnected(self) -> bool:
+        if hasattr(self._src, "is_disconnected"):
+            return bool(await self._src.is_disconnected())
+        return False
+
+
+def is_single_pdf_upload(all_uploads: list[UploadFile], allow_multi_lr: bool) -> bool:
+    """Returns True only when allow_multi_lr is opted in for a single PDF upload."""
+    if not allow_multi_lr or len(all_uploads) != 1:
+        return False
+    uf = all_uploads[0]
+    fname = (uf.filename or "").strip().lower()
+    ctype = (uf.content_type or "").strip().lower()
+    return fname.endswith(".pdf") or ctype == "application/pdf"
+
+
+def split_pdf_bytes_by_pages(pdf_bytes: bytes, page_indices_0based: list[int]) -> bytes:
+    """Extracts the specified 0-based page indices from a PDF into a new PDF."""
+    src_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    out_doc = fitz.open()
+    try:
+        max_idx = len(src_doc)
+        for p_idx in page_indices_0based:
+            if 0 <= p_idx < max_idx:
+                out_doc.insert_pdf(src_doc, from_page=p_idx, to_page=p_idx)
+        if len(out_doc) == 0:
+            raise ValueError("No valid pages selected for split PDF.")
+        return out_doc.tobytes()
+    finally:
+        out_doc.close()
+        src_doc.close()
+
+
+def render_pdf_preview_bytes_sync(pdf_bytes: bytes, dpi: int = 120) -> tuple[list[bytes], list[str], list[str]]:
+    """Renders all PDF pages to JPEG preview bytes and extracts text hints & labels."""
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    previews: list[bytes] = []
+    texts: list[str] = []
+    labels: list[str] = []
+    try:
+        for p_idx, page in enumerate(doc):
+            texts.append(page.get_text() or "")
+            pix = page.get_pixmap(dpi=dpi)
+            previews.append(pix.tobytes("jpeg", jpg_quality=85))
+            labels.append(f"Page {p_idx + 1}")
+        return previews, texts, labels
+    finally:
+        doc.close()
+
+
+def try_group_from_page_lr_entries(
+    page_lr_entries: list[dict[str, Any]] | None,
+    n_pages: int,
+    normalize_lr_fn: Callable[[str], str],
+    clean_grno_fn: Callable[[str], str],
+) -> list[dict[str, Any]]:
+    """Zero-extra-call grouping fast path when EVERY page is already assigned an LR number."""
+    if not isinstance(page_lr_entries, list) or len(page_lr_entries) != n_pages or n_pages < 2:
+        return []
+
+    by_lr: dict[str, dict[str, Any]] = {}
+    groups: list[dict[str, Any]] = []
+    for idx, entry in enumerate(page_lr_entries):
+        if not isinstance(entry, dict) or not entry.get("is_consignment_note"):
+            # Unassigned supporting page (invoice / EWB / back page) -> need Gemini grouping
+            return []
+        raw_lr = str(entry.get("lr_number") or "").strip()
+        norm_lr = normalize_lr_fn(clean_grno_fn(raw_lr)) if raw_lr else ""
+        if not norm_lr or norm_lr == "0" or len(norm_lr) < 2:
+            return []
+        if norm_lr in by_lr:
+            by_lr[norm_lr]["page_indices"].append(idx)
+        else:
+            grp = {"lr_number": raw_lr, "page_indices": [idx]}
+            by_lr[norm_lr] = grp
+            groups.append(grp)
+
+    if len(groups) < 2:
+        return []
+    for grp in groups:
+        grp["page_indices"].sort()
+    groups.sort(key=lambda g: g["page_indices"][0])
+    return groups
+
+
+def detect_lr_page_groups_gemini(
+    *,
+    model: Any,
+    preview_bytes_list: list[bytes],
+    page_labels: list[str] | None,
+    page_texts: list[str] | None,
+    safety_settings: Any,
+    to_gemini_schema_fn: Callable[[Any], Any],
+    normalize_lr_fn: Callable[[str], str],
+    clean_grno_fn: Callable[[str], str],
+) -> list[dict[str, Any]]:
+    """Groups a confirmed multi-LR PDF's pages by distinct LR using Gemini.
+
+    Only called when multiple LRs are already confirmed (text layer or first OCR call)
+    and supporting pages (invoices/E-Way Bills) need to be assigned to their parent LR.
+    """
+    n_pages = len(preview_bytes_list)
+    if n_pages < 2:
+        return []
+
+    parts: list[Any] = [
+        (
+            "You are inspecting a multi-page logistics PDF containing MULTIPLE distinct "
+            "LR / Consignment Note (Bilty) documents, each possibly followed by supporting pages "
+            "(Tax Invoices, E-Way Bills, packing lists, gate passes, delivery receipts, or back pages).\n"
+            f"Total pages: {n_pages} (numbered 1 to {n_pages}).\n\n"
+            "Rules:\n"
+            "1. Pages may be rotated 90 or 180 degrees; read rotated pages carefully to find LR/Bilty/GR No, "
+            "Invoice No, and E-Way Bill No.\n"
+            "2. Identify each distinct LR / Consignment Note by its LR / Bilty / GR / Consignment number "
+            "(even if multiple LRs share the same Vehicle No, Seal No, Consignor, Date, and Route — "
+            "e.g. multi-point unloading).\n"
+            "3. Group EVERY page belonging to the same LR together (LR copy + its matching invoices, "
+            "E-Way Bills, packing lists, back pages, etc., matching by LR No, Invoice No, E-Way Bill No, "
+            "and page sequence).\n"
+            "4. Never put the same page in two different groups.\n"
+            "5. Never create a separate LR group for a standalone invoice/E-Way Bill that belongs to an LR.\n"
+            "6. If all pages actually belong to a single LR, return 1 group with all pages.\n"
+            "7. Use 1-based page numbers."
+        )
+    ]
+
+    for idx, p_bytes in enumerate(preview_bytes_list):
+        lbl = page_labels[idx] if (page_labels and idx < len(page_labels)) else f"Page {idx + 1}"
+        snippet = ""
+        if page_texts and idx < len(page_texts) and page_texts[idx]:
+            txt_clean = re.sub(r"\s+", " ", str(page_texts[idx])).strip()[:260]
+            if txt_clean:
+                snippet = f" [Text hint: {txt_clean}]"
+        parts.append(f"--- Page {idx + 1} ({lbl}) ---{snippet}")
+        parts.append({"mime_type": "image/jpeg", "data": p_bytes})
+
+    try:
+        resp = model.generate_content(
+            parts,
+            generation_config=genai.GenerationConfig(
+                response_mime_type="application/json",
+                response_schema=to_gemini_schema_fn(MultiLrGroupingResponse),
+                temperature=0.0,
+            ),
+            safety_settings=safety_settings,
+        )
+        raw_txt = (resp.text or "").strip()
+        if raw_txt.startswith("```json"):
+            raw_txt = raw_txt[7:]
+        if raw_txt.startswith("```"):
+            raw_txt = raw_txt[3:]
+        if raw_txt.endswith("```"):
+            raw_txt = raw_txt[:-3]
+        parsed = json.loads(raw_txt.strip())
+        raw_groups = parsed.get("groups") if isinstance(parsed, dict) else None
+        if not isinstance(raw_groups, list):
+            return []
+    except Exception as exc:
+        print(f"[Multi-LR Grouping] Notice: grouping failed: {exc}")
+        return []
+
+    merged_by_lr: dict[str, dict[str, Any]] = {}
+    groups_list: list[dict[str, Any]] = []
+    assigned_pages: set[int] = set()
+
+    for g in raw_groups:
+        if not isinstance(g, dict):
+            continue
+        raw_lr = str(g.get("lr_number") or "").strip()
+        raw_pages = g.get("pages")
+        if not isinstance(raw_pages, list):
+            continue
+        valid_pages: list[int] = []
+        for p in raw_pages:
+            try:
+                p_idx = int(p) - 1
+            except (TypeError, ValueError):
+                continue
+            if 0 <= p_idx < n_pages and p_idx not in assigned_pages:
+                valid_pages.append(p_idx)
+                assigned_pages.add(p_idx)
+        if not valid_pages:
+            continue
+        valid_pages.sort()
+
+        norm_lr = normalize_lr_fn(clean_grno_fn(raw_lr)) if raw_lr else ""
+        if norm_lr and norm_lr != "0" and len(norm_lr) >= 2 and norm_lr in merged_by_lr:
+            merged_by_lr[norm_lr]["page_indices"] = sorted(
+                set(merged_by_lr[norm_lr]["page_indices"]) | set(valid_pages)
+            )
+            continue
+
+        entry = {"lr_number": raw_lr, "page_indices": valid_pages}
+        groups_list.append(entry)
+        if norm_lr and norm_lr != "0" and len(norm_lr) >= 2:
+            merged_by_lr[norm_lr] = entry
+
+    if not groups_list:
+        return []
+
+    groups_list.sort(key=lambda item: item["page_indices"][0])
+
+    # Attach any omitted orphan pages to the preceding group (or group 0)
+    for orphan in range(n_pages):
+        if orphan in assigned_pages:
+            continue
+        target_grp = groups_list[0]
+        for cand_grp in groups_list:
+            if cand_grp["page_indices"][0] < orphan:
+                target_grp = cand_grp
+            else:
+                break
+        target_grp["page_indices"].append(orphan)
+        target_grp["page_indices"].sort()
+        assigned_pages.add(orphan)
+
+    return groups_list
+
+
+def _save_original_pdf_sync(
+    *,
+    raw_pdf_bytes: bytes,
+    original_filename: str,
+    batch_id: str,
+    actor: dict[str, Any],
+    total_pages: int,
+    audit_snapshot_mod: Any,
+    file_lifecycle_mod: Any,
+) -> tuple[str, str]:
+    """Saves the original untouched multi-LR PDF alongside the split per-LR PDFs."""
+    base_name = os.path.basename(original_filename or "multi_lr.pdf")
+    stem, ext = os.path.splitext(base_name)
+    if not ext or ext.lower() != ".pdf":
+        ext = ".pdf"
+    clean_stem = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", stem)[:35]
+    saved_filename, saved_path = audit_snapshot_mod.save_uploaded_lr_document(
+        file_bytes=raw_pdf_bytes,
+        original_filename=f"{clean_stem}_ORIGINAL{ext}",
+        lr_no=batch_id,
+    )
+    try:
+        file_lifecycle_mod.register_uploaded_image(
+            filename=saved_filename,
+            saved_path=saved_path,
+            original_filename=original_filename,
+            file_id=batch_id,
+            user_name=actor.get("user_name") or "",
+            user_mobile=actor.get("user_mobile") or "",
+            user_id=actor.get("user_id") or None,
+            custom_meta={
+                "is_multi_lr_original": True,
+                "multi_lr_batch_id": batch_id,
+                "page_count": total_pages,
+                "saved_filename": saved_filename,
+                "original_filename": original_filename,
+                "snapshot_path": saved_path,
+                "user_id": actor.get("user_id") or "",
+                "user_mobile": actor.get("user_mobile") or "",
+                "created_by": actor.get("user_name") or "",
+            },
+            initial_data={},
+        )
+    except Exception as exc:
+        print(f"[Multi-LR] Non-critical lifecycle registration notice for original PDF: {exc}")
+    return saved_filename, f"/snapshots/{saved_filename}"
+
+
+def _extract_error_message(resp_obj: Any) -> str:
+    if isinstance(resp_obj, JSONResponse):
+        try:
+            body = json.loads(bytes(resp_obj.body).decode("utf-8"))
+            return str(body.get("message") or body.get("detail") or body.get("error_code") or "Validation failed")
+        except Exception:
+            return f"HTTP {resp_obj.status_code}"
+    return str(resp_obj)
+
+
+async def process_multi_lr_pdf(
+    *,
+    raw_pdf_bytes: bytes,
+    original_filename: str,
+    pdf_page_count: int,
+    preview_bytes_list: list[bytes],
+    page_labels: list[str],
+    page_texts: list[str],
+    page_lr_entries: list[dict[str, Any]] | None,
+    model: Any,
+    safety_settings: Any,
+    to_gemini_schema_fn: Callable[[Any], Any],
+    normalize_lr_fn: Callable[[str], str],
+    clean_grno_fn: Callable[[str], str],
+    actor: dict[str, Any],
+    audit_snapshot_mod: Any,
+    file_lifecycle_mod: Any,
+    extract_single_pdf_fn: Callable[[bytes, str], Awaitable[Any]],
+) -> Any | None:
+    """Orchestrates grouping, original PDF preservation, splitting, and sequential OCR.
+
+    Returns:
+      - JSONResponse (multi_lr=True) when >= 2 LRs succeed OR >= 1 succeeds with partial failures.
+      - Single ParsedDocument when 1 LR succeeds and none fail.
+      - JSONResponse (422) when multiple groups are detected and all fail.
+      - None when <= 1 LR group is found (caller should fall back to normal single-LR rejection/flow).
+    """
+    if pdf_page_count < 2 or not raw_pdf_bytes:
+        return None
+
+    if not preview_bytes_list or len(preview_bytes_list) != pdf_page_count:
+        preview_bytes_list, page_texts, page_labels = await asyncio.to_thread(
+            render_pdf_preview_bytes_sync, raw_pdf_bytes
+        )
+
+    # Zero-extra-call fast path when every page is already labeled with an LR number
+    lr_groups = try_group_from_page_lr_entries(
+        page_lr_entries,
+        len(preview_bytes_list),
+        normalize_lr_fn,
+        clean_grno_fn,
+    )
+    if not lr_groups:
+        lr_groups = await asyncio.to_thread(
+            detect_lr_page_groups_gemini,
+            model=model,
+            preview_bytes_list=preview_bytes_list,
+            page_labels=page_labels,
+            page_texts=page_texts,
+            safety_settings=safety_settings,
+            to_gemini_schema_fn=to_gemini_schema_fn,
+            normalize_lr_fn=normalize_lr_fn,
+            clean_grno_fn=clean_grno_fn,
+        )
+
+    if len(lr_groups) < 2:
+        return None
+
+    batch_id = f"MB_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    print(
+        f"[Multi-LR] Confirmed {len(lr_groups)} LR groups in '{original_filename}' "
+        f"({pdf_page_count} pages). Preserving original PDF and processing sequentially..."
+    )
+
+    source_saved_filename, source_file_url = await asyncio.to_thread(
+        _save_original_pdf_sync,
+        raw_pdf_bytes=raw_pdf_bytes,
+        original_filename=original_filename,
+        batch_id=batch_id,
+        actor=actor,
+        total_pages=pdf_page_count,
+        audit_snapshot_mod=audit_snapshot_mod,
+        file_lifecycle_mod=file_lifecycle_mod,
+    )
+
+    base_stem, _ = os.path.splitext(os.path.basename(original_filename or "document.pdf"))
+    safe_stem = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", base_stem)[:35]
+
+    docs_out: list[dict[str, Any]] = []
+    single_doc_obj: Any = None
+    failed_groups: list[dict[str, Any]] = []
+
+    for g_idx, grp in enumerate(lr_groups):
+        grp_indices = grp["page_indices"]
+        lr_hint = str(grp.get("lr_number") or "").strip()
+        human_pages = [i + 1 for i in grp_indices]
+        lr_tag = re.sub(r"[^a-zA-Z0-9]", "", lr_hint)[:20] or f"part{g_idx + 1}"
+        split_filename = f"{safe_stem}_LR_{lr_tag}.pdf"
+
+        print(
+            f"[Multi-LR] Processing LR {g_idx + 1}/{len(lr_groups)} "
+            f"(hint='{lr_hint}', pages={human_pages})..."
+        )
+        try:
+            split_bytes = await asyncio.to_thread(split_pdf_bytes_by_pages, raw_pdf_bytes, grp_indices)
+            res = await extract_single_pdf_fn(split_bytes, split_filename)
+            if isinstance(res, JSONResponse):
+                err_msg = _extract_error_message(res)
+                print(f"[Multi-LR] Group {g_idx + 1} rejected ({res.status_code}): {err_msg}")
+                failed_groups.append(
+                    {
+                        "group_index": g_idx,
+                        "lr_number": lr_hint,
+                        "pages": human_pages,
+                        "error": err_msg,
+                    }
+                )
+                continue
+
+            doc_dict = res.model_dump() if hasattr(res, "model_dump") else dict(res)
+            doc_dict["multi_lr_batch_id"] = batch_id
+            doc_dict["source_filename"] = original_filename
+            doc_dict["source_total_pages"] = pdf_page_count
+            doc_dict["source_file_url"] = source_file_url
+            doc_dict["source_saved_filename"] = source_saved_filename
+            doc_dict["group_index"] = len(docs_out)
+            doc_dict["group_count"] = len(lr_groups)
+            docs_out.append(doc_dict)
+            if single_doc_obj is None:
+                single_doc_obj = res
+        except Exception as exc:
+            err_msg = str(getattr(exc, "detail", None) or exc)
+            print(f"[Multi-LR] Group {g_idx + 1} failed independently: {err_msg}")
+            failed_groups.append(
+                {
+                    "group_index": g_idx,
+                    "lr_number": lr_hint,
+                    "pages": human_pages,
+                    "error": err_msg,
+                }
+            )
+
+    if docs_out:
+        total_ok = len(docs_out)
+        for idx_ok, d_ok in enumerate(docs_out):
+            d_ok["group_index"] = idx_ok
+            d_ok["group_count"] = total_ok
+
+        if total_ok == 1 and not failed_groups and single_doc_obj is not None:
+            return single_doc_obj
+
+        return JSONResponse(
+            content={
+                "success": True,
+                "multi_lr": True,
+                "batch_id": batch_id,
+                "source_filename": original_filename,
+                "source_file_url": source_file_url,
+                "source_saved_filename": source_saved_filename,
+                "total_pages": pdf_page_count,
+                "lr_count": total_ok,
+                "failed_count": len(failed_groups),
+                "failed_groups": failed_groups,
+                "documents": docs_out,
+            }
+        )
+
+    return JSONResponse(
+        status_code=422,
+        content={
+            "success": False,
+            "error_code": "MULTI_LR_FAILED",
+            "title": "Unable to Extract LRs",
+            "message": "Multiple LRs were detected in the PDF, but none could be extracted cleanly. Please review the PDF and try again.",
+            "detail": "Multiple LRs were detected in the PDF, but none could be extracted cleanly. Please review the PDF and try again.",
+            "source_file_url": source_file_url,
+            "source_saved_filename": source_saved_filename,
+            "failed_groups": failed_groups,
+        },
+    )
+
+
+def make_single_pdf_upload(pdf_bytes: bytes, filename: str) -> UploadFile:
+    """Wraps split PDF bytes as a Starlette/FastAPI UploadFile for reuse of existing handler."""
+    return UploadFile(
+        file=io.BytesIO(pdf_bytes),
+        filename=filename,
+        headers={"content-type": "application/pdf"},
+    )

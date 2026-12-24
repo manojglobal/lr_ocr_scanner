@@ -33,6 +33,7 @@
   <!-- PDF-Lib for Client-Side Multi-Page PDF Assembly -->
 
   <script src="https://unpkg.com/pdf-lib@1.17.9/dist/pdf-lib.min.js"></script>
+  <script src="/static/multi_lr.js"></script>
 
   <script>
 
@@ -804,6 +805,8 @@
 
     <section id="screen4_edit" class="screen-view max-w-7xl w-full mx-auto h-full min-h-0 flex flex-col overflow-hidden" hidden style="display: none !important;">
 
+      <div id="multiLrBatchBar" class="hidden shrink-0 mb-3"></div>
+
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch w-full h-full min-h-0 flex-1 overflow-hidden">
 
       <!-- Left Panel: LR Image Preview (matching second_step.png) -->
@@ -1446,6 +1449,8 @@
     <!-- ==================================================================== -->
 
     <section id="screen4b_customization" class="screen-view max-w-7xl w-full mx-auto h-full min-h-0 flex flex-col overflow-hidden" hidden style="display: none !important;">
+
+      <div id="multiLrBatchBar_custom" class="hidden shrink-0 mb-3"></div>
 
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch w-full h-full min-h-0 flex-1 overflow-hidden">
 
@@ -4658,6 +4663,15 @@
     let currentPreviewSheet = 'sheet1'; // 'sheet1' or 'audit'
 
     let activeItem = null;  // Currently editing / viewing bilty
+    if (window.MultiLrUI && typeof window.MultiLrUI.configure === 'function') {
+      window.MultiLrUI.configure({
+        getBatch: () => verifiedBatch,
+        getActive: () => activeItem,
+        setActive: (v) => { activeItem = v; },
+        getScreen: () => currentActiveScreenId,
+        getUser: () => currentUser
+      });
+    }
 
     let resendTimer = null;
 
@@ -6702,6 +6716,9 @@
 
         }
 
+        if (window.MultiLrUI && typeof window.MultiLrUI.renderBar === 'function') {
+          window.MultiLrUI.renderBar(activeItem);
+        }
         loadLrImagePreview(activeItem);
 
       }
@@ -10442,6 +10459,7 @@
           const formData = new FormData();
           formData.append('file', file);
           formData.append('client_source', 'web');
+          if (isPdfCandidate) formData.append('allow_multi_lr', 'true');
           if (currentUser) {
             if (currentUser.id) formData.append('user_id', currentUser.id);
             if (currentUser.mobile) formData.append('user_mobile', currentUser.mobile);
@@ -10496,6 +10514,17 @@
             imageSrcPromise,
             isOrangeYellowPromise
           ]);
+          if (result && result.multi_lr === true && Array.isArray(result.documents) &&
+              window.MultiLrUI && typeof window.MultiLrUI.handleResponse === 'function') {
+            const addedItems = window.MultiLrUI.handleResponse(result, file.name);
+            if (addedItems.length === 0) {
+              showUploadLrValidationModal('All detected LRs already exist in your list.');
+              navigateTo('screen2_upload');
+              return;
+            }
+            processedCount += addedItems.length;
+            activeItem = addedItems[0];
+          } else {
           if (!result || !result.data) {
             showServerConnectionErrorModal('Unable to validate document. Please try again.');
             navigateTo('screen2_upload');
@@ -10581,6 +10610,7 @@
           saveRecentUploadWeb(item, true, true);
           processedCount++;
           activeItem = item;
+          }
         }
 
       } catch (err) {
@@ -16693,6 +16723,11 @@
 
       renderBatchTable();
 
+      if (window.MultiLrUI && typeof window.MultiLrUI.advanceToNextPending === 'function' &&
+          window.MultiLrUI.advanceToNextPending(activeItem)) {
+        return;
+      }
+
       navigateTo('screen7_lrlist');
 
     }
@@ -18099,6 +18134,11 @@
       }
 
       renderBatchTable();
+
+      if (window.MultiLrUI && typeof window.MultiLrUI.advanceToNextPending === 'function' &&
+          window.MultiLrUI.advanceToNextPending(activeItem)) {
+        return;
+      }
 
       navigateTo('screen7_lrlist');
 

@@ -49,6 +49,7 @@ import audit_snapshot
 import file_lifecycle_service
 import user_cloud_service
 from services import easywaybill_service
+from services import multi_lr_service
 
 # Top-level patch for pymupdf layout & onnxruntime to avoid runtime import collisions
 for _m in ('pymupdf.layout', 'pymupdf4llm', 'onnxruntime'):
@@ -2011,6 +2012,13 @@ class ParsedDocument(BaseModel):
     page_count: int = 1
     preview_pages: list[str] = Field(default_factory=list)
     ewaybill_enrichment: dict[str, Any] | None = None
+    multi_lr_batch_id: str | None = None
+    source_filename: str | None = None
+    source_total_pages: int | None = None
+    source_file_url: str | None = None
+    source_saved_filename: str | None = None
+    group_index: int | None = None
+    group_count: int | None = None
 
 
 class ComparisonInfo(BaseModel):
@@ -3603,6 +3611,8 @@ def _preprocess_uploads_sync(
             "gemini_page_bytes": gemini_page_bytes,
             "gemini_page_labels": gemini_page_labels,
             "pdf_page_count": pdf_page_count,
+            "pdf_page_texts": pdf_page_texts,
+            "pdf_page_labels": pdf_page_labels,
             "raw_upload_bytes": raw_upload_bytes,
             "image_bytes": image_bytes,
             "mime_type": mime_type,
@@ -3855,6 +3865,7 @@ async def extract_handwriting(
     user_mobile: str | None = Form(default=None),
     user_name: str | None = Form(default=None),
     client_source: str | None = Form(default=None),
+    allow_multi_lr: str | None = Form(default=None),
     authorization: str | None = Header(default=None),
 ):
     actor = _require_authenticated_user(
@@ -3863,12 +3874,15 @@ async def extract_handwriting(
     )
 
     is_web = str(client_source or "").strip().lower() == "web"
+    is_allow_multi_lr = str(allow_multi_lr or "").strip().lower() in ("1", "true", "yes")
     # Collect all uploaded files from multipart form
     all_uploads: list[UploadFile] = []
     try:
         form = await request.form()
         if not is_web:
             is_web = str(form.get("client_source") or "").strip().lower() == "web"
+        if not is_allow_multi_lr:
+            is_allow_multi_lr = str(form.get("allow_multi_lr") or "").strip().lower() in ("1", "true", "yes")
         for f in form.getlist("files"):
             if isinstance(f, UploadFile):
                 all_uploads.append(f)
@@ -3915,13 +3929,45 @@ async def extract_handwriting(
         upload_bytes_list.append(b)
 
     # Single non-blocking worker pass for page count limit, text/LR detection, and image/PDF rendering
+    is_single_pdf_multi_lr = multi_lr_service.is_single_pdf_upload(all_uploads, is_allow_multi_lr)
     upload_meta = [
         (uf.filename or f"doc_{idx+1}", uf.content_type or "", b)
         for idx, (uf, b) in enumerate(zip(all_uploads, upload_bytes_list))
     ]
     prep = await asyncio.to_thread(_preprocess_uploads_sync, upload_meta, custom_prompt)
     if prep.get("rejected") is not None:
-        return prep["rejected"]
+        rej = prep["rejected"]
+        if is_single_pdf_multi_lr and getattr(rej, "status_code", 0) == 422:
+            try:
+                rej_body = json.loads(bytes(rej.body).decode("utf-8"))
+            except Exception:
+                rej_body = {}
+            if rej_body.get("error_code") == "MULTIPLE_LRS":
+                raw_pdf = upload_bytes_list[0]
+                previews_m, texts_m, labels_m = await asyncio.to_thread(
+                    multi_lr_service.render_pdf_preview_bytes_sync, raw_pdf
+                )
+                async def _extract_split_from_text(split_bytes: bytes, split_name: str):
+                    return await extract_handwriting(
+                        request=multi_lr_service.InternalSplitRequest(request),
+                        file=multi_lr_service.make_single_pdf_upload(split_bytes, split_name),
+                        files=None, custom_prompt=custom_prompt,
+                        user_id=user_id, user_mobile=user_mobile, user_name=user_name,
+                        client_source=client_source, allow_multi_lr="false", authorization=authorization,
+                    )
+                multi_res = await multi_lr_service.process_multi_lr_pdf(
+                    raw_pdf_bytes=raw_pdf, original_filename=primary_filename,
+                    pdf_page_count=len(previews_m), preview_bytes_list=previews_m,
+                    page_labels=labels_m, page_texts=texts_m, page_lr_entries=None,
+                    model=genai.GenerativeModel(MODEL_NAME), safety_settings=SAFETY_SETTINGS,
+                    to_gemini_schema_fn=_to_gemini_compatible_schema,
+                    normalize_lr_fn=_normalize_lr_candidate, clean_grno_fn=_clean_grno,
+                    actor=actor, audit_snapshot_mod=audit_snapshot, file_lifecycle_mod=file_lifecycle_service,
+                    extract_single_pdf_fn=_extract_split_from_text,
+                )
+                if multi_res is not None:
+                    return multi_res
+        return rej
 
     active_prompt = prep["active_prompt"]
     prompt_type = prep["prompt_type"]
@@ -4077,6 +4123,29 @@ async def extract_handwriting(
             has_multi_lrs = True
 
         if has_multi_lrs:
+            if is_single_pdf_multi_lr and mime_type == "application/pdf" and pdf_page_count >= 2:
+                async def _extract_split_after_ocr(split_bytes: bytes, split_name: str):
+                    return await extract_handwriting(
+                        request=multi_lr_service.InternalSplitRequest(request),
+                        file=multi_lr_service.make_single_pdf_upload(split_bytes, split_name),
+                        files=None, custom_prompt=custom_prompt,
+                        user_id=user_id, user_mobile=user_mobile, user_name=user_name,
+                        client_source=client_source, allow_multi_lr="false", authorization=authorization,
+                    )
+                multi_res = await multi_lr_service.process_multi_lr_pdf(
+                    raw_pdf_bytes=raw_upload_bytes, original_filename=primary_filename,
+                    pdf_page_count=pdf_page_count, preview_bytes_list=pdf_all_preview_bytes,
+                    page_labels=prep.get("pdf_page_labels") or [],
+                    page_texts=prep.get("pdf_page_texts") or [],
+                    page_lr_entries=page_entries if isinstance(page_entries, list) else None,
+                    model=model, safety_settings=SAFETY_SETTINGS,
+                    to_gemini_schema_fn=_to_gemini_compatible_schema,
+                    normalize_lr_fn=_normalize_lr_candidate, clean_grno_fn=_clean_grno,
+                    actor=actor, audit_snapshot_mod=audit_snapshot, file_lifecycle_mod=file_lifecycle_service,
+                    extract_single_pdf_fn=_extract_split_after_ocr,
+                )
+                if multi_res is not None:
+                    return multi_res
             all_found = list(cleaned_lrs.values()) or (detected_lrs if isinstance(detected_lrs, list) else [])
             print(f"[Validation Rejected] Multiple different LR documents detected across pages/files: {all_found}")
             return JSONResponse(

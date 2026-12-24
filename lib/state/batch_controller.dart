@@ -2416,6 +2416,109 @@ bool _duplicateNoticePending = false;
               }
             ];
 
+            final multiDocs = parseResult.multiDocuments;
+            if (multiDocs.isNotEmpty) {
+              final createdBatchItems = <BatchItem>[];
+              final skippedDuplicateLrs = <String>[];
+              for (var mIdx = 0; mIdx < multiDocs.length; mIdx++) {
+                final mRes = multiDocs[mIdx];
+                final mData = Map<String, String>.from(mRes.data);
+                if (isDuplicate(
+                  record: mData,
+                  fileName: item.fileName,
+                  excludeItemId: item.id,
+                )) {
+                  final dupNo = extractLrNoFromRecord(mData);
+                  skippedDuplicateLrs.add(dupNo.isNotEmpty ? dupNo : 'LR ${mIdx + 1}');
+                  continue;
+                }
+                final mEwbMeta = BatchItem.normalizeEwbEnrichment(
+                  mRes.ewaybillEnrichment,
+                  record: mData,
+                  ocrEngine: activeOcrEngine,
+                );
+                final mApiFields = ((mEwbMeta['updated_fields'] as List?) ?? const [])
+                    .map((e) => e.toString())
+                    .toSet();
+                _enrichExtractedRecord(
+                  mData,
+                  isOrangeYellow: isOrangeYellow,
+                  rawText: mRes.rawText,
+                  fileName: item.fileName,
+                  apiPopulatedFields: mApiFields,
+                );
+                final now = DateTime.now();
+                final mItemId = mIdx == 0 ? item.id : '${item.id}_mlr_$mIdx';
+                final mItem = item.copyWith(
+                  id: mItemId,
+                  status: BatchItemStatus.completed,
+                  processedAt: now,
+                  record: mData,
+                  missingFields: mRes.missingFields,
+                  rawOcrText: mRes.rawText,
+                  errorMessage: null,
+                  tableHeaders: mRes.tableHeaders,
+                  tableRows: mRes.tableRows,
+                  structureType: mRes.structureType,
+                  ocrEngine: activeOcrEngine,
+                  versions: [
+                    {
+                      'version': 1,
+                      'timestamp': now.toIso8601String(),
+                      'action': 'add',
+                      'user_name': _activeUserName ?? 'Logistics User',
+                      'user_mobile': _activeUserMobile ?? '',
+                      'ocr_engine': activeOcrEngine,
+                      'details': 'Consignment added (multi-LR PDF)',
+                      'diff': null,
+                      'snapshot_data': Map<String, String>.from(mData),
+                    }
+                  ],
+                  editHistory: [
+                    {
+                      'timestamp': now.toIso8601String(),
+                      'user': _activeUserName ?? 'Logistics User',
+                      'mobile': _activeUserMobile ?? '',
+                      'action': 'add',
+                      'version': 1,
+                      'ocr_engine': activeOcrEngine,
+                      'details': 'Consignment added (multi-LR PDF)',
+                    }
+                  ],
+                  ewaybillEnrichment: mEwbMeta,
+                  ewaybillManualFields: const [],
+                );
+                createdBatchItems.add(mItem);
+              }
+              if (createdBatchItems.isNotEmpty) {
+                _items[currentIndex] = createdBatchItems.first;
+                if (createdBatchItems.length > 1) {
+                  _items.insertAll(currentIndex + 1, createdBatchItems.sublist(1));
+                }
+                _lastUploadedItem = createdBatchItems.first;
+                for (final mItem in createdBatchItems) {
+                  await _recordUploadInRecentHistory(mItem);
+                }
+                await _persistActiveBatchCache();
+                if (skippedDuplicateLrs.isNotEmpty) {
+                  triggerDuplicateNotice(
+                    'Skipped duplicate LR(s) already in your list: ${skippedDuplicateLrs.join(', ')}.',
+                  );
+                }
+                notifyListeners();
+                continue;
+              } else {
+                _items.removeAt(currentIndex);
+                triggerDuplicateNotice(
+                  skippedDuplicateLrs.isNotEmpty
+                      ? 'All detected LRs already exist in your list: ${skippedDuplicateLrs.join(', ')}.'
+                      : 'All detected LRs already exist in your list.',
+                );
+                notifyListeners();
+                continue;
+              }
+            }
+
             final completedItem = _items[currentIndex].copyWith(
               status: BatchItemStatus.completed,
               processedAt: now,

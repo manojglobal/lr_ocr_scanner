@@ -88,7 +88,8 @@ class ExtractionResult {
 
   final Map<String, dynamic>? ewaybillEnrichment;
 
-
+  /// Populated when a single PDF upload contains multiple distinct LRs.
+  final List<ExtractionResult> multiDocuments;
 
   const ExtractionResult({
 
@@ -111,6 +112,8 @@ class ExtractionResult {
     this.structureType = 'form',
 
     this.ewaybillEnrichment,
+
+    this.multiDocuments = const [],
 
   });
 
@@ -180,6 +183,8 @@ class ExtractionResult {
 
     Map<String, dynamic>? ewaybillEnrichment,
 
+    List<ExtractionResult> multiDocuments = const [],
+
   }) {
 
     final status = missingFields.isEmpty
@@ -207,6 +212,8 @@ class ExtractionResult {
       structureType: structureType,
 
       ewaybillEnrichment: ewaybillEnrichment,
+
+      multiDocuments: multiDocuments,
 
     );
 
