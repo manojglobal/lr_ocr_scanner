@@ -320,6 +320,35 @@ class GeminiBackendService {
         }
         if (parsedDocs.isNotEmpty) {
           final first = parsedDocs.first;
+          final rawFailedGroups = jsonResponse['failed_groups'];
+          final failedLines = <String>[];
+          if (rawFailedGroups is List) {
+            for (final fg in rawFailedGroups) {
+              if (fg is! Map) continue;
+              final lrLabel = (fg['lr_number'] ?? '').toString().trim();
+              final rawPages = fg['pages'];
+              final pagesStr = (rawPages is List && rawPages.isNotEmpty)
+                  ? 'Pages ${rawPages.map((p) => p.toString()).join(', ')}'
+                  : '';
+              final prefix = (lrLabel.isNotEmpty && pagesStr.isNotEmpty)
+                  ? 'LR $lrLabel ($pagesStr)'
+                  : (lrLabel.isNotEmpty
+                      ? 'LR $lrLabel'
+                      : (pagesStr.isNotEmpty ? pagesStr : 'Unknown LR'));
+              final reason = (fg['error'] ?? 'Failed').toString().trim();
+              failedLines.add('$prefix: ${reason.isNotEmpty ? reason : 'Failed'}');
+            }
+          }
+          final failedCountVal =
+              int.tryParse((jsonResponse['failed_count'] ?? '').toString()) ?? 0;
+          String? multiLrWarning;
+          if (failedLines.isNotEmpty) {
+            multiLrWarning =
+                'The following LR(s) could not be extracted automatically:\n${failedLines.join('\n')}';
+          } else if (failedCountVal > 0) {
+            multiLrWarning =
+                '$failedCountVal LR(s) in this PDF could not be extracted automatically.';
+          }
           return ExtractionResult.success(
             data: first.data,
             missingFields: first.missingFields,
@@ -330,6 +359,7 @@ class GeminiBackendService {
             message: first.message,
             ewaybillEnrichment: first.ewaybillEnrichment,
             multiDocuments: parsedDocs,
+            multiLrWarning: multiLrWarning,
           );
         }
       }
@@ -1346,6 +1376,15 @@ class GeminiBackendService {
         errorMessage: detailMsg.isNotEmpty
             ? detailMsg
             : 'Maximum 15 pages are allowed per upload. Please upload documents containing 15 pages or fewer.',
+      );
+    }
+
+    if (errorCode == 'MULTI_LR_FAILED') {
+      return ExtractionResult.failure(
+        errorCode: 'MULTI_LR_FAILED',
+        errorMessage: detailMsg.isNotEmpty
+            ? detailMsg
+            : 'Multiple LRs were detected in the PDF, but none could be extracted cleanly. Please review the PDF and try again.',
       );
     }
 

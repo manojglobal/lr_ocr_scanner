@@ -10493,6 +10493,13 @@
                 showPageLimitExceededModal();
               } else if (isMultiLrs) {
                 showMultipleLrsNotAllowedModal(errMsg);
+              } else if (errCode === 'MULTI_LR_FAILED') {
+                showAppInfoModal({
+                  title: 'Unable to Extract LRs',
+                  subtitle: 'Multi-LR Extraction Failed',
+                  message: errMsg || 'Multiple LRs were detected in the PDF, but none could be extracted cleanly. Please review the PDF and try again.',
+                  iconType: 'warning'
+                });
               } else {
                 showInvalidLrModal();
               }
@@ -10518,7 +10525,10 @@
               window.MultiLrUI && typeof window.MultiLrUI.handleResponse === 'function') {
             const addedItems = window.MultiLrUI.handleResponse(result, file.name);
             if (addedItems.length === 0) {
-              showUploadLrValidationModal('All detected LRs already exist in your list.');
+              const hasFailedGroups = Array.isArray(result.failed_groups) && result.failed_groups.length > 0;
+              if (!hasFailedGroups) {
+                showUploadLrValidationModal('All detected LRs already exist in your list.');
+              }
               navigateTo('screen2_upload');
               return;
             }
@@ -15627,6 +15637,10 @@
       d['Customer Name'] = custVal;
       d['Customer'] = custVal;
       d['customer'] = custVal;
+      if (custInput) {
+        if (custVal === '') d['_custom_customer_cleared'] = 'true';
+        else delete d['_custom_customer_cleared'];
+      }
       const customCustEl = document.getElementById('custom_customer');
       if (customCustEl) customCustEl.value = custVal;
 
@@ -15871,6 +15885,10 @@
       d['Customer Name'] = custVal;
       d['Customer'] = custVal;
       d['customer'] = custVal;
+      if (custInput) {
+        if (custVal === '') d['_custom_customer_cleared'] = 'true';
+        else delete d['_custom_customer_cleared'];
+      }
 
       d['Depatment Name'] = deptVal;
       d['department'] = deptVal;
@@ -15892,6 +15910,10 @@
 
       d['freight  *'] = frtVal;
       d['freight'] = frtVal;
+      if (frtEl) {
+        if (frtVal !== '') d['_freight_manual'] = 'true';
+        else delete d['_freight_manual'];
+      }
 
       d['product_type'] = prodTypeVal;
       d['Product Type'] = prodTypeVal;
@@ -16097,7 +16119,9 @@
 
       const d = item.data || {};
 
-      const cust = (d['Customer Name *'] || d['Customer Name'] || d['customer'] || d['cngr *'] || d['cngr'] || '').trim();
+      const cust = d['_custom_customer_cleared'] === 'true'
+        ? ''
+        : (d['Customer Name *'] || d['Customer Name'] || d['customer'] || d['cngr *'] || d['cngr'] || '').trim();
 
       const custEl = document.getElementById('custom_customer');
 
@@ -16129,7 +16153,9 @@
       const frtEl = document.getElementById('custom_freight');
       if (frtEl) {
         const rawFr = (d['freight  *'] || d['freight'] || '').trim();
-        frtEl.value = (rawFr === '0' || rawFr === '0.00' || rawFr === '0.0') ? '' : rawFr;
+        frtEl.value = (d['_freight_manual'] === 'true')
+          ? rawFr
+          : ((rawFr === '0' || rawFr === '0.00' || rawFr === '0.0') ? '' : rawFr);
       }
 
       // Master Data -> Product Type (separate from productcode)
@@ -18134,11 +18160,6 @@
       }
 
       renderBatchTable();
-
-      if (window.MultiLrUI && typeof window.MultiLrUI.advanceToNextPending === 'function' &&
-          window.MultiLrUI.advanceToNextPending(activeItem)) {
-        return;
-      }
 
       navigateTo('screen7_lrlist');
 

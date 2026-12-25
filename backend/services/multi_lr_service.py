@@ -289,7 +289,13 @@ def _save_original_pdf_sync(
     audit_snapshot_mod: Any,
     file_lifecycle_mod: Any,
 ) -> tuple[str, str]:
-    """Saves the original untouched multi-LR PDF alongside the split per-LR PDFs."""
+    """Saves the original untouched multi-LR PDF and registers owner metadata."""
+    actor_user_id = str(actor.get("user_id") or "").strip()
+    actor_user_mobile = str(actor.get("user_mobile") or "").strip()
+    actor_user_name = str(actor.get("user_name") or "").strip()
+    if not actor_user_id and not actor_user_mobile:
+        raise RuntimeError("Cannot register original multi-LR PDF without authenticated owner identity.")
+
     base_name = os.path.basename(original_filename or "multi_lr.pdf")
     stem, ext = os.path.splitext(base_name)
     if not ext or ext.lower() != ".pdf":
@@ -301,14 +307,12 @@ def _save_original_pdf_sync(
         lr_no=batch_id,
     )
     try:
-        file_lifecycle_mod.register_uploaded_image(
-            filename=saved_filename,
-            saved_path=saved_path,
-            original_filename=original_filename,
-            file_id=batch_id,
-            user_name=actor.get("user_name") or "",
-            user_mobile=actor.get("user_mobile") or "",
-            user_id=actor.get("user_id") or None,
+        reg_entry = file_lifecycle_mod.record_file_creation(
+            file_path=saved_path,
+            file_type="bilty_pdf",
+            user_name=actor_user_name,
+            user_mobile=actor_user_mobile,
+            file_bytes=raw_pdf_bytes,
             custom_meta={
                 "is_multi_lr_original": True,
                 "multi_lr_batch_id": batch_id,
@@ -316,14 +320,28 @@ def _save_original_pdf_sync(
                 "saved_filename": saved_filename,
                 "original_filename": original_filename,
                 "snapshot_path": saved_path,
-                "user_id": actor.get("user_id") or "",
-                "user_mobile": actor.get("user_mobile") or "",
-                "created_by": actor.get("user_name") or "",
+                "user_id": actor_user_id,
+                "user_mobile": actor_user_mobile,
+                "created_by": actor_user_name,
             },
+            file_id=batch_id,
             initial_data={},
+            user_id=actor_user_id or None,
         )
+        if (
+            not isinstance(reg_entry, dict)
+            or not reg_entry.get("file_id")
+            or file_lifecycle_mod.get_metadata_by_id(batch_id) is None
+        ):
+            raise RuntimeError("Lifecycle metadata registry did not persist original PDF ownership entry.")
     except Exception as exc:
-        print(f"[Multi-LR] Non-critical lifecycle registration notice for original PDF: {exc}")
+        print(f"[Multi-LR Error] Failed to register original PDF '{saved_filename}' in lifecycle registry: {exc}")
+        if os.path.exists(saved_path):
+            try:
+                os.remove(saved_path)
+            except Exception as rm_exc:
+                print(f"[Multi-LR Error] Failed to clean up unregistered original PDF '{saved_path}': {rm_exc}")
+        raise RuntimeError(f"Failed to register original multi-LR PDF ownership metadata: {exc}") from exc
     return saved_filename, f"/snapshots/{saved_filename}"
 
 
@@ -401,16 +419,29 @@ async def process_multi_lr_pdf(
         f"({pdf_page_count} pages). Preserving original PDF and processing sequentially..."
     )
 
-    source_saved_filename, source_file_url = await asyncio.to_thread(
-        _save_original_pdf_sync,
-        raw_pdf_bytes=raw_pdf_bytes,
-        original_filename=original_filename,
-        batch_id=batch_id,
-        actor=actor,
-        total_pages=pdf_page_count,
-        audit_snapshot_mod=audit_snapshot_mod,
-        file_lifecycle_mod=file_lifecycle_mod,
-    )
+    try:
+        source_saved_filename, source_file_url = await asyncio.to_thread(
+            _save_original_pdf_sync,
+            raw_pdf_bytes=raw_pdf_bytes,
+            original_filename=original_filename,
+            batch_id=batch_id,
+            actor=actor,
+            total_pages=pdf_page_count,
+            audit_snapshot_mod=audit_snapshot_mod,
+            file_lifecycle_mod=file_lifecycle_mod,
+        )
+    except Exception as exc:
+        print(f"[Multi-LR Error] {exc}")
+        return JSONResponse(
+            status_code=500,
+            content={
+                "success": False,
+                "error_code": "ORIGINAL_PDF_REGISTRATION_FAILED",
+                "title": "Unable to Save Original PDF",
+                "message": "Failed to save ownership metadata for the uploaded multi-LR PDF. Please try again.",
+                "detail": "Failed to save ownership metadata for the uploaded multi-LR PDF. Please try again.",
+            },
+        )
 
     base_stem, _ = os.path.splitext(os.path.basename(original_filename or "document.pdf"))
     safe_stem = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", base_stem)[:35]

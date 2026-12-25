@@ -63,7 +63,9 @@ class ExtractionResult {
   bool get isInvalidLr => errorCode == 'INVALID_LR';
 
   /// True if multiple different LR documents were detected in a single upload batch.
-  bool get isMultipleLrs => errorCode == 'MULTIPLE_LRS' || (message != null && message!.contains('Multiple LR'));
+  bool get isMultipleLrs =>
+      errorCode == 'MULTIPLE_LRS' ||
+      (errorCode != 'MULTI_LR_FAILED' && message != null && message!.contains('Multiple LR'));
 
   /// True if the upload batch exceeded the 15-page limit.
   bool get isPageLimitExceeded => errorCode == 'PAGE_LIMIT_EXCEEDED' || (message != null && (message!.contains('15 pages') || message!.contains('Page Limit Exceeded')));
@@ -91,6 +93,9 @@ class ExtractionResult {
   /// Populated when a single PDF upload contains multiple distinct LRs.
   final List<ExtractionResult> multiDocuments;
 
+  /// Populated when one or more LR groups in a multi-LR PDF failed extraction.
+  final String? multiLrWarning;
+
   const ExtractionResult({
 
     required this.data,
@@ -114,6 +119,8 @@ class ExtractionResult {
     this.ewaybillEnrichment,
 
     this.multiDocuments = const [],
+
+    this.multiLrWarning,
 
   });
 
@@ -185,6 +192,8 @@ class ExtractionResult {
 
     List<ExtractionResult> multiDocuments = const [],
 
+    String? multiLrWarning,
+
   }) {
 
     final status = missingFields.isEmpty
@@ -214,6 +223,8 @@ class ExtractionResult {
       ewaybillEnrichment: ewaybillEnrichment,
 
       multiDocuments: multiDocuments,
+
+      multiLrWarning: multiLrWarning,
 
     );
 

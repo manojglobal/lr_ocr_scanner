@@ -2263,6 +2263,25 @@ bool _duplicateNoticePending = false;
                       'Maximum 15 pages are allowed per upload. Please upload documents containing 15 pages or fewer.',
                 );
                 continue;
+              } else if (serverResult.errorCode == 'MULTI_LR_FAILED') {
+                debugPrint('Multi-LR extraction failed for item. Discarding.');
+                final rejectedId = item.id;
+                final rejectedFn = item.fileName;
+                final rejectedPath = item.imagePath;
+                final rejectedSaved = item.record['saved_filename']?.toString() ?? '';
+                _items.removeWhere((i) => i.id == item.id);
+                purgeFromPreviousUploads(
+                  id: rejectedId,
+                  fileName: rejectedFn,
+                  imagePath: rejectedPath,
+                  savedFilename: rejectedSaved,
+                );
+                triggerDuplicateNotice(
+                  serverResult.message ??
+                      'Multiple LRs were detected in the PDF, but none could be extracted cleanly. Please review the PDF and try again.',
+                );
+                notifyListeners();
+                continue;
               } else {
                 debugPrint('Server validation failed: . Discarding item.');
                 final rejectedId = item.id;
@@ -2329,6 +2348,128 @@ bool _duplicateNoticePending = false;
           // Step 4: Mapping with BNF 49-Column Format
           _currentOcrStep = 4;
           notifyListeners();
+
+          final multiDocs = parseResult.multiDocuments;
+          if (multiDocs.isNotEmpty) {
+            _currentOcrStep = 5;
+            notifyListeners();
+            final currentIndex = _items.indexWhere((i) => i.id == item.id);
+            if (currentIndex != -1) {
+              final createdBatchItems = <BatchItem>[];
+              final skippedDuplicateLrs = <String>[];
+              final seenMultiLrNos = <String>{};
+              for (var mIdx = 0; mIdx < multiDocs.length; mIdx++) {
+                final mRes = multiDocs[mIdx];
+                final mData = Map<String, String>.from(mRes.data);
+                final rawLrNo = extractLrNoFromRecord(mData);
+                final normLrNo = normalizeLrNo(rawLrNo);
+                final splitFileName = (mData['saved_filename'] ?? '').trim();
+                if ((normLrNo.isNotEmpty && normLrNo != '0' && seenMultiLrNos.contains(normLrNo)) ||
+                    isDuplicate(
+                      record: mData,
+                      fileName: splitFileName,
+                      excludeItemId: item.id,
+                    )) {
+                  skippedDuplicateLrs.add(rawLrNo.isNotEmpty ? rawLrNo : 'LR ${mIdx + 1}');
+                  continue;
+                }
+                if (normLrNo.isNotEmpty && normLrNo != '0') {
+                  seenMultiLrNos.add(normLrNo);
+                }
+                final mEwbMeta = BatchItem.normalizeEwbEnrichment(
+                  mRes.ewaybillEnrichment,
+                  record: mData,
+                  ocrEngine: activeOcrEngine,
+                );
+                final mApiFields = ((mEwbMeta['updated_fields'] as List?) ?? const [])
+                    .map((e) => e.toString())
+                    .toSet();
+                _enrichExtractedRecord(
+                  mData,
+                  isOrangeYellow: isOrangeYellow,
+                  rawText: mRes.rawText,
+                  fileName: item.fileName,
+                  apiPopulatedFields: mApiFields,
+                );
+                final now = DateTime.now();
+                final mItemId = mIdx == 0 ? item.id : '${item.id}_mlr_$mIdx';
+                final mItem = item.copyWith(
+                  id: mItemId,
+                  status: BatchItemStatus.completed,
+                  processedAt: now,
+                  record: mData,
+                  missingFields: mRes.missingFields,
+                  rawOcrText: mRes.rawText,
+                  errorMessage: null,
+                  tableHeaders: mRes.tableHeaders,
+                  tableRows: mRes.tableRows,
+                  structureType: mRes.structureType,
+                  ocrEngine: activeOcrEngine,
+                  versions: [
+                    {
+                      'version': 1,
+                      'timestamp': now.toIso8601String(),
+                      'action': 'add',
+                      'user_name': _activeUserName ?? 'Logistics User',
+                      'user_mobile': _activeUserMobile ?? '',
+                      'ocr_engine': activeOcrEngine,
+                      'details': 'Consignment added (multi-LR PDF)',
+                      'diff': null,
+                      'snapshot_data': Map<String, String>.from(mData),
+                    }
+                  ],
+                  editHistory: [
+                    {
+                      'timestamp': now.toIso8601String(),
+                      'user': _activeUserName ?? 'Logistics User',
+                      'mobile': _activeUserMobile ?? '',
+                      'action': 'add',
+                      'version': 1,
+                      'ocr_engine': activeOcrEngine,
+                      'details': 'Consignment added (multi-LR PDF)',
+                    }
+                  ],
+                  ewaybillEnrichment: mEwbMeta,
+                  ewaybillManualFields: const [],
+                );
+                createdBatchItems.add(mItem);
+              }
+              final multiLrWarning = (parseResult.multiLrWarning ?? '').trim();
+              if (createdBatchItems.isNotEmpty) {
+                _items[currentIndex] = createdBatchItems.first;
+                if (createdBatchItems.length > 1) {
+                  _items.insertAll(currentIndex + 1, createdBatchItems.sublist(1));
+                }
+                _lastUploadedItem = createdBatchItems.first;
+                for (final mItem in createdBatchItems) {
+                  await _recordUploadInRecentHistory(mItem);
+                }
+                await _persistActiveBatchCache();
+                final noticeParts = <String>[
+                  if (skippedDuplicateLrs.isNotEmpty)
+                    'Skipped duplicate LR(s) already in your list: ${skippedDuplicateLrs.join(', ')}.',
+                  if (multiLrWarning.isNotEmpty) multiLrWarning,
+                ];
+                if (noticeParts.isNotEmpty) {
+                  triggerDuplicateNotice(noticeParts.join('\n\n'));
+                }
+                notifyListeners();
+                continue;
+              } else {
+                _items.removeAt(currentIndex);
+                final dupMsg = skippedDuplicateLrs.isNotEmpty
+                    ? 'All detected LRs already exist in your list: ${skippedDuplicateLrs.join(', ')}.'
+                    : 'All detected LRs already exist in your list.';
+                final noticeParts = <String>[
+                  dupMsg,
+                  if (multiLrWarning.isNotEmpty) multiLrWarning,
+                ];
+                triggerDuplicateNotice(noticeParts.join('\n\n'));
+                notifyListeners();
+                continue;
+              }
+            }
+          }
 
           // Post-OCR Duplicate Check
           if (isDuplicate(
@@ -2415,109 +2556,6 @@ bool _duplicateNoticePending = false;
                 'details': detailsLabel,
               }
             ];
-
-            final multiDocs = parseResult.multiDocuments;
-            if (multiDocs.isNotEmpty) {
-              final createdBatchItems = <BatchItem>[];
-              final skippedDuplicateLrs = <String>[];
-              for (var mIdx = 0; mIdx < multiDocs.length; mIdx++) {
-                final mRes = multiDocs[mIdx];
-                final mData = Map<String, String>.from(mRes.data);
-                if (isDuplicate(
-                  record: mData,
-                  fileName: item.fileName,
-                  excludeItemId: item.id,
-                )) {
-                  final dupNo = extractLrNoFromRecord(mData);
-                  skippedDuplicateLrs.add(dupNo.isNotEmpty ? dupNo : 'LR ${mIdx + 1}');
-                  continue;
-                }
-                final mEwbMeta = BatchItem.normalizeEwbEnrichment(
-                  mRes.ewaybillEnrichment,
-                  record: mData,
-                  ocrEngine: activeOcrEngine,
-                );
-                final mApiFields = ((mEwbMeta['updated_fields'] as List?) ?? const [])
-                    .map((e) => e.toString())
-                    .toSet();
-                _enrichExtractedRecord(
-                  mData,
-                  isOrangeYellow: isOrangeYellow,
-                  rawText: mRes.rawText,
-                  fileName: item.fileName,
-                  apiPopulatedFields: mApiFields,
-                );
-                final now = DateTime.now();
-                final mItemId = mIdx == 0 ? item.id : '${item.id}_mlr_$mIdx';
-                final mItem = item.copyWith(
-                  id: mItemId,
-                  status: BatchItemStatus.completed,
-                  processedAt: now,
-                  record: mData,
-                  missingFields: mRes.missingFields,
-                  rawOcrText: mRes.rawText,
-                  errorMessage: null,
-                  tableHeaders: mRes.tableHeaders,
-                  tableRows: mRes.tableRows,
-                  structureType: mRes.structureType,
-                  ocrEngine: activeOcrEngine,
-                  versions: [
-                    {
-                      'version': 1,
-                      'timestamp': now.toIso8601String(),
-                      'action': 'add',
-                      'user_name': _activeUserName ?? 'Logistics User',
-                      'user_mobile': _activeUserMobile ?? '',
-                      'ocr_engine': activeOcrEngine,
-                      'details': 'Consignment added (multi-LR PDF)',
-                      'diff': null,
-                      'snapshot_data': Map<String, String>.from(mData),
-                    }
-                  ],
-                  editHistory: [
-                    {
-                      'timestamp': now.toIso8601String(),
-                      'user': _activeUserName ?? 'Logistics User',
-                      'mobile': _activeUserMobile ?? '',
-                      'action': 'add',
-                      'version': 1,
-                      'ocr_engine': activeOcrEngine,
-                      'details': 'Consignment added (multi-LR PDF)',
-                    }
-                  ],
-                  ewaybillEnrichment: mEwbMeta,
-                  ewaybillManualFields: const [],
-                );
-                createdBatchItems.add(mItem);
-              }
-              if (createdBatchItems.isNotEmpty) {
-                _items[currentIndex] = createdBatchItems.first;
-                if (createdBatchItems.length > 1) {
-                  _items.insertAll(currentIndex + 1, createdBatchItems.sublist(1));
-                }
-                _lastUploadedItem = createdBatchItems.first;
-                for (final mItem in createdBatchItems) {
-                  await _recordUploadInRecentHistory(mItem);
-                }
-                await _persistActiveBatchCache();
-                if (skippedDuplicateLrs.isNotEmpty) {
-                  triggerDuplicateNotice(
-                    'Skipped duplicate LR(s) already in your list: ${skippedDuplicateLrs.join(', ')}.',
-                  );
-                }
-                notifyListeners();
-                continue;
-              } else {
-                _items.removeAt(currentIndex);
-                triggerDuplicateNotice(
-                  skippedDuplicateLrs.isNotEmpty
-                      ? 'All detected LRs already exist in your list: ${skippedDuplicateLrs.join(', ')}.'
-                      : 'All detected LRs already exist in your list.',
-                );
-                notifyListeners();
-                continue;
-              }
-            }
 
             final completedItem = _items[currentIndex].copyWith(
               status: BatchItemStatus.completed,

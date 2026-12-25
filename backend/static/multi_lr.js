@@ -218,20 +218,31 @@
       global.saveUserBatches();
     }
 
+    const hasFailedGroups = Array.isArray(result.failed_groups) && result.failed_groups.length > 0;
     const noticeParts = [];
-    if (skippedDuplicates.length > 0 && addedItems.length > 0) {
-      noticeParts.push('Skipped duplicate LR(s) already in your list: ' + skippedDuplicates.join(', ') + '.');
+    if (skippedDuplicates.length > 0 && (addedItems.length > 0 || hasFailedGroups)) {
+      noticeParts.push(
+        (addedItems.length > 0
+          ? 'Skipped duplicate LR(s) already in your list: '
+          : 'All extracted LRs already exist in your list: ') +
+        skippedDuplicates.join(', ') + '.'
+      );
     }
-    if (Array.isArray(result.failed_groups) && result.failed_groups.length > 0 && addedItems.length > 0) {
+    if (hasFailedGroups) {
       const failedLabels = result.failed_groups.map(function (g) {
-        return (g.lr_number ? 'LR ' + g.lr_number : 'Pages ' + (g.pages || []).join(', ')) + ': ' + (g.error || 'Failed');
+        const lr = g && g.lr_number ? 'LR ' + g.lr_number : '';
+        const pages = g && Array.isArray(g.pages) && g.pages.length > 0 ? 'Pages ' + g.pages.join(', ') : '';
+        const label = lr && pages ? (lr + ' (' + pages + ')') : (lr || pages || 'Unknown LR');
+        return label + ': ' + ((g && g.error) || 'Failed');
       }).join('\n');
       noticeParts.push('The following LR(s) could not be extracted automatically:\n' + failedLabels);
     }
     if (noticeParts.length > 0 && typeof global.showAppInfoModal === 'function') {
       global.showAppInfoModal({
         title: 'Some LRs Need Attention',
-        subtitle: addedItems.length + ' LR(s) added successfully',
+        subtitle: addedItems.length > 0
+          ? (addedItems.length + ' LR(s) added successfully')
+          : 'No new LRs were added',
         message: noticeParts.join('\n\n'),
         iconType: 'warning'
       });
@@ -249,8 +260,17 @@
     const screenId = ctx.getScreen();
     if (current && (screenId === 'screen4_edit' || screenId === 'screen4b_customization')) {
       try {
-        if (typeof global.syncEditFormToActiveItem === 'function') global.syncEditFormToActiveItem();
-      } catch (_) {}
+        if (screenId === 'screen4b_customization') {
+          if (typeof global.syncCustomizationFormToActiveItem === 'function') {
+            global.syncCustomizationFormToActiveItem();
+          }
+        } else if (typeof global.syncEditFormToActiveItem === 'function') {
+          global.syncEditFormToActiveItem();
+        }
+      } catch (err) {
+        console.warn('[MultiLrUI] Failed to sync form before switching LR:', err);
+        return;
+      }
     }
     target.current_page = 1;
     ctx.setActive(target);
