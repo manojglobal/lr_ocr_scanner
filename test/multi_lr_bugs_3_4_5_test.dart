@@ -174,6 +174,7 @@ void main() {
       expect(ctrl.items.where((i) => i.isVerified).map((i) => i.id), ['v101']);
       expect(lrNumbers(ctrl), ['102', '103']);
       expect(ctrl.duplicateNoticePending, isTrue);
+      expect(ctrl.duplicateNoticeTitle, 'Duplicate LR');
       expect(ctrl.duplicateNoticeMessage, contains('101'));
     });
 
@@ -499,6 +500,7 @@ void main() {
 
       expect(lrNumbers(ctrl), ['101', '103']);
       expect(ctrl.duplicateNoticePending, isTrue);
+      expect(ctrl.duplicateNoticeTitle, 'Some LRs Need Attention');
       expect(ctrl.duplicateNoticeMessage, contains('LR 102 (Pages 2): Invalid LR'));
 
       // All failed via MULTI_LR_FAILED
@@ -512,7 +514,78 @@ void main() {
       await ctrl.processQueue();
       expect(lrNumbers(ctrl), ['101', '103']);
       expect(ctrl.duplicateNoticePending, isTrue);
+      expect(ctrl.duplicateNoticeTitle, 'Unable to Extract LRs');
       expect(ctrl.duplicateNoticeMessage, contains('none could be extracted'));
+    });
+  });
+
+  group('Removed-during-OCR guard (early activeIndex check + if/else)', () {
+    test('multi-LR removed mid-OCR stops without popup or deleting existing unverified LR', () async {
+      final path = await writeDummyPdf('removed_multi.pdf', 'rm-multi');
+      late BatchProcessingController ctrl;
+      final gemini = _StubGeminiService()
+        ..onExtractSingle = (_) {
+          // Simulate user removing the pending upload from LR List while OCR is running
+          ctrl.removeItem('rm_multi');
+          final docs = [
+            _docResult('101', savedFilename: 's1.pdf', groupIndex: 0, groupCount: 2),
+            _docResult('102', savedFilename: 's2.pdf', groupIndex: 1, groupCount: 2),
+          ];
+          return ExtractionResult.success(
+            data: Map<String, String>.from(docs.first.data),
+            missingFields: const [],
+            rawText: 'multi',
+            multiDocuments: docs,
+          );
+        };
+      ctrl = _makeController(gemini);
+      ctrl.addItemDirectly(BatchItem(
+        id: 'existing_unv_101',
+        imagePath: '/tmp/other_101.pdf',
+        fileName: 'other_101.pdf',
+        createdAt: DateTime.now(),
+        status: BatchItemStatus.completed,
+        record: const {'LR No *': '101', 'grno': '101', 'pending_verification': 'true'},
+      ));
+      ctrl.addItemDirectly(_verifiedItem('v101', '101'));
+      ctrl.addItemDirectly(_pendingUpload('rm_multi', path, 'removed_multi.pdf'));
+      await ctrl.processQueue();
+
+      expect(ctrl.duplicateNoticePending, isFalse);
+      expect(ctrl.items.any((i) => i.id == 'existing_unv_101'), isTrue);
+      expect(ctrl.items.any((i) => i.id == 'v101'), isTrue);
+      expect(ctrl.items.any((i) => i.id == 'rm_multi'), isFalse);
+    });
+
+    test('single-LR removed mid-OCR stops without popup or deleting existing unverified LR', () async {
+      final path = await writeDummyPdf('removed_single.pdf', 'rm-single');
+      late BatchProcessingController ctrl;
+      final gemini = _StubGeminiService()
+        ..onExtractSingle = (_) {
+          ctrl.removeItem('rm_single');
+          return ExtractionResult.success(
+            data: {'LR No *': '101', 'grno': '101', 'Customer Name *': 'ABC Logistics'},
+            missingFields: const [],
+            rawText: 'single',
+          );
+        };
+      ctrl = _makeController(gemini);
+      ctrl.addItemDirectly(BatchItem(
+        id: 'existing_unv_101',
+        imagePath: '/tmp/other_101.pdf',
+        fileName: 'other_101.pdf',
+        createdAt: DateTime.now(),
+        status: BatchItemStatus.completed,
+        record: const {'LR No *': '101', 'grno': '101', 'pending_verification': 'true'},
+      ));
+      ctrl.addItemDirectly(_verifiedItem('v101', '101'));
+      ctrl.addItemDirectly(_pendingUpload('rm_single', path, 'removed_single.pdf'));
+      await ctrl.processQueue();
+
+      expect(ctrl.duplicateNoticePending, isFalse);
+      expect(ctrl.items.any((i) => i.id == 'existing_unv_101'), isTrue);
+      expect(ctrl.items.any((i) => i.id == 'v101'), isTrue);
+      expect(ctrl.items.any((i) => i.id == 'rm_single'), isFalse);
     });
   });
 }

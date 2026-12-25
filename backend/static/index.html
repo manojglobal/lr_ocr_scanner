@@ -15637,9 +15637,8 @@
       d['Customer Name'] = custVal;
       d['Customer'] = custVal;
       d['customer'] = custVal;
-      if (custInput) {
-        if (custVal === '') d['_custom_customer_cleared'] = 'true';
-        else delete d['_custom_customer_cleared'];
+      if (custInput && custVal !== '') {
+        delete d['_custom_customer_cleared'];
       }
       const customCustEl = document.getElementById('custom_customer');
       if (customCustEl) customCustEl.value = custVal;

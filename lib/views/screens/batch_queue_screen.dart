@@ -390,6 +390,7 @@ class _BatchQueueScreenState extends State<BatchQueueScreen> {
     if (!_canHandleNotices) return;
 
     if (widget.controller.duplicateNoticePending) {
+      final title = widget.controller.duplicateNoticeTitle;
       final msg =
           widget.controller.duplicateNoticeMessage ??
           'This LR already exists. You cannot add the same LR multiple times.';
@@ -413,17 +414,17 @@ class _BatchQueueScreenState extends State<BatchQueueScreen> {
                 borderRadius: BorderRadius.circular(16),
               ),
               title: Row(
-                children: const [
-                  Icon(
+                children: [
+                  const Icon(
                     Icons.warning_amber_rounded,
                     color: Colors.amber,
                     size: 28,
                   ),
-                  SizedBox(width: 8),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Duplicate LR',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      title,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                     ),
                   ),
                 ],
