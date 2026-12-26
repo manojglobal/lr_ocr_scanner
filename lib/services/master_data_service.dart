@@ -23,11 +23,47 @@ class MasterDataService {
 
   static final RegExp unicharmRegex = RegExp(r'(?:unicharm|uvicharm|vuicharm|micharm)', caseSensitive: false);
   static const String webUnicharmDefaultCustomer = 'Global Marketing';
+  static const String globalCanonicalCustomer = 'GLOBAL MARKETING';
+  static const String patanjaliCanonicalCustomer = 'PATANJALI PARIVAHAN PRIVATE LIMITED';
   static final RegExp patanjaliMarkerRegex = RegExp(
     r'pat[aehi]?n[gj][aeil1oy]{1,5}|ruchi\s*soya|\brsil\b',
     caseSensitive: false,
   );
   static const String defaultPatanjaliCustomer = 'Patanjali Parivahan Private Limited';
+
+  /// Normalizes customer aliases into canonical ManiFest customer groups:
+  /// - Any customer starting with GLOBAL -> GLOBAL MARKETING
+  /// - Any Patanjali Parivahan-related customer -> PATANJALI PARIVAHAN PRIVATE LIMITED
+  /// - All other customers retain their exact trimmed name.
+  static String normalizeManifestCustomer(String customer) {
+    final raw = customer.trim();
+    if (raw.isEmpty) return '';
+    final collapsedUpper = raw.replaceAll(RegExp(r'\s+'), ' ').toUpperCase();
+    if (collapsedUpper.startsWith('GLOBAL')) {
+      return globalCanonicalCustomer;
+    }
+    if (collapsedUpper.contains('PATANJALI PARIVAHAN')) {
+      return patanjaliCanonicalCustomer;
+    }
+    return raw;
+  }
+
+  /// Consolidates raw ManiFest customer->department maps into canonical customer groups
+  /// while preserving exact department strings (spelling, spaces, punctuation) and order.
+  static Map<String, List<String>> normalizeManifestMap(Map<String, List<String>> raw) {
+    final Map<String, List<String>> normalized = {};
+    raw.forEach((rawCust, depts) {
+      final canonical = normalizeManifestCustomer(rawCust);
+      if (canonical.isEmpty) return;
+      final bucket = normalized.putIfAbsent(canonical, () => <String>[]);
+      for (final d in depts) {
+        if (d.trim().isNotEmpty && !bucket.contains(d)) {
+          bucket.add(d);
+        }
+      }
+    });
+    return normalized;
+  }
 
   static const Map<String, String> _knownBrandGstMap = {
     'patanjali': '07AAFCP1505P2Z8',
@@ -62,7 +98,9 @@ class MasterDataService {
   /// Returns synced GoodsMaster options.
   List<String> get goodsList => List<String>.unmodifiable(_goodsList);
 
-  /// Exact Department values parsed directly from ManiFest.xlsx (single source of truth).
+  /// Exact Department values parsed directly from ManiFest.xlsx (single source of truth),
+  /// consolidated into canonical customer groups (Global -> GLOBAL MARKETING,
+  /// Patanjali Parivahan -> PATANJALI PARIVAHAN PRIVATE LIMITED).
   /// Preserves exact capitalization, spaces, spelling, and special characters.
   Map<String, List<String>> _manifestCustomerDepartments = {
     'HIMALAYA WELLNESS COMPANY': [
@@ -90,36 +128,25 @@ class MasterDataService {
       'PATAN-INDORE',
       'PATAN-JALNA',
       'PATAN-BHOPAL',
+      'PATANJALI-INDORE',
+      'PATANJALI-BHOPAL',
+      'PATANJALI-JALNA',
       'PATANJALI-DEL',
     ],
     'GLOBAL MARKETING': [
       'GLOBAL-BANGLORE',
-      'GLOBAL-PUNJAB',
-      'GLOBAL-CHENNAI',
-      'GLOBAL-MH',
-      'GLOBAL-DEL',
-    ],
-    'GLOBAL MARKETING REYN': [
       'GLOBAL MARKETING REYN-DELHI',
       'GLOBAL REYN-MH',
-    ],
-    'PATANJALI PARIVAHAN PVT. LTD.-INDORE': [
-      'PATANJALI-INDORE',
-    ],
-    'GLOBAL MARKETING ( DELHI )': [
+      'GLOBAL-PUNJAB',
+      'GLOBAL-CHENNAI',
       'GLOBAL-DEL',
+      'GLOBAL-MH',
     ],
     'INDRA HOSIERY MILLS': [
       'INDIRA-LUDHIANA',
     ],
     'VESCO CYCLE': [
       'VESCO-LUDHIANA',
-    ],
-    'PATANJALI PARIVAHAN  BHOPAL': [
-      'PATANJALI-BHOPAL',
-    ],
-    ' PATANJALI PARIVAHAN  JALNA': [
-      'PATANJALI-JALNA',
     ],
     'HI TECH INTERNATIONAL': [
       'HI TECH-LUDH',
@@ -132,9 +159,6 @@ class MasterDataService {
     ],
     'GOLD PLUS FLOAT GLASS PRIVATE LIMITED': [
       'GOLD PLUS-BELGUAM',
-    ],
-    'GLOBAL MARKETING (PUNJAB)': [
-      'GLOBAL-PUNJAB',
     ],
     'SHREE CIMENT': [
       'SHREE CIMENT- MH',
@@ -249,7 +273,7 @@ class MasterDataService {
               }
             });
             if (parsed.isNotEmpty) {
-              _manifestCustomerDepartments = parsed;
+              _manifestCustomerDepartments = normalizeManifestMap(parsed);
               final prefs = await SharedPreferences.getInstance();
               await prefs.setString(_prefKeyManifestCache, jsonEncode(_manifestCustomerDepartments));
             }
@@ -402,7 +426,7 @@ class MasterDataService {
         decoded.forEach((k, v) {
           if (v is List) parsed[k] = v.map((e) => e.toString()).toList();
         });
-        if (parsed.isNotEmpty) _manifestCustomerDepartments = parsed;
+        if (parsed.isNotEmpty) _manifestCustomerDepartments = normalizeManifestMap(parsed);
       }
 
       final cachedCounters = prefs.getString(_prefKeyCountersCache);
@@ -475,50 +499,61 @@ class MasterDataService {
     } catch (_) {}
   }
 
-  /// Returns list of all master customers
+  /// Returns list of all canonical master customers
   List<String> getCustomers() {
     return _manifestCustomerDepartments.keys.toList();
   }
 
-  /// Returns valid departments for a given customer from ManiFest.xlsx
-  List<String> getDepartmentsForCustomer(String customer) {
-    if (customer.isEmpty) return getAllDepartments();
-    final cleanCust = customer.trim().toUpperCase();
-    for (final entry in _manifestCustomerDepartments.entries) {
-      if (entry.key.toUpperCase() == cleanCust ||
-          cleanCust.contains(entry.key.toUpperCase()) ||
-          entry.key.toUpperCase().contains(cleanCust)) {
-        return List<String>.unmodifiable(entry.value);
+  /// Resolves a customer name to its canonical key in [_manifestCustomerDepartments].
+  String? resolveManifestCustomerKey(String? customer) {
+    if (customer == null || customer.trim().isEmpty) return null;
+    final normalized = normalizeManifestCustomer(customer);
+    if (normalized.isEmpty) return null;
+    final normUpper = normalized.replaceAll(RegExp(r'\s+'), ' ').toUpperCase();
+
+    // Pass 1: Exact normalized key match
+    for (final key in _manifestCustomerDepartments.keys) {
+      final keyUpper = key.trim().replaceAll(RegExp(r'\s+'), ' ').toUpperCase();
+      if (keyUpper == normUpper) {
+        return key;
       }
     }
-    return getAllDepartments();
+
+    // Pass 2: Unique substring fallback (e.g. partial 'Patanjali', 'Himalaya', 'Gold Plus')
+    final matched = _manifestCustomerDepartments.keys.where((key) {
+      final keyUpper = key.trim().replaceAll(RegExp(r'\s+'), ' ').toUpperCase();
+      return keyUpper.contains(normUpper) || normUpper.contains(keyUpper);
+    }).toList();
+    if (matched.length == 1) {
+      return matched.first;
+    }
+    return null;
   }
 
-  /// Returns all unique departments from ManiFest.xlsx for dropdown browsing/search,
-  /// prioritizing any departments matching [customer] first so customer relevance is kept.
+  /// Returns ONLY the exact valid departments mapped to [customer] from ManiFest.xlsx.
+  /// Returns an empty list if [customer] is empty or unmapped.
+  List<String> getDepartmentsForCustomer(String customer) {
+    final canonicalKey = resolveManifestCustomerKey(customer);
+    if (canonicalKey == null) return const [];
+    return List<String>.unmodifiable(_manifestCustomerDepartments[canonicalKey] ?? const []);
+  }
+
+  /// Returns ONLY the departments mapped to [customer] for dropdown selection.
   List<String> getDepartmentDropdownOptions([String customer = '']) {
-    final all = getAllDepartments();
-    if (customer.trim().isEmpty) return all;
-    final preferred = getDepartmentsForCustomer(customer);
-    if (preferred.length == all.length) return all;
-    final seen = <String>{};
-    final ordered = <String>[];
-    for (final d in preferred) {
-      if (seen.add(d)) ordered.add(d);
-    }
-    for (final d in all) {
-      if (seen.add(d)) ordered.add(d);
-    }
-    return List<String>.unmodifiable(ordered);
+    return getDepartmentsForCustomer(customer);
   }
 
   /// Strictly validates Department value against ManiFest.xlsx.
+  /// When [customer] maps to a canonical ManiFest customer, [dept] must belong
+  /// strictly to that customer's mapped departments.
   /// Preserves exact casing, spaces, and spelling.
   bool isDepartmentValid(String dept, [String? customer]) {
     if (dept.isEmpty) return true;
-    if (customer != null && customer.isNotEmpty) {
-      final depts = getDepartmentsForCustomer(customer);
-      if (depts.contains(dept)) return true;
+    if (customer != null && customer.trim().isNotEmpty) {
+      final canonicalKey = resolveManifestCustomerKey(customer);
+      if (canonicalKey != null) {
+        return (_manifestCustomerDepartments[canonicalKey] ?? const []).contains(dept);
+      }
     }
     return getAllDepartments().contains(dept);
   }
@@ -537,9 +572,13 @@ class MasterDataService {
   /// Do not use hardcoded values, generated values, or default fallbacks.
   /// If no reliable match is found, returns empty string '' to require manual selection.
   String autoDetectDepartment({String? originCity, String? customer, String? deptRaw, String? destination, String? consignee}) {
-    final candidateDepts = (customer != null && customer.isNotEmpty)
-        ? getDepartmentsForCustomer(customer)
-        : getAllDepartments();
+    final List<String> candidateDepts;
+    if (customer != null && customer.trim().isNotEmpty) {
+      final customerDepts = getDepartmentsForCustomer(customer);
+      candidateDepts = customerDepts.isNotEmpty ? customerDepts : getAllDepartments();
+    } else {
+      candidateDepts = getAllDepartments();
+    }
 
     if (candidateDepts.isEmpty) return '';
 

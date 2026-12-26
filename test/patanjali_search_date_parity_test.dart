@@ -380,7 +380,7 @@ void main() {
       expect(find.widgetWithText(TextField, '32 FT Open'), findsOneWidget);
     });
 
-    testWidgets('Department dropdown exposes full master list (not 5-6), supports scroll + search across all departments, and preserves customer filtering & validation', (tester) async {
+    testWidgets('Department dropdown shows only Patanjali departments (merged group), supports search, and enforces customer-scoped validation', (tester) async {
       tester.view.physicalSize = const Size(900, 1800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() => tester.view.resetPhysicalSize());
@@ -388,21 +388,26 @@ void main() {
       final master = MasterDataService.instance;
       const patCust = 'Patanjali Parivahan Private Limited';
       final patOnly = master.getDepartmentsForCustomer(patCust);
-      final allDepts = master.getAllDepartments();
       final dropdownOpts = master.getDepartmentDropdownOptions(patCust);
 
-      // Existing customer-based filtering stays unchanged (6 for Patanjali) while dropdown exposes all unique departments
-      expect(patOnly.length, 6);
-      expect(allDepts.length, greaterThan(patOnly.length));
-      expect(dropdownOpts.length, allDepts.length);
-      expect(dropdownOpts.take(patOnly.length).toSet(), patOnly.toSet());
+      // Consolidated Patanjali group contains all 9 Patanjali departments and excludes other customers
+      expect(patOnly.length, 9);
+      expect(dropdownOpts, equals(patOnly));
       expect(dropdownOpts, containsAll([
         'PATANJALI-HYDERABAD',
-        'HIMALAYA-DELHI',
-        'GLOBAL-BANGLORE',
-        'HIMALAYA-ZIRAKPUR ',
+        'PATAN-KARANPURA',
+        'PATAN-INDORE',
+        'PATAN-JALNA',
+        'PATAN-BHOPAL',
+        'PATANJALI-INDORE',
+        'PATANJALI-BHOPAL',
+        'PATANJALI-JALNA',
+        'PATANJALI-DEL',
       ]));
-      expect(master.isDepartmentValid('HIMALAYA-DELHI', patCust), isTrue);
+      expect(dropdownOpts, isNot(contains('HIMALAYA-DELHI')));
+      expect(dropdownOpts, isNot(contains('GLOBAL-BANGLORE')));
+      expect(master.isDepartmentValid('PATANJALI-INDORE', patCust), isTrue);
+      expect(master.isDepartmentValid('HIMALAYA-DELHI', patCust), isFalse);
       expect(master.isDepartmentValid('CIPLA-MUMBAI', patCust), isFalse);
 
       final ctrl = BatchProcessingController(
@@ -413,7 +418,7 @@ void main() {
       addTearDown(ctrl.dispose);
 
       final item = BatchItem(
-        id: 'pat-dept-full-1',
+        id: 'pat-dept-filtered-1',
         fileName: 'pat.jpg',
         imagePath: '/tmp/pat.jpg',
         status: BatchItemStatus.completed,
@@ -426,12 +431,16 @@ void main() {
           'cngrgstno *': '07AAFCP1505P2Z8',
           'cnge *': 'DEST RECEIVER',
           'cngegstno *': '29AABCP1234A1Z5',
+          'goods': 'MIX GOODS',
           'Vehicle No *': 'RJ32GC5386',
           'Vehicle Type *': '32 FT Open',
           'Driver Name *': 'RAMESH',
           'Mobile no   *': '9876543210',
           'Liscense No *': 'RJ14 20200012345',
           'Valid Up to *': '15-08-2031',
+          'Loading Start date *': '27-11-2026',
+          'LoadingTime': '10:30',
+          'ShipmentNo': 'SHP-21350',
           'Counter': 'MUMBAI 01',
           'freight  *': '12000',
         },
@@ -443,40 +452,28 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Open Department picker with Patanjali selected -> shows full count, not 5-6
-      await tester.tap(find.byKey(const Key('selector_custom_department')));
+      // Open Department inline searchable dropdown with Patanjali selected -> shows only Patanjali options
+      final deptField = find.byKey(const Key('custom_department_field'));
+      await tester.tap(deptField);
       await tester.pumpAndSettle();
-      expect(find.byType(SearchableMasterPickerSheet), findsOneWidget);
-      expect(find.text('Select Department (${allDepts.length})'), findsOneWidget);
+      expect(find.text('PATANJALI-HYDERABAD'), findsOneWidget);
+      expect(find.text('PATANJALI-INDORE'), findsOneWidget);
+      expect(find.text('GLOBAL-BANGLORE'), findsNothing);
+      expect(find.text('HIMALAYA-DELHI'), findsNothing);
 
-      // Users can scroll through the full list and see non-Patanjali departments
-      final sheetScrollable = find.descendant(
-        of: find.byType(ListView),
-        matching: find.byType(Scrollable),
-      );
-      expect(sheetScrollable, findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('GLOBAL-BANGLORE'),
-        200.0,
-        scrollable: sheetScrollable,
-      );
+      // Search filters within Patanjali departments and saves selected value
+      await tester.enterText(deptField, 'PATANJALI-IND');
       await tester.pumpAndSettle();
-      expect(find.text('GLOBAL-BANGLORE'), findsOneWidget);
-
-      // Search works across the full Department list and selection passes strict Master Data validation
-      await tester.enterText(find.byKey(const Key('picker_search_custom_department')), 'HIMALAYA-D');
-      await tester.pumpAndSettle();
-      final himalayaTile = find.widgetWithText(ListTile, 'HIMALAYA-DELHI');
-      expect(himalayaTile, findsOneWidget);
-      expect(find.widgetWithText(ListTile, 'PATANJALI-HYDERABAD'), findsNothing);
-      await tester.tap(himalayaTile);
+      expect(find.text('PATANJALI-INDORE'), findsOneWidget);
+      expect(find.text('PATANJALI-HYDERABAD'), findsNothing);
+      await tester.tap(find.text('PATANJALI-INDORE'));
       await tester.pumpAndSettle();
 
       await tester.ensureVisible(find.text('Save & Verify'));
       await tester.tap(find.text('Save & Verify'));
       await tester.pumpAndSettle();
 
-      expect(ctrl.items.first.record['Depatment Name'], 'HIMALAYA-DELHI');
+      expect(ctrl.items.first.record['Depatment Name'], 'PATANJALI-INDORE');
     });
   });
 }

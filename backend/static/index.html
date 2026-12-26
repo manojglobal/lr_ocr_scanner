@@ -10928,11 +10928,16 @@
     function autoDetectDepartmentWeb(originCity, customer, deptRaw) {
       let candidateDepts = [];
       if (customer && masterCustomersMapping) {
-        const cClean = String(customer).toUpperCase().replace(/[^A-Z0-9]/g, '');
-        for (const [custName, depts] of Object.entries(masterCustomersMapping)) {
-          const custClean = custName.toUpperCase().replace(/[^A-Z0-9]/g, '');
-          if (cClean.includes(custClean) || custClean.includes(cClean)) {
-            candidateDepts = candidateDepts.concat(depts);
+        const resolvedKey = resolveManifestCustomerKeyWeb(customer, masterCustomersMapping);
+        if (resolvedKey && Array.isArray(masterCustomersMapping[resolvedKey])) {
+          candidateDepts = masterCustomersMapping[resolvedKey].slice();
+        } else {
+          const cClean = String(customer).toUpperCase().replace(/[^A-Z0-9]/g, '');
+          for (const [custName, depts] of Object.entries(masterCustomersMapping)) {
+            const custClean = custName.toUpperCase().replace(/[^A-Z0-9]/g, '');
+            if (cClean.includes(custClean) || custClean.includes(cClean)) {
+              candidateDepts = candidateDepts.concat(depts);
+            }
           }
         }
       }
@@ -11100,7 +11105,7 @@
 
         if (dManifest.success && dManifest.mapping) {
 
-          masterCustomersMapping = dManifest.mapping;
+          masterCustomersMapping = normalizeManifestMappingWeb(dManifest.mapping);
 
           const datalist = document.getElementById('manifestCustomerList');
 
@@ -11548,8 +11553,9 @@
     }
 
     function renderDepartmentDropdownWeb(query = '', isTyping = false) {
-      const custVal = document.getElementById('custom_customer')?.value.trim() || '';
-      const opts = masterDepartmentOptionsWeb.length > 0 ? masterDepartmentOptionsWeb : getDepartmentDropdownOptionsWeb(custVal);
+      const custVal = (document.getElementById('custom_customer')?.value || document.getElementById('edit_customer')?.value || '').trim();
+      const opts = getDepartmentDropdownOptionsWeb(custVal);
+      masterDepartmentOptionsWeb = opts;
       renderSearchableDropdownWeb({
         dropdownId: 'dept_dropdown',
         inputId: 'custom_dept',
@@ -11558,7 +11564,7 @@
         query,
         isTyping,
         maxItems: Math.max(opts.length, 200),
-        emptyText: 'No matching departments found',
+        emptyText: custVal ? 'No matching departments for selected customer' : 'Select a Customer first',
         onSelect: (val) => selectDepartmentWeb(val),
       });
     }
@@ -11969,7 +11975,7 @@
         dropdownId: 'dept_dropdown',
         renderFn: renderDepartmentDropdownWeb,
         selectFn: selectDepartmentWeb,
-        getOptions: () => (masterDepartmentOptionsWeb.length > 0 ? masterDepartmentOptionsWeb : getDepartmentDropdownOptionsWeb(document.getElementById('custom_customer')?.value.trim() || '')),
+        getOptions: () => getDepartmentDropdownOptionsWeb((document.getElementById('custom_customer')?.value || document.getElementById('edit_customer')?.value || '').trim()),
         matchExactCaseInsensitive: false,
       });
 
@@ -15952,129 +15958,132 @@
 
 
 
-    function getAllMasterDepartmentsWeb() {
+    const GLOBAL_CANONICAL_CUSTOMER_WEB = 'GLOBAL MARKETING';
+    const PATANJALI_CANONICAL_CUSTOMER_WEB = 'PATANJALI PARIVAHAN PRIVATE LIMITED';
 
-      const set = new Set();
-
-      if (masterCustomersMapping) {
-
-        for (const list of Object.values(masterCustomersMapping)) {
-
-          if (Array.isArray(list)) {
-
-            list.forEach(d => { if (d && String(d).trim()) set.add(String(d)); });
-
-          }
-
-        }
-
+    function normalizeManifestCustomerNameWeb(customerName) {
+      const raw = String(customerName || '').trim();
+      if (!raw) return '';
+      const collapsedUpper = raw.replace(/\s+/g, ' ').toUpperCase();
+      if (collapsedUpper.startsWith('GLOBAL')) {
+        return GLOBAL_CANONICAL_CUSTOMER_WEB;
       }
-
-      return Array.from(set).sort();
-
+      if (collapsedUpper.includes('PATANJALI PARIVAHAN')) {
+        return PATANJALI_CANONICAL_CUSTOMER_WEB;
+      }
+      return raw;
     }
 
+    function normalizeManifestMappingWeb(rawMapping) {
+      const normalized = {};
+      if (!rawMapping || typeof rawMapping !== 'object') return normalized;
+      for (const [rawCust, list] of Object.entries(rawMapping)) {
+        const canonicalCust = normalizeManifestCustomerNameWeb(rawCust);
+        if (!canonicalCust) continue;
+        if (!normalized[canonicalCust]) normalized[canonicalCust] = [];
+        if (Array.isArray(list)) {
+          for (const dept of list) {
+            const deptStr = (dept !== null && dept !== undefined) ? String(dept) : '';
+            if (deptStr && deptStr.trim() && !normalized[canonicalCust].includes(deptStr)) {
+              normalized[canonicalCust].push(deptStr);
+            }
+          }
+        }
+      }
+      return normalized;
+    }
 
+    function resolveManifestCustomerKeyWeb(customerName, mapping = masterCustomersMapping) {
+      if (!customerName || !mapping || typeof mapping !== 'object') return null;
+      const normalized = normalizeManifestCustomerNameWeb(customerName);
+      if (!normalized) return null;
+      const normUpper = normalized.replace(/\s+/g, ' ').toUpperCase();
+      const keys = Object.keys(mapping);
+
+      // Pass 1: Exact normalized match
+      for (const key of keys) {
+        const keyUpper = String(key).trim().replace(/\s+/g, ' ').toUpperCase();
+        if (keyUpper === normUpper) return key;
+      }
+
+      // Pass 2: Unique substring fallback
+      const matched = keys.filter((key) => {
+        const keyUpper = String(key).trim().replace(/\s+/g, ' ').toUpperCase();
+        return keyUpper.includes(normUpper) || normUpper.includes(keyUpper);
+      });
+      if (matched.length === 1) return matched[0];
+      return null;
+    }
+
+    function getAllMasterDepartmentsWeb() {
+      const set = new Set();
+      if (masterCustomersMapping) {
+        for (const list of Object.values(masterCustomersMapping)) {
+          if (Array.isArray(list)) {
+            list.forEach(d => { if (d && String(d).trim()) set.add(String(d)); });
+          }
+        }
+      }
+      return Array.from(set).sort();
+    }
 
     function getDepartmentsForCustomerWeb(customerName) {
-
-      const cleanCust = (customerName || '').trim().toUpperCase();
-
-      if (cleanCust && masterCustomersMapping) {
-
-        for (const [k, list] of Object.entries(masterCustomersMapping)) {
-
-          const kUp = k.trim().toUpperCase();
-
-          if (kUp === cleanCust || cleanCust.includes(kUp) || kUp.includes(cleanCust)) {
-
-            return (Array.isArray(list) && list.length > 0) ? list : getAllMasterDepartmentsWeb();
-
-          }
-
+      if (!customerName || !masterCustomersMapping) return [];
+      const canonicalKey = resolveManifestCustomerKeyWeb(customerName, masterCustomersMapping);
+      if (!canonicalKey) return [];
+      const list = masterCustomersMapping[canonicalKey];
+      if (!Array.isArray(list)) return [];
+      const seen = new Set();
+      const result = [];
+      for (const d of list) {
+        const s = (d !== null && d !== undefined) ? String(d) : '';
+        if (s && s.trim() && !seen.has(s)) {
+          seen.add(s);
+          result.push(s);
         }
-
       }
-
-      // Return all unique departments if specific customer not matched or empty (exact Android parity)
-
-      return getAllMasterDepartmentsWeb();
-
+      return result;
     }
-
-
 
     function getDepartmentDropdownOptionsWeb(customerName) {
-
-      const all = getAllMasterDepartmentsWeb();
-
-      const cleanCust = (customerName || '').trim().toUpperCase();
-
-      if (!cleanCust) return all;
-
-      const preferred = getDepartmentsForCustomerWeb(customerName);
-
-      if (preferred.length === all.length) return all;
-
-      const seen = new Set();
-
-      const ordered = [];
-
-      preferred.forEach(d => {
-
-        if (d && String(d).trim() && !seen.has(d)) {
-
-          seen.add(d);
-
-          ordered.push(d);
-
-        }
-
-      });
-
-      all.forEach(d => {
-
-        if (!seen.has(d)) {
-
-          seen.add(d);
-
-          ordered.push(d);
-
-        }
-
-      });
-
-      return ordered;
-
+      return getDepartmentsForCustomerWeb(customerName);
     }
 
-
+    function isDepartmentValidForCustomerWeb(deptVal, customerName) {
+      if (!deptVal) return true;
+      if (!masterCustomersMapping || typeof masterCustomersMapping !== 'object') return true;
+      const canonicalKey = resolveManifestCustomerKeyWeb(customerName, masterCustomersMapping);
+      if (canonicalKey) {
+        return getDepartmentsForCustomerWeb(canonicalKey).includes(deptVal);
+      }
+      const allDepts = getAllMasterDepartmentsWeb();
+      if (allDepts.length === 0) return true;
+      return allDepts.includes(deptVal);
+    }
 
     function onCustomerSelectedWeb(targetDeptToPreserve = null, preserveCustomDept = false) {
-
       const custInput = document.getElementById('custom_customer');
-
-      const custVal = custInput ? custInput.value.trim() : '';
-
+      const editCustInput = document.getElementById('edit_customer');
+      const custVal = (custInput ? custInput.value.trim() : '') || (editCustInput ? editCustInput.value.trim() : '');
       const deptInput = document.getElementById('custom_dept');
-
       if (!deptInput) return;
 
       const currentSelected = (targetDeptToPreserve !== null) ? targetDeptToPreserve : deptInput.value;
-
       const depts = getDepartmentDropdownOptionsWeb(custVal);
-
       masterDepartmentOptionsWeb = depts;
+      const resolvedKey = resolveManifestCustomerKeyWeb(custVal, masterCustomersMapping);
 
-      // Preserve user-entered department if requested or matching ManiFest.xlsx
-      if (preserveCustomDept && currentSelected) {
+      // Keep department only if it belongs to the selected customer; clear stale cross-customer department
+      if (currentSelected && depts.includes(currentSelected)) {
         deptInput.value = currentSelected;
-      } else if (currentSelected && depts.includes(currentSelected)) {
+      } else if (preserveCustomDept && currentSelected && (!resolvedKey || !getAllMasterDepartmentsWeb().includes(currentSelected))) {
         deptInput.value = currentSelected;
-      } else if (!preserveCustomDept) {
-        deptInput.value = '';
       } else {
         deptInput.value = '';
+        if (activeItem && activeItem.data) {
+          activeItem.data['Depatment Name'] = '';
+          activeItem.data['department'] = '';
+        }
       }
 
       const deptDd = document.getElementById('dept_dropdown');
@@ -16082,34 +16091,19 @@
         renderDepartmentDropdownWeb('', false);
       }
 
-
-
       // Auto-populate Consignor GSTIN if customer matches master party
-
       if (custVal) {
-
         const matchedGst = matchPartyGstWeb(custVal);
-
         if (matchedGst) {
-
           const cngrGstEl = document.getElementById('edit_cngrgst');
-
           if (cngrGstEl && (!cngrGstEl.value || !cngrGstEl.value.trim())) {
-
             cngrGstEl.value = matchedGst;
-
           }
-
           if (activeItem && activeItem.data) {
-
             if (!activeItem.data['cngrgstno *']) activeItem.data['cngrgstno *'] = matchedGst;
-
           }
-
         }
-
       }
-
     }
 
 
@@ -16563,18 +16557,17 @@
         return;
       }
 
-      // Strict validation for Department against ManiFest.xlsx (matching Android isDepartmentValid)
+      // Strict customer-scoped validation for Department against ManiFest.xlsx (matching Backend & Android)
       if (deptVal && typeof masterCustomersMapping !== 'undefined' && masterCustomersMapping) {
-        const allowedDepts = [];
-        for (const k in masterCustomersMapping) {
-          if (Array.isArray(masterCustomersMapping[k])) {
-            allowedDepts.push(...masterCustomersMapping[k]);
-          }
-        }
-        if (allowedDepts.length > 0 && !allowedDepts.includes(deptVal)) {
+        const activeCustForDept = (document.getElementById('custom_customer')?.value || document.getElementById('edit_customer')?.value || activeItem.data['Customer Name *'] || activeItem.data['Customer'] || '').trim();
+        if (!isDepartmentValidForCustomerWeb(deptVal, activeCustForDept)) {
           const deptEl = document.getElementById('custom_dept');
           applyRedFieldHighlight(deptEl);
-          showUploadLrValidationModal(`Validation Error: Department "${deptVal}" is not recognized in ManiFest.xlsx.`);
+          const resolvedCust = resolveManifestCustomerKeyWeb(activeCustForDept, masterCustomersMapping);
+          const errMsg = resolvedCust
+            ? `Validation Error: Department "${deptVal}" is not valid for customer "${resolvedCust}" in ManiFest.xlsx.`
+            : `Validation Error: Department "${deptVal}" is not recognized in ManiFest.xlsx.`;
+          showUploadLrValidationModal(errMsg);
           deptEl?.focus();
           return;
         }

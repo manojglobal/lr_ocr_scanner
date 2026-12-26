@@ -113,12 +113,13 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
 
     final isCustomEdited = rec['_custom_edited'] == 'true';
 
-    // 2. Department: Populate all ManiFest.xlsx departments (customer-matched first) for full search & scroll
+    // 2. Department: Populate ONLY the departments mapped to the selected customer from ManiFest.xlsx
     _departmentOptions = List<String>.from(master.getDepartmentDropdownOptions(cust));
     final dept = rec['Depatment Name'] ?? rec['department'] ?? '';
-    if (isCustomEdited) {
+    final resolvedCustKey = master.resolveManifestCustomerKey(cust);
+    if (dept.isNotEmpty && _departmentOptions.contains(dept)) {
       _selectedDepartment = dept;
-    } else if (dept.isNotEmpty && _departmentOptions.contains(dept)) {
+    } else if (isCustomEdited && dept.isNotEmpty && (resolvedCustKey == null || !master.getAllDepartments().contains(dept))) {
       _selectedDepartment = dept;
     } else {
       _selectedDepartment = '';
@@ -233,6 +234,7 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
   void _onCustomerChanged() {
     final newCust = _customerController.text.trim();
     final newDepts = MasterDataService.instance.getDepartmentDropdownOptions(newCust);
+    bool shouldClearDepartment = false;
     if (newCust != _lastCustomerText) {
       _lastCustomerText = newCust;
       if (newCust.isNotEmpty) {
@@ -240,9 +242,21 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
       } else {
         _autoFilledConsignorGst = null;
       }
+      if (_selectedDepartment.isNotEmpty && !newDepts.contains(_selectedDepartment)) {
+        shouldClearDepartment = true;
+      }
+    }
+    if (shouldClearDepartment) {
+      _selectedDepartment = '';
+      if (_departmentController.text.isNotEmpty) {
+        _departmentController.text = '';
+      }
     }
     setState(() {
       _departmentOptions = newDepts;
+      if (shouldClearDepartment) {
+        _invalidDepartment = false;
+      }
     });
   }
 
@@ -572,9 +586,13 @@ class _CustomizationDriverScreenState extends State<CustomizationDriverScreen> {
         _invalidDepartment = true;
       });
       _scrollToAndFocusCustomField('Depatment Name');
+      final resolvedCust = master.resolveManifestCustomerKey(cust);
+      final errMsg = resolvedCust != null
+          ? 'Validation Error: Department "$_selectedDepartment" is not valid for customer "$resolvedCust" in ManiFest.xlsx.'
+          : 'Validation Error: Department "$_selectedDepartment" is not recognized in ManiFest.xlsx.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Validation Error: Department "$_selectedDepartment" is not recognized in ManiFest.xlsx.'),
+          content: Text(errMsg),
           backgroundColor: Colors.red,
         ),
       );

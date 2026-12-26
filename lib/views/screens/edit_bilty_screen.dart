@@ -1210,6 +1210,12 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         updated['Customer'] = textVal;
         updated['customer'] = textVal;
         updated['customer_name'] = textVal;
+        final existingDept = updated['Depatment Name'] ?? updated['department'] ?? '';
+        if (existingDept.isNotEmpty &&
+            !MasterDataService.instance.isDepartmentValid(existingDept, textVal)) {
+          updated['Depatment Name'] = '';
+          updated['department'] = '';
+        }
       } else if (entry.key == 'orgrefcode' ||
           entry.key == 'destrefcode' ||
           entry.key == 'PickupPoint' ||

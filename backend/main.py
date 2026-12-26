@@ -4499,8 +4499,14 @@ def _validate_export_docs(docs: list[SingleDocumentExport]) -> None:
     for doc in docs:
         d_dict = _get_doc_data(doc)
         dept = d_dict.get("Depatment Name") or d_dict.get("department") or ""
-        cust = d_dict.get("Customer Name *") or d_dict.get("cngr *") or ""
-        if dept and not validate_department_exact(str(dept), str(cust) if cust in manifest_map else None):
+        cust = d_dict.get("Customer Name *") or d_dict.get("Customer") or d_dict.get("customer") or d_dict.get("cngr *") or ""
+        canonical_cust = _resolve_manifest_customer_key(str(cust), manifest_map)
+        if dept and not validate_department_exact(str(dept), canonical_cust):
+            if canonical_cust:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Validation Error: Department '{dept}' is not valid for customer '{canonical_cust}' in ManiFest.xlsx.",
+                )
             raise HTTPException(status_code=400, detail=f"Validation Error: Department '{dept}' is not recognized in ManiFest.xlsx. It must match the master Excel exactly.")
         cntr = d_dict.get("Counter name") or d_dict.get("Counter") or d_dict.get("counter") or ""
         if cntr and not validate_counter_exact(str(cntr)):
@@ -5278,6 +5284,53 @@ def _match_party_gst(name_or_text: str, gst_map: dict[str, str]) -> str | None:
             return v
     return None
 
+GLOBAL_CANONICAL_CUSTOMER = "GLOBAL MARKETING"
+PATANJALI_CANONICAL_CUSTOMER = "PATANJALI PARIVAHAN PRIVATE LIMITED"
+
+
+def normalize_manifest_customer_name(customer: str | None) -> str:
+    """Normalizes customer aliases into canonical ManiFest customer groups:
+    - Any customer starting with GLOBAL -> GLOBAL MARKETING
+    - Any Patanjali Parivahan-related customer -> PATANJALI PARIVAHAN PRIVATE LIMITED
+    - All other customers retain their exact trimmed name.
+    """
+    raw = str(customer or "").strip()
+    if not raw:
+        return ""
+    collapsed_upper = re.sub(r"\s+", " ", raw).upper()
+    if collapsed_upper.startswith("GLOBAL"):
+        return GLOBAL_CANONICAL_CUSTOMER
+    if "PATANJALI PARIVAHAN" in collapsed_upper:
+        return PATANJALI_CANONICAL_CUSTOMER
+    return raw
+
+
+def _resolve_manifest_customer_key(customer: str | None, mapping: dict[str, list[str]]) -> str | None:
+    """Resolves a customer string to a canonical key in the manifest mapping."""
+    if not customer or not mapping:
+        return None
+    normalized = normalize_manifest_customer_name(customer)
+    if not normalized:
+        return None
+    norm_upper = re.sub(r"\s+", " ", normalized).upper()
+
+    # Pass 1: Exact case-insensitive/whitespace-normalized match
+    for key in mapping.keys():
+        key_upper = re.sub(r"\s+", " ", str(key).strip()).upper()
+        if key_upper == norm_upper:
+            return key
+
+    # Pass 2: Unique substring fallback (e.g. partial 'Patanjali', 'Himalaya', 'Gold Plus')
+    matched_keys = [
+        key for key in mapping.keys()
+        if norm_upper in re.sub(r"\s+", " ", str(key).strip()).upper()
+        or re.sub(r"\s+", " ", str(key).strip()).upper() in norm_upper
+    ]
+    if len(matched_keys) == 1:
+        return matched_keys[0]
+    return None
+
+
 def _load_manifest_data() -> dict[str, list[str]]:
     global _CACHED_MANIFEST_DATA
     with _MANIFEST_CACHE_LOCK:
@@ -5286,7 +5339,8 @@ def _load_manifest_data() -> dict[str, list[str]]:
         mapping: dict[str, list[str]] = {}
     parties, _ = _load_manifest_parties()
     for p in parties:
-        cust = p.get("customer", "")
+        raw_cust = p.get("customer", "")
+        cust = normalize_manifest_customer_name(raw_cust)
         dept = p.get("department", "")
         if cust and cust not in ("None", "none", ""):
             if cust not in mapping:
@@ -5297,6 +5351,17 @@ def _load_manifest_data() -> dict[str, list[str]]:
     # ManiFest.xlsx is the strict single source of truth - zero synthetic base_defaults
     _CACHED_MANIFEST_DATA = mapping
     return _CACHED_MANIFEST_DATA
+
+
+def get_departments_for_customer(customer: str | None) -> list[str]:
+    """Returns ONLY the exact ManiFest.xlsx departments mapped to the given customer.
+    Returns an empty list when customer is empty or unmapped.
+    """
+    mapping = _load_manifest_data()
+    canonical_key = _resolve_manifest_customer_key(customer, mapping)
+    if not canonical_key:
+        return []
+    return list(mapping.get(canonical_key, []))
 
 _CACHED_COUNTERS_RECORDS = None
 
@@ -5487,17 +5552,16 @@ def _load_goods_lookup() -> dict[str, str]:
 
 def validate_department_exact(dept: str, customer: str | None = None) -> bool:
     """Validates Department value strictly against ManiFest.xlsx.
+    When customer maps to a canonical customer in ManiFest.xlsx, dept must belong
+    strictly to that customer's mapped departments.
     Preserves exact spelling, casing, whitespace, and special characters."""
     if not dept:
         return True
     mapping = _load_manifest_data()
     if customer:
-        cust_depts = mapping.get(customer, [])
-        if dept in cust_depts:
-            return True
-        for c_name, c_depts in mapping.items():
-            if c_name.upper() == customer.upper() and dept in c_depts:
-                return True
+        canonical_key = _resolve_manifest_customer_key(customer, mapping)
+        if canonical_key is not None:
+            return dept in mapping.get(canonical_key, [])
     all_depts = {d for depts in mapping.values() for d in depts}
     return dept in all_depts
 
@@ -5524,11 +5588,15 @@ def auto_detect_department(origin_city: str | None = None, customer: str | None 
     # Filter candidate departments by customer if known
     candidate_depts: list[str] = []
     if customer:
-        c_clean = re.sub(r'[^A-Za-z0-9]', '', customer.upper())
-        for cust_name, depts in mapping.items():
-            cust_clean = re.sub(r'[^A-Za-z0-9]', '', cust_name.upper())
-            if c_clean in cust_clean or cust_clean in c_clean or any(token in cust_clean for token in c_clean.split() if len(token) > 3):
-                candidate_depts.extend(depts)
+        canonical_key = _resolve_manifest_customer_key(customer, mapping)
+        if canonical_key is not None:
+            candidate_depts.extend(mapping.get(canonical_key, []))
+        else:
+            c_clean = re.sub(r'[^A-Za-z0-9]', '', customer.upper())
+            for cust_name, depts in mapping.items():
+                cust_clean = re.sub(r'[^A-Za-z0-9]', '', cust_name.upper())
+                if c_clean in cust_clean or cust_clean in c_clean or any(token in cust_clean for token in c_clean.split() if len(token) > 3):
+                    candidate_depts.extend(depts)
     if not candidate_depts:
         candidate_depts = [d for depts in mapping.values() for d in depts]
 
