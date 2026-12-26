@@ -1285,8 +1285,18 @@ class BatchItem {
     );
   }
 
+  static const List<String> _multiLrMetaKeys = [
+    'multi_lr_batch_id',
+    'source_filename',
+    'source_total_pages',
+    'source_file_url',
+    'source_saved_filename',
+    'group_index',
+    'group_count',
+  ];
+
   Map<String, dynamic> toCloudDoc() {
-    return {
+    final doc = <String, dynamic>{
       'id': id,
       'filename': fileName,
       'saved_filename': record['saved_filename'] ?? fileName,
@@ -1310,6 +1320,13 @@ class BatchItem {
       'ewaybill_manual_fields': ewaybillManualFields,
       'createdAt': createdAt.toIso8601String(),
     };
+    for (final key in _multiLrMetaKeys) {
+      final val = (record[key] ?? '').trim();
+      if (val.isNotEmpty) {
+        doc[key] = val;
+      }
+    }
+    return doc;
   }
 
   Map<String, dynamic> toLocalJson() {
@@ -1428,6 +1445,12 @@ class BatchItem {
     }
     if (doc['file_url'] != null && doc['file_url'].toString().isNotEmpty) {
       dataMap['file_url'] = doc['file_url'].toString();
+    }
+    for (final key in _multiLrMetaKeys) {
+      final val = doc[key];
+      if (val != null && val.toString().isNotEmpty) {
+        dataMap[key] = val.toString();
+      }
     }
 
     if (!dataMap.containsKey('is_verified')) {

@@ -588,4 +588,43 @@ void main() {
       expect(ctrl.items.any((i) => i.id == 'rm_single'), isFalse);
     });
   });
+
+  group('Cloud sync preserves top-level multi-LR metadata', () {
+    test('fromCloudDoc and toCloudDoc round-trip multi-LR fields including group_index 0', () {
+      final item = BatchItem.fromCloudDoc({
+        'id': 'LR_CLOUD_1',
+        'filename': 'shipment.pdf',
+        'page_count': 2,
+        'multi_lr_batch_id': 'MB_CLOUD_1',
+        'source_filename': 'shipment.pdf',
+        'source_total_pages': 4,
+        'source_file_url': '/snapshots/orig.pdf',
+        'source_saved_filename': 'orig.pdf',
+        'group_index': 0,
+        'group_count': 2,
+        'data': {'LR No *': '34710', 'grno': '34710'},
+      });
+
+      expect(item.record['multi_lr_batch_id'], 'MB_CLOUD_1');
+      expect(item.record['source_filename'], 'shipment.pdf');
+      expect(item.record['source_total_pages'], '4');
+      expect(item.record['source_file_url'], '/snapshots/orig.pdf');
+      expect(item.record['source_saved_filename'], 'orig.pdf');
+      expect(item.record['group_index'], '0');
+      expect(item.record['group_count'], '2');
+
+      final out = item.toCloudDoc();
+      expect(out['multi_lr_batch_id'], 'MB_CLOUD_1');
+      expect(out['source_filename'], 'shipment.pdf');
+      expect(out['source_total_pages'], '4');
+      expect(out['source_file_url'], '/snapshots/orig.pdf');
+      expect(out['source_saved_filename'], 'orig.pdf');
+      expect(out['group_index'], '0');
+      expect(out['group_count'], '2');
+
+      // Single-LR items stay clean without empty multi-LR keys
+      final single = _verifiedItem('s1', '900').toCloudDoc();
+      expect(single.containsKey('multi_lr_batch_id'), isFalse);
+    });
+  });
 }

@@ -1,0 +1,58 @@
+#!/bin/bash
+set -eu
+
+BRANCH="${1:?Usage: ./deploy <branch> [ssh-host]}"
+SSH_HOST="${2:-ubuntu@192.168.1.7}"
+SSH_KEY="$HOME/.ssh/mis_automation"
+
+PROJECT_DIR="/opt/lr_ocr_scanner"
+SERVICE_NAME="ocr_lr_scanner.service"
+
+git check-ref-format --branch "$BRANCH" >/dev/null
+
+echo "=== Starting deployment for branch: $BRANCH ==="
+
+# 1. Update local main
+echo "=== Updating main ==="
+git checkout main
+git pull origin main
+
+# 2. Merge main into working branch
+echo "=== Switching to $BRANCH ==="
+git checkout "$BRANCH"
+git merge main
+
+echo "=== Pushing local $BRANCH to origin ==="
+git push origin "$BRANCH"
+
+echo "=== Connecting to server: $SSH_HOST ==="
+Q_BRANCH="$(printf '%q' "$BRANCH")"
+Q_PROJECT_DIR="$(printf '%q' "$PROJECT_DIR")"
+Q_SERVICE_NAME="$(printf '%q' "$SERVICE_NAME")"
+
+ssh -i "$SSH_KEY" \
+    -o IdentitiesOnly=yes \
+    "$SSH_HOST" \
+    "bash -s -- $Q_BRANCH $Q_PROJECT_DIR $Q_SERVICE_NAME" <<'REMOTE'
+set -eu
+
+BRANCH="$1"
+PROJECT_DIR="$2"
+SERVICE_NAME="$3"
+
+cd "$PROJECT_DIR"
+
+echo "=== Fetching latest code ==="
+git fetch origin
+
+git checkout "$BRANCH"
+git pull --ff-only origin "$BRANCH"
+
+echo "=== Restarting service ==="
+sudo -n systemctl restart "$SERVICE_NAME"
+
+echo "=== Checking service status ==="
+sudo -n systemctl status "$SERVICE_NAME" --no-pager
+REMOTE
+
+echo "=== Deployment complete: $BRANCH ==="
