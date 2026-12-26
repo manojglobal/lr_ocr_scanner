@@ -982,17 +982,24 @@ bool _duplicateNoticePending = false;
         await prefs.setString('bnf_cache_owner_mobile', userKey);
       }
 
-      final cloudData = await UserCloudService.instance.fetchUserCloudData(mob, baseUrl: _geminiService.serverUrl);
+      final cloudData = await UserCloudService.instance.fetchUserCloudData(
+        mob,
+        sessionToken: _activeSessionToken,
+        baseUrl: _geminiService.serverUrl,
+      );
       if (_isDisposed || _activeUserMobile != mob) return;
       if (cloudData != null) {
+        _hasHydratedCloudBatchForUser = true;
         // Synchronize dismissed tombstones first (scoped by active user)
         const generic = {'lr document', 'document', 'item', 'null', 'none', 'undefined', ''};
         final dismissedKey = scopedStorageKey('bnf_dismissed_recent_lrs', mob);
         final dismissed = await _readDismissedSet(prefs, mob);
+        final serverDismissedSet = <String>{};
         if (cloudData['dismissed_uploads'] is List) {
           final serverDismissed = (cloudData['dismissed_uploads'] as List)
               .map((e) => e.toString().trim())
               .where((s) => s.isNotEmpty && !generic.contains(s.toLowerCase()));
+          serverDismissedSet.addAll(serverDismissed.map((s) => s.toLowerCase()));
           dismissed.addAll(serverDismissed);
           await prefs.setStringList(dismissedKey, dismissed.toList());
         }
@@ -1049,13 +1056,34 @@ bool _duplicateNoticePending = false;
               }
             }
           }
+          // Push any locally cached verified LRs that haven't reached cloud active_batch yet
+          final cloudIds = <String>{};
+          final cloudSavedNames = <String>{};
+          for (final rawDoc in cloudList) {
+            if (rawDoc is Map) {
+              final cid = (rawDoc['id'] ?? rawDoc['file_id'] ?? '').toString().trim();
+              final csv = (rawDoc['saved_filename'] ?? '').toString().trim().toLowerCase();
+              if (cid.isNotEmpty) cloudIds.add(cid);
+              if (csv.isNotEmpty) cloudSavedNames.add(csv);
+            }
+          }
+          for (final localItem in _items) {
+            if (!localItem.isVerified || localItem.isDeleted) continue;
+            final lSv = (localItem.record['saved_filename'] ?? '').trim().toLowerCase();
+            final inCloud = cloudIds.contains(localItem.id) || (lSv.isNotEmpty && cloudSavedNames.contains(lSv));
+            final wasServerDismissed = serverDismissedSet.contains(localItem.id.toLowerCase()) ||
+                (lSv.isNotEmpty && serverDismissedSet.contains(lSv));
+            if (!inCloud && !wasServerDismissed) {
+              pushLocalWinnerToCloud = true;
+            }
+          }
           if (batchChanged) {
             await _persistActiveBatchCache(mob);
             await _persistCompletedItemsCache(mob);
             if (!_isDisposed) notifyListeners();
           }
           if (pushLocalWinnerToCloud) {
-            triggerCloudSync();
+            triggerCloudSync(immediate: true);
           }
         }
 
@@ -1153,22 +1181,50 @@ bool _duplicateNoticePending = false;
     }
   }
 
-  /// Pushes active batch items to shared cloud JSON DB with debouncing
-  void triggerCloudSync() {
+  bool _hasHydratedCloudBatchForUser = false;
+
+  /// Immediately flushes the current active batch to cloud storage while the session token is still valid.
+  Future<bool> flushCloudSync() async {
+    final mob = _activeUserMobile;
+    final token = _activeSessionToken;
+    final userName = _activeUserName;
+    if (mob == null || mob.trim().isEmpty) return false;
+    _cloudSyncTimer?.cancel();
+    _cloudSyncTimer = null;
+    if (!_hasHydratedCloudBatchForUser && _items.isEmpty) {
+      return false;
+    }
+    if (_items.isNotEmpty) {
+      await _persistActiveBatchCache(mob);
+    }
+    try {
+      return await UserCloudService.instance.saveActiveBatch(
+        mob,
+        List<BatchItem>.from(_items),
+        userName: userName,
+        sessionToken: token,
+        baseUrl: _geminiService.serverUrl,
+      );
+    } catch (e) {
+      debugPrint('[BatchController] Cloud sync flush notice: $e');
+      return false;
+    }
+  }
+
+  /// Pushes active batch items to shared cloud JSON DB (immediately or debounced).
+  void triggerCloudSync({bool immediate = false}) {
     final mob = _activeUserMobile;
     if (mob == null || mob.trim().isEmpty) return;
+    if (!_hasHydratedCloudBatchForUser && _items.isEmpty) return;
     _cloudSyncTimer?.cancel();
+    if (immediate) {
+      _cloudSyncTimer = null;
+      flushCloudSync();
+      return;
+    }
     _cloudSyncTimer = Timer(const Duration(milliseconds: 400), () async {
-      try {
-        await UserCloudService.instance.saveActiveBatch(
-          mob,
-          _items,
-          userName: _activeUserName,
-          baseUrl: _geminiService.serverUrl,
-        );
-      } catch (e) {
-        debugPrint('[BatchController] Cloud sync push notice: $e');
-      }
+      _cloudSyncTimer = null;
+      await flushCloudSync();
     });
   }
 
@@ -1181,6 +1237,7 @@ bool _duplicateNoticePending = false;
     if (sessionChanged) {
       final previousMobile = _activeUserMobile;
       _cloudSyncTimer?.cancel();
+      _hasHydratedCloudBatchForUser = false;
       _items.clear();
       _deletedItems.clear();
       _previousUploadsCache.clear();
@@ -1241,18 +1298,40 @@ bool _duplicateNoticePending = false;
     await prefs.remove('bnf_cache_owner_mobile');
   }
 
-  /// Clears ONLY the active user's local caches on logout without affecting server records or other users.
+  /// Clears ephemeral user caches on logout while preserving the user-scoped verified LR backup
+  /// (`bnf_active_batch_<userKey>`) so verified LRs never disappear on logout/re-login or offline restart.
+  /// Strict user isolation is preserved because every key is scoped to the user's mobile number.
   Future<void> clearUserCachesOnLogout({String? mobile, String? userId}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final targetMobile = mobile ?? prefs.getString('bnf_user_mobile') ?? '';
       final userKey = resolveUserKey(targetMobile, userId: userId);
       if (userKey.isNotEmpty) {
-        await prefs.remove(scopedStorageKey('bnf_active_batch', userKey));
+        // Keep only verified LRs inside the user's own scoped active batch backup
+        final batchKey = scopedStorageKey('bnf_active_batch', userKey);
+        final batchRaw = prefs.getString(batchKey);
+        if (batchRaw != null && batchRaw.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(batchRaw) as List<dynamic>;
+            final verifiedOnly = <Map<String, dynamic>>[];
+            for (final entry in decoded) {
+              if (entry is Map) {
+                final item = BatchItem.fromLocalJson(Map<String, dynamic>.from(entry));
+                if (!item.isDeleted && item.isVerified) {
+                  verifiedOnly.add(Map<String, dynamic>.from(entry));
+                }
+              }
+            }
+            if (verifiedOnly.isNotEmpty) {
+              await prefs.setString(batchKey, jsonEncode(verifiedOnly));
+            } else {
+              await prefs.remove(batchKey);
+            }
+          } catch (_) {}
+        }
         await prefs.remove(scopedStorageKey('bnf_recent_uploaded_lrs', userKey));
         await prefs.remove(scopedStorageKey('bnf_dismissed_recent_lrs', userKey));
         await prefs.remove(scopedStorageKey('bnf_exported_batches', userKey));
-        await prefs.remove(scopedStorageKey('bnf_completed_items', userKey));
       }
       final owner = prefs.getString('bnf_cache_owner_mobile') ?? '';
       if (userKey.isEmpty || owner == userKey || owner.isEmpty) {
@@ -1263,6 +1342,8 @@ bool _duplicateNoticePending = false;
 
   void _resetInMemorySessionState() {
     _cloudSyncTimer?.cancel();
+    _cloudSyncTimer = null;
+    _hasHydratedCloudBatchForUser = false;
     _items.clear();
     _deletedItems.clear();
     _previousUploadsCache.clear();
@@ -2844,7 +2925,7 @@ bool _duplicateNoticePending = false;
       }
       notifyListeners();
       _persistActiveBatchCache();
-      triggerCloudSync();
+      triggerCloudSync(immediate: normalized.isVerified);
     }
   }
 
@@ -2927,6 +3008,7 @@ bool _duplicateNoticePending = false;
       final cloudDeleted = await UserCloudService.instance.deleteCloudLr(
         mob,
         identifiers,
+        sessionToken: _activeSessionToken,
         baseUrl: _geminiService.serverUrl,
       );
       if (!cloudDeleted) {
@@ -2972,6 +3054,7 @@ bool _duplicateNoticePending = false;
       UserCloudService.instance.deleteCloudLr(
         _activeUserMobile!,
         ids,
+        sessionToken: _activeSessionToken,
         baseUrl: _geminiService.serverUrl,
       );
       final target = removed.isNotEmpty ? removed.first : null;

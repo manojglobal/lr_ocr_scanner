@@ -1781,6 +1781,11 @@ void _checkDuplicateNotice({bool immediate = false}) {
           prefs.getString('bnf_user_mobile') ??
           _userMobile;
 
+      // Flush any pending verified LRs to cloud BEFORE clearing state or revoking session token
+      try {
+        await widget.controller.flushCloudSync().timeout(const Duration(seconds: 3));
+      } catch (_) {}
+
       widget.controller.clearForLogout();
       await widget.controller.clearUserCachesOnLogout(mobile: mobToClear);
 

@@ -192,19 +192,20 @@ class _LoginScreenState extends State<LoginScreen> {
       final userName = (serverName != null && serverName.isNotEmpty)
           ? serverName
           : (name.isNotEmpty ? name : 'Logistics User');
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('bnf_user_name', userName);
+      await prefs.setString('bnf_user_mobile', mobile);
+      if (token != null && token.isNotEmpty) {
+        await prefs.setString('bnf_user_token', token);
+      }
+      final expiresAt = DateTime.now().millisecondsSinceEpoch + (24 * 60 * 60 * 1000);
+      await prefs.setInt('bnf_session_expires_at', expiresAt);
+
       widget.controller.setActiveUser(
         mobile,
         name: userName,
         sessionToken: token,
       );
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('bnf_user_name', userName);
-      await prefs.setString('bnf_user_mobile', mobile);
-      if (token != null) {
-        await prefs.setString('bnf_user_token', token);
-      }
-      final expiresAt = DateTime.now().millisecondsSinceEpoch + (24 * 60 * 60 * 1000);
-      await prefs.setInt('bnf_session_expires_at', expiresAt);
 
       if (mounted) {
         Navigator.pushReplacement(
@@ -287,19 +288,20 @@ class _LoginScreenState extends State<LoginScreen> {
       final userName = (serverName != null && serverName.isNotEmpty)
           ? serverName
           : (name.isNotEmpty ? name : 'Logistics User');
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('bnf_user_name', userName);
+      await prefs.setString('bnf_user_mobile', mobile);
+      if (token != null && token.isNotEmpty) {
+        await prefs.setString('bnf_user_token', token);
+      }
+      final expiresAt = DateTime.now().millisecondsSinceEpoch + (24 * 60 * 60 * 1000);
+      await prefs.setInt('bnf_session_expires_at', expiresAt);
+
       widget.controller.setActiveUser(
         mobile,
         name: userName,
         sessionToken: token,
       );
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('bnf_user_name', userName);
-      await prefs.setString('bnf_user_mobile', mobile);
-      if (token != null) {
-        await prefs.setString('bnf_user_token', token);
-      }
-      final expiresAt = DateTime.now().millisecondsSinceEpoch + (24 * 60 * 60 * 1000);
-      await prefs.setInt('bnf_session_expires_at', expiresAt);
 
       if (mounted) {
         Navigator.pushReplacement(

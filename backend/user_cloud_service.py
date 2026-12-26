@@ -115,27 +115,123 @@ def _save_user_db(mobile: str, data: dict) -> bool:
         return False
 
 
+def _is_doc_verified(doc: Any) -> bool:
+    """Returns True if a cloud batch document represents a verified LR."""
+    if not isinstance(doc, dict):
+        return False
+    if doc.get("is_cancelled") is True or str(doc.get("is_cancelled") or "").lower() == "true":
+        return False
+    if doc.get("pending_verification") is True or str(doc.get("pending_verification") or "").lower() == "true":
+        return False
+    if doc.get("is_verified") is True or doc.get("isVerified") is True:
+        return True
+    if str(doc.get("is_verified") or "").lower() == "true" or str(doc.get("isVerified") or "").lower() == "true":
+        return True
+    nested = doc.get("data")
+    if isinstance(nested, dict):
+        if str(nested.get("is_cancelled") or "").lower() == "true" or str(nested.get("pending_verification") or "").lower() == "true":
+            return False
+        if nested.get("is_verified") is True or str(nested.get("is_verified") or "").lower() == "true":
+            return True
+    return False
+
+
+def _doc_matches_any_key(doc: dict, keys_lower: set[str]) -> bool:
+    """Checks whether a cloud document matches any identifier in keys_lower."""
+    if not keys_lower or not isinstance(doc, dict):
+        return False
+    for field in ("id", "saved_filename", "filename", "file_name", "file_id", "upload_id"):
+        val = str(doc.get(field) or "").strip().lower()
+        if val and val != "lr document" and val in keys_lower:
+            return True
+    return False
+
+
+def _docs_represent_same_lr(a: dict, b: dict) -> bool:
+    """Returns True when two batch documents refer to the same LR entry."""
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+    a_id = str(a.get("id") or "").strip()
+    b_id = str(b.get("id") or "").strip()
+    if a_id and b_id and a_id == b_id:
+        return True
+    a_sv = str(a.get("saved_filename") or "").strip().lower()
+    b_sv = str(b.get("saved_filename") or "").strip().lower()
+    if a_sv and b_sv and a_sv == b_sv:
+        return True
+    a_fn = str(a.get("filename") or "").strip().lower()
+    b_fn = str(b.get("filename") or "").strip().lower()
+    if a_fn and b_fn and a_fn != "lr document" and b_fn != "lr document" and a_fn == b_fn:
+        return True
+    return False
+
+
+def reconcile_user_id_for_mobile(mobile: str, authoritative_user_id: str | None) -> dict:
+    """Updates a stale user_id inside cloud_db/<mobile>.json to the current authoritative user_id
+    for the same authenticated mobile number."""
+    clean_mob = _clean_mobile(mobile) or "guest"
+    auth_uid = str(authoritative_user_id or "").strip()
+    with _lock:
+        data = _load_user_db(clean_mob, user_id=auth_uid or None)
+        if auth_uid and data.get("user_mobile") == clean_mob and data.get("user_id") != auth_uid:
+            old_uid = data.get("user_id")
+            data["user_id"] = auth_uid
+            _save_user_db(clean_mob, data)
+            print(f"[UserCloudService] Reconciled stale user_id {old_uid!r} -> {auth_uid!r} for mobile +91 {clean_mob}")
+        return data
+
+
 def get_user_cloud_data(mobile: str, user_id: str | None = None) -> dict:
     """Retrieves full temporary cloud database for the user."""
     with _lock:
         return _load_user_db(mobile, user_id=user_id)
 
 
-def save_user_active_batch(mobile: str, documents: list[dict], user_id: str | None = None, user_name: str | None = None) -> bool:
-    """Updates active LR batch in the user's cloud JSON DB and synchronizes uploaded_lrs."""
+def save_user_active_batch(
+    mobile: str,
+    documents: list[dict],
+    user_id: str | None = None,
+    user_name: str | None = None,
+    allow_empty_overwrite: bool = False,
+) -> bool:
+    """Updates active LR batch in the user's cloud JSON DB and synchronizes uploaded_lrs.
+    Preserves previously persisted verified LRs that were not explicitly deleted via
+    delete-lr or clear-all so unhydrated/empty client pushes cannot wipe verified LRs.
+    """
     if not isinstance(documents, list):
         documents = []
 
     with _lock:
         data = _load_user_db(mobile, user_id=user_id, user_name=user_name)
-        data["active_batch"] = documents
+        if user_id:
+            data["user_id"] = str(user_id).strip()
+        if user_name:
+            data["user_name"] = str(user_name).strip()
+
+        existing_active = data.get("active_batch", [])
+        if not isinstance(existing_active, list):
+            existing_active = []
+
+        dismissed_set = {str(d).strip().lower() for d in data.get("dismissed_uploads", []) if d}
+
+        merged_active = [doc for doc in documents if isinstance(doc, dict)]
+        if not allow_empty_overwrite and existing_active:
+            for prev_doc in existing_active:
+                if not _is_doc_verified(prev_doc):
+                    continue
+                if _doc_matches_any_key(prev_doc, dismissed_set):
+                    continue
+                if any(_docs_represent_same_lr(prev_doc, cur_doc) for cur_doc in merged_active):
+                    continue
+                merged_active.append(prev_doc)
+
+        data["active_batch"] = merged_active
+        documents = merged_active
 
         # Keep matching records in uploaded_lrs updated with verified data
         uploaded_list = data.get("uploaded_lrs", [])
         if not isinstance(uploaded_list, list):
             uploaded_list = []
-
-        dismissed_set = {str(d).strip().lower() for d in data.get("dismissed_uploads", []) if d}
 
         for doc in documents:
             if not isinstance(doc, dict):
@@ -226,6 +322,10 @@ def record_uploaded_lr(mobile: str, lr_entry: dict, user_id: str | None = None, 
 
     with _lock:
         data = _load_user_db(mobile, user_id=user_id, user_name=user_name)
+        if user_id:
+            data["user_id"] = str(user_id).strip()
+        if user_name:
+            data["user_name"] = str(user_name).strip()
 
         doc_id = lr_entry.get("id") or lr_entry.get("file_id")
         doc_fn = lr_entry.get("filename") or lr_entry.get("file_name") or lr_entry.get("fileName")

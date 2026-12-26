@@ -2443,6 +2443,45 @@ def _lifecycle_entry_matches_filename(entry: dict[str, Any], target: str) -> boo
     return False
 
 
+def _get_verified_cloud_data_for_actor(actor_mobile: str, actor_user_id: str) -> dict | None:
+    """Loads cloud_db/<actor_mobile>.json and validates ownership strictly.
+    Safely reconciles a stale user_id in cloud_db/<mobile>.json ONLY when:
+      1. The cloud DB file belongs to the exact same authenticated 10-digit mobile.
+      2. actor_user_id matches the current authoritative registered user ID in users.json for that mobile.
+      3. The stale user_id does not belong to any other active user in users.json.
+    Otherwise returns None so cross-user or spoofed access is rejected with 403.
+    """
+    clean_mob = user_cloud_service._clean_mobile(actor_mobile)
+    clean_uid = str(actor_user_id or "").strip()
+    if not clean_mob:
+        return None
+    cloud_data = user_cloud_service.get_user_cloud_data(mobile=clean_mob, user_id=clean_uid or None)
+    if _match_owner_identity(cloud_data.get("user_id"), cloud_data.get("user_mobile"), clean_uid, clean_mob):
+        return cloud_data
+
+    rec_mob = user_cloud_service._clean_mobile(cloud_data.get("user_mobile"))
+    rec_uid = str(cloud_data.get("user_id") or "").strip()
+    if not clean_uid or rec_mob != clean_mob:
+        return None
+
+    # Verify actor_user_id is the current authoritative registered ID for this exact mobile
+    try:
+        reg_user = auth_service.get_user_by_mobile(clean_mob)
+        reg_uid = str((reg_user or {}).get("id") or "").strip()
+        if not reg_uid or reg_uid != clean_uid:
+            return None
+        if rec_uid:
+            all_users = auth_service.get_all_users() or {}
+            for other_mob, other_rec in all_users.items():
+                if user_cloud_service._clean_mobile(other_mob) == clean_mob:
+                    continue
+                if isinstance(other_rec, dict) and str(other_rec.get("id") or "").strip() == rec_uid:
+                    return None
+        return user_cloud_service.reconcile_user_id_for_mobile(clean_mob, clean_uid)
+    except Exception:
+        return None
+
+
 def _is_uploaded_file_owned_by_user(safe_name: str, user_mobile: str, user_id: str) -> bool:
     """Verifies uploaded LR document or preview ownership via server-side records only."""
     target = os.path.basename(str(safe_name or "")).strip()
@@ -2464,8 +2503,8 @@ def _is_uploaded_file_owned_by_user(safe_name: str, user_mobile: str, user_id: s
     # 2. User cloud DB active_batch & uploaded_lrs (excluding conflicting user_id)
     if user_mobile:
         try:
-            cloud_data = user_cloud_service.get_user_cloud_data(mobile=user_mobile, user_id=user_id)
-            if _match_owner_identity(cloud_data.get("user_id"), cloud_data.get("user_mobile"), user_id, user_mobile):
+            cloud_data = _get_verified_cloud_data_for_actor(user_mobile, user_id)
+            if cloud_data:
                 for section in ("active_batch", "uploaded_lrs"):
                     for item in cloud_data.get(section, []) or []:
                         if not isinstance(item, dict):
@@ -6240,8 +6279,8 @@ def _is_excel_owned_by_user(safe_name: str, user_mobile: str, user_id: str) -> b
     # 4. Cloud DB generated_excels (verify non-conflicting user_id)
     if user_mobile:
         try:
-            cloud_data = user_cloud_service.get_user_cloud_data(mobile=user_mobile, user_id=user_id)
-            if _match_owner_identity(cloud_data.get("user_id"), cloud_data.get("user_mobile"), user_id, user_mobile):
+            cloud_data = _get_verified_cloud_data_for_actor(user_mobile, user_id)
+            if cloud_data:
                 tgt_low = safe_name.lower()
                 for ex in cloud_data.get("generated_excels", []) or []:
                     if not isinstance(ex, dict):
@@ -6382,10 +6421,10 @@ async def get_export_audit_history(
     target_uid = actor["user_id"]
 
     # Automatically prune any Excel exports whose physical files were deleted from the backend disk
-    cloud_data = user_cloud_service.get_user_cloud_data(mobile=target_mobile, user_id=target_uid)
+    cloud_data = _get_verified_cloud_data_for_actor(target_mobile, target_uid)
     valid_excels = (
         user_cloud_service.prune_user_deleted_excels(target_mobile)
-        if _match_owner_identity(cloud_data.get("user_id"), cloud_data.get("user_mobile"), target_uid, target_mobile)
+        if cloud_data is not None
         else []
     )
     if isinstance(valid_excels, list) and len(valid_excels) > 0:
@@ -6517,8 +6556,8 @@ async def get_previous_uploads(
 
         # 1. Check user's dedicated cloud JSON DB first for user isolation and cross-device sync
         if clean_req_mob:
-            cloud_data = user_cloud_service.get_user_cloud_data(clean_req_mob, user_id=req_user_id)
-            if _match_owner_identity(cloud_data.get("user_id"), cloud_data.get("user_mobile"), req_user_id, clean_req_mob):
+            cloud_data = _get_verified_cloud_data_for_actor(clean_req_mob, req_user_id)
+            if cloud_data:
                 dismissed_set = set(str(d).strip().lower() for d in cloud_data.get("dismissed_uploads", []))
                 cloud_uploads = cloud_data.get("uploaded_lrs")
                 if isinstance(cloud_uploads, list):
@@ -6824,8 +6863,8 @@ async def get_user_cloud_storage(
     req_mobile = actor["user_mobile"]
     req_user_id = actor["user_id"]
 
-    cloud_data = user_cloud_service.get_user_cloud_data(mobile=req_mobile, user_id=req_user_id)
-    if not _match_owner_identity(cloud_data.get("user_id"), cloud_data.get("user_mobile"), req_user_id, req_mobile):
+    cloud_data = _get_verified_cloud_data_for_actor(req_mobile, req_user_id)
+    if cloud_data is None:
         raise HTTPException(status_code=403, detail="Access denied. Cloud storage ownership mismatch.")
     return {"success": True, "data": cloud_data}
 
@@ -6846,6 +6885,10 @@ async def save_user_cloud_batch(
 
     if not req_mobile:
         raise HTTPException(status_code=401, detail="Authenticated user mobile is required.")
+
+    existing_cloud = _get_verified_cloud_data_for_actor(req_mobile, req_user_id)
+    if existing_cloud is None:
+        raise HTTPException(status_code=403, detail="Access denied. Cloud storage ownership mismatch.")
 
     _sanitize_doc_file_refs_for_user(req.documents, req_mobile, req_user_id)
 

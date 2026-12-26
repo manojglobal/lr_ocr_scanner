@@ -5244,7 +5244,13 @@
 
           if (!k) continue;
 
-          if (k === 'bnf_user' || k === 'bnf_session_token' || k.startsWith('bnf_tombstones_')) continue; // Preserve auth credentials & deletion tombstones
+          if (
+            k === 'bnf_user' ||
+            k === 'bnf_session_token' ||
+            k.startsWith('bnf_tombstones_') ||
+            k.startsWith('bnf_verified_batch_backup_') ||
+            k.startsWith('bnf_completed_lr_ids_')
+          ) continue; // Preserve auth credentials, deletion tombstones, completed IDs & user-scoped verified backups
 
           if (k.startsWith('bnf_') || k === 'BNF_MASTER_DRIVER_CACHE') {
 
@@ -5674,6 +5680,96 @@
 
     let isLoadingUserBatches = false;
 
+    let hasHydratedCloudBatchForUser = false;
+
+    let _hasPendingCloudBatchSync = false;
+
+    function getUserVerifiedBackupStorageKey(user = currentUser) {
+      if (!user) return null;
+      const rawMob = String(user.mobile || '').replace(/\D/g, '');
+      const cleanMob = rawMob.length === 12 && rawMob.startsWith('91')
+        ? rawMob.slice(2)
+        : (rawMob.length === 11 && rawMob.startsWith('0') ? rawMob.slice(1) : rawMob);
+      const idKey = (cleanMob || user.id || '').toString().replace(/[^a-zA-Z0-9_]/g, '');
+      return idKey ? ('bnf_verified_batch_backup_' + idKey) : null;
+    }
+
+    function _stripHeavyMediaForBackupWeb(item) {
+      if (!item || typeof item !== 'object') return null;
+      const copy = Object.assign({}, item);
+      for (const mk of ['imageSrc', 'preview_image', 'thumbnail_image', 'originalPdfSrc', 'raw_image_bytes']) {
+        if (typeof copy[mk] === 'string' && (copy[mk].startsWith('data:image') || copy[mk].length > 500)) {
+          copy[mk] = '';
+        }
+      }
+      if (copy.data && typeof copy.data === 'object') {
+        const cleanData = Object.assign({}, copy.data);
+        for (const [k, v] of Object.entries(cleanData)) {
+          if (typeof v === 'string' && (v.startsWith('data:image') || (v.length > 500 && !v.includes(' ')))) {
+            delete cleanData[k];
+          }
+        }
+        copy.data = cleanData;
+      }
+      return copy;
+    }
+
+    function _isItemVerifiedWeb(item) {
+      if (!item || typeof item !== 'object') return false;
+      if (item.is_cancelled === true || item.pending_verification === true) return false;
+      if (item.is_verified === true || item.isVerified === true) return true;
+      if (item.data && (item.data.is_verified === true || String(item.data.is_verified || '').toLowerCase() === 'true')) return true;
+      try {
+        if (typeof getLrMandatoryStatus === 'function') {
+          return Boolean(getLrMandatoryStatus(item).isVerified);
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    function saveVerifiedBatchBackupWeb(batch = verifiedBatch, user = currentUser) {
+      try {
+        const key = getUserVerifiedBackupStorageKey(user);
+        if (!key) return;
+        const verifiedOnly = (Array.isArray(batch) ? batch : [])
+          .filter(it => it && !isDummyLRItem(it) && _isItemVerifiedWeb(it))
+          .map(it => {
+            const stripped = _stripHeavyMediaForBackupWeb(it);
+            if (stripped) {
+              stripped.is_verified = true;
+              delete stripped.pending_verification;
+              delete stripped.is_cancelled;
+            }
+            return stripped;
+          })
+          .filter(Boolean);
+        localStorage.setItem(key, JSON.stringify(verifiedOnly));
+      } catch (e) {
+        console.warn('[VerifiedBackup] Notice saving local verified backup:', e);
+      }
+    }
+
+    function loadVerifiedBatchBackupWeb(user = currentUser) {
+      try {
+        const key = getUserVerifiedBackupStorageKey(user);
+        if (!key) return [];
+        const raw = localStorage.getItem(key);
+        if (!raw) return [];
+        const arr = JSON.parse(raw);
+        if (!Array.isArray(arr)) return [];
+        return arr
+          .filter(it => it && typeof it === 'object' && it.id && !isDummyLRItem(it))
+          .map(it => {
+            const restored = Object.assign({}, it, { is_verified: true });
+            delete restored.pending_verification;
+            delete restored.is_cancelled;
+            return restored;
+          });
+      } catch (_) {
+        return [];
+      }
+    }
+
     function loadUserBatches(sessionToken) {
 
       if (isLoadingUserBatches) return;
@@ -5698,6 +5794,8 @@
 
           userCompletedItemsSet.clear();
 
+          hasHydratedCloudBatchForUser = false;
+
           updateBatchBadge();
 
           renderBatchTable();
@@ -5706,6 +5804,20 @@
 
           return;
 
+        }
+
+        // Immediately restore user-scoped verified LR backup so verified LRs never disappear on refresh/offline
+        const localBackup = loadVerifiedBatchBackupWeb(currentUser);
+        if (localBackup.length > 0) {
+          if (!Array.isArray(verifiedBatch)) verifiedBatch = [];
+          localBackup.forEach(bk => {
+            const exists = verifiedBatch.some(b =>
+              b && (b.id === bk.id || (bk.saved_filename && b.saved_filename === bk.saved_filename))
+            );
+            if (!exists) {
+              verifiedBatch.push(bk);
+            }
+          });
         }
 
 
@@ -5796,13 +5908,16 @@
 
         const res = await authFetch('/api/user-cloud-storage?' + query.toString());
 
-        if (!res.ok) return;
+        if (!res.ok) {
+          console.warn(`[UserCloudStorage] Cloud hydration failed with HTTP ${res.status}; preserving local verified backup.`);
+          return;
+        }
 
         const json = await res.json();
 
         if (!json || !json.success || !json.data) return;
 
-
+        hasHydratedCloudBatchForUser = true;
 
         const cloud = json.data;
 
@@ -5826,47 +5941,79 @@
 
         savePersistentTombstones();
 
+        const cloudDismissedSet = new Set(
+          cloudDismissed.map(cd => String(cd || '').trim().toLowerCase()).filter(Boolean)
+        );
+        const isCloudDismissed = (it) => {
+          if (!it) return false;
+          for (const k of [it.id, it.saved_filename, it.filename, it.file_id]) {
+            const v = String(k || '').trim().toLowerCase();
+            if (v && v !== 'lr document' && cloudDismissedSet.has(v)) return true;
+          }
+          return false;
+        };
 
+        // 1. Hydrate active batch from cloud JSON DB safely without clobbering newer local edits or verified backup
+        const merged = cloudActive.filter(Boolean).map(rawItem => {
+          const item = Object.assign({}, rawItem);
+          if (_isItemVerifiedWeb(item)) {
+            item.is_verified = true;
+            delete item.pending_verification;
+            delete item.is_cancelled;
+          }
+          return item;
+        });
 
-        // 1. Hydrate active batch from cloud JSON DB safely without clobbering newer local edits or in-flight uploads
-        if (cloudActive.length > 0) {
+        let hasLocalOnlyVerifiedToPush = false;
+        (verifiedBatch || []).forEach(localItem => {
 
-          // Backend active_batch is the source of truth for the LR List: LR List deletion removes items from it,
-          // while Previous Uploads removal only touches uploaded_lrs, so its tombstones must not filter active_batch.
-          const merged = cloudActive.filter(Boolean);
+          if (!localItem || !localItem.id) return;
 
-          (verifiedBatch || []).forEach(localItem => {
+          const existingIdx = merged.findIndex(m => m.id === localItem.id || (m.saved_filename && m.saved_filename === localItem.saved_filename));
 
-            if (!localItem || !localItem.id || isItemTombstonedByUser(localItem)) return;
-
-            const existingIdx = merged.findIndex(m => m.id === localItem.id || (m.saved_filename && m.saved_filename === localItem.saved_filename));
-
-            if (existingIdx === -1) {
+          if (existingIdx === -1) {
+            if (_isItemVerifiedWeb(localItem) && !isCloudDismissed(localItem)) {
               merged.push(localItem);
-            } else {
-              const m = merged[existingIdx];
-              const localTs = new Date(localItem.editedAt || localItem.createdAt || 0).getTime();
-              const cloudTs = new Date(m.editedAt || m.createdAt || 0).getTime();
-              const localNewer = localTs > cloudTs || (localItem.current_version || 1) > (m.current_version || 1) || (localItem.is_verified && !m.is_verified);
-              if (localNewer) {
-                merged[existingIdx] = Object.assign({}, m, localItem);
+              hasLocalOnlyVerifiedToPush = true;
+            } else if (!isItemTombstonedByUser(localItem)) {
+              merged.push(localItem);
+            }
+          } else {
+            const m = merged[existingIdx];
+            const localTs = new Date(localItem.editedAt || localItem.createdAt || 0).getTime();
+            const cloudTs = new Date(m.editedAt || m.createdAt || 0).getTime();
+            const localVerified = _isItemVerifiedWeb(localItem);
+            const cloudVerified = _isItemVerifiedWeb(m);
+            const localNewer = localTs > cloudTs || (localItem.current_version || 1) > (m.current_version || 1) || (localVerified && !cloudVerified);
+            if (localNewer) {
+              const combined = Object.assign({}, m, localItem);
+              if (localVerified) {
+                combined.is_verified = true;
+                delete combined.pending_verification;
+                delete combined.is_cancelled;
               }
+              merged[existingIdx] = combined;
+              if (localVerified && !cloudVerified) hasLocalOnlyVerifiedToPush = true;
             }
+          }
 
-          });
+        });
 
-          merged.forEach(m => {
-            if (m && (m.is_exported || m.exportedAt) && m.id) {
-              userCompletedItemsSet.add(String(m.id).trim());
-            }
-          });
+        merged.forEach(m => {
+          if (m && (m.is_exported || m.exportedAt) && m.id) {
+            userCompletedItemsSet.add(String(m.id).trim());
+          }
+        });
 
-          verifiedBatch = merged;
+        verifiedBatch = merged;
+        saveVerifiedBatchBackupWeb(verifiedBatch, currentUser);
 
-          updateBatchBadge();
+        updateBatchBadge();
 
-          renderBatchTable();
+        renderBatchTable();
 
+        if (hasLocalOnlyVerifiedToPush) {
+          syncUserBatchToCloud({ immediate: true });
         }
 
 
@@ -6029,75 +6176,88 @@
 
     let _cloudSyncDebounceTimer = null;
 
-    function syncUserBatchToCloud() {
-
-      if (!currentUser || !currentUser.mobile) return;
-
-      if (_cloudSyncDebounceTimer) clearTimeout(_cloudSyncDebounceTimer);
-
-      _cloudSyncDebounceTimer = setTimeout(async () => {
-
-        try {
-
-          const headers = { 'Content-Type': 'application/json' };
-
-          if (currentUser.token) headers['Authorization'] = 'Bearer ' + currentUser.token;
-
-
-
-          // Strip heavy image bytes for network efficiency
-
-          const docsToSend = (verifiedBatch || []).map(item => {
-
-            const copy = Object.assign({}, item);
-
-            if (copy.imageSrc && copy.imageSrc.length > 40000) copy.imageSrc = '';
-
-            if (copy.originalPdfSrc) copy.originalPdfSrc = '';
-
-            return copy;
-
-          });
-
-
-
-          await authFetch('/api/user-cloud-storage/save-batch', {
-
-            method: 'POST',
-
-            headers: headers,
-
-            body: JSON.stringify({
-
-              documents: docsToSend,
-
-              user_mobile: currentUser.mobile,
-
-              user_id: currentUser.id || null,
-
-              user_name: currentUser.name || 'Logistics User'
-
-            })
-
-          });
-
-        } catch (e) {
-
-          console.warn('[UserCloudStorage] Background batch sync notice:', e);
-
-        }
-
-      }, 400);
-
+    function _buildCloudBatchSyncPayloadWeb(userSnap, batchSnap) {
+      const docsToSend = (Array.isArray(batchSnap) ? batchSnap : []).map(item => {
+        const copy = Object.assign({}, item);
+        if (copy.imageSrc && copy.imageSrc.length > 40000) copy.imageSrc = '';
+        if (copy.originalPdfSrc) copy.originalPdfSrc = '';
+        return copy;
+      });
+      return {
+        documents: docsToSend,
+        user_mobile: userSnap.mobile,
+        user_id: userSnap.id || null,
+        user_name: userSnap.name || 'Logistics User'
+      };
     }
 
+    function _postCloudBatchSyncWeb(userSnap, batchSnap, { keepalive = false } = {}) {
+      if (!userSnap || !userSnap.mobile) return Promise.resolve(false);
+      const payload = _buildCloudBatchSyncPayloadWeb(userSnap, batchSnap);
+      // Never overwrite server cloud storage with an empty unhydrated batch
+      if (!hasHydratedCloudBatchForUser && payload.documents.length === 0) {
+        return Promise.resolve(false);
+      }
+      const headers = { 'Content-Type': 'application/json' };
+      const tok = userSnap.token ? String(userSnap.token).trim() : '';
+      if (tok && !/^bnf_\d+$/.test(tok) && !tok.startsWith('dev_session_') && tok !== 'bnf_dev') {
+        headers['Authorization'] = 'Bearer ' + tok;
+      }
+      _hasPendingCloudBatchSync = false;
+      return fetch('/api/user-cloud-storage/save-batch', {
+        method: 'POST',
+        credentials: 'same-origin',
+        keepalive: Boolean(keepalive),
+        headers,
+        body: JSON.stringify(payload)
+      })
+        .then(res => Boolean(res && res.ok))
+        .catch(e => {
+          console.warn('[UserCloudStorage] Background batch sync notice:', e);
+          return false;
+        });
+    }
 
+    function syncUserBatchToCloud(options = {}) {
+      const userSnap = options.userSnapshot || (currentUser ? Object.assign({}, currentUser) : null);
+      if (!userSnap || !userSnap.mobile) return Promise.resolve(false);
+
+      const batchSnap = Array.isArray(options.docsSnapshot)
+        ? options.docsSnapshot.slice()
+        : (Array.isArray(verifiedBatch) ? verifiedBatch.slice() : []);
+
+      if (_cloudSyncDebounceTimer) {
+        clearTimeout(_cloudSyncDebounceTimer);
+        _cloudSyncDebounceTimer = null;
+      }
+
+      if (options.immediate) {
+        return _postCloudBatchSyncWeb(userSnap, batchSnap, { keepalive: Boolean(options.keepalive) });
+      }
+
+      _hasPendingCloudBatchSync = true;
+      return new Promise(resolve => {
+        _cloudSyncDebounceTimer = setTimeout(async () => {
+          _cloudSyncDebounceTimer = null;
+          const activeSnap = currentUser && currentUser.mobile === userSnap.mobile
+            ? Object.assign({}, currentUser)
+            : userSnap;
+          const latestBatch = currentUser && currentUser.mobile === userSnap.mobile
+            ? (Array.isArray(verifiedBatch) ? verifiedBatch.slice() : batchSnap)
+            : batchSnap;
+          const ok = await _postCloudBatchSyncWeb(activeSnap, latestBatch, { keepalive: false });
+          resolve(ok);
+        }, 400);
+      });
+    }
 
     function saveUserBatches(options = {}) {
 
-      if (!currentUser) return;
+      if (!currentUser) return Promise.resolve(false);
 
       const skipCloudSync = Boolean(options && options.skipCloudSync);
+      const immediate = Boolean(options && options.immediate);
+      const keepalive = Boolean(options && options.keepalive);
 
       try {
 
@@ -6109,12 +6269,13 @@
 
         });
 
-
+        // Persist lightweight user-scoped verified backup immediately so refresh/offline never loses verified LRs
+        saveVerifiedBatchBackupWeb(verifiedBatch, currentUser);
 
         // Persist batch state authoritatively to user's dedicated cloud JSON DB unless hydrating from server
         if (!skipCloudSync) {
 
-          syncUserBatchToCloud();
+          return syncUserBatchToCloud({ immediate, keepalive });
 
         }
 
@@ -6252,10 +6413,18 @@
     // --- Init on Window Load ---
 
     function applySuccessfulLogin(userData, token) {
+      const nextMobile = userData.mobile || '';
+      if (!currentUser || currentUser.mobile !== nextMobile) {
+        verifiedBatch = [];
+        deletedBatch = [];
+        userRecentsCache = [];
+        hasLoadedUserBatchesInitially = false;
+        hasHydratedCloudBatchForUser = false;
+      }
       currentUser = {
         id: userData.id || null,
         name: userData.name || (userData.mobile ? 'User ' + userData.mobile : 'Logistics User'),
-        mobile: userData.mobile || '',
+        mobile: nextMobile,
         token: token || userData.token || null
       };
       localStorage.setItem('bnf_user', JSON.stringify(currentUser));
@@ -6294,6 +6463,19 @@
       setupDragDrop();
 
       initLrPreviewInteractions();
+
+      // Flush any pending cloud sync safely on page refresh/close using keepalive
+      const flushBatchOnPageExit = () => {
+        try {
+          if (!currentUser || !currentUser.mobile) return;
+          saveVerifiedBatchBackupWeb(verifiedBatch, currentUser);
+          if (_hasPendingCloudBatchSync || _cloudSyncDebounceTimer) {
+            syncUserBatchToCloud({ immediate: true, keepalive: true });
+          }
+        } catch (_) {}
+      };
+      window.addEventListener('pagehide', flushBatchOnPageExit);
+      window.addEventListener('beforeunload', flushBatchOnPageExit);
 
       // Browser Back Button Resilience: Prevent accidental logout on Back navigation
       window.addEventListener('popstate', (e) => {
@@ -7503,22 +7685,39 @@
 
 
 
-    function logoutUser() {
+    async function logoutUser() {
+
+      const userSnapshot = currentUser ? Object.assign({}, currentUser) : null;
+      const batchSnapshot = Array.isArray(verifiedBatch) ? verifiedBatch.slice() : [];
 
       try {
 
-        if (currentUser) {
+        if (userSnapshot) {
 
-          saveUserBatches();
+          // 1. Preserve lightweight user-scoped verified backup immediately
+          saveVerifiedBatchBackupWeb(batchSnapshot, userSnapshot);
+
+          // 2. Flush pending verified LRs to cloud BEFORE revoking session token
+          if (batchSnapshot.length > 0 || _hasPendingCloudBatchSync || _cloudSyncDebounceTimer) {
+            await Promise.race([
+              syncUserBatchToCloud({
+                immediate: true,
+                keepalive: true,
+                userSnapshot,
+                docsSnapshot: batchSnapshot
+              }),
+              new Promise(resolve => setTimeout(resolve, 3000))
+            ]);
+          }
 
         }
 
-        fetch('/api/auth/logout', {
+        await fetch('/api/auth/logout', {
           method: 'POST',
           credentials: 'same-origin',
           headers: {
             'Content-Type': 'application/json',
-            ...(currentUser && currentUser.token ? { 'Authorization': 'Bearer ' + currentUser.token } : {})
+            ...(userSnapshot && userSnapshot.token ? { 'Authorization': 'Bearer ' + userSnapshot.token } : {})
           }
         }).catch(() => {});
 
@@ -7526,7 +7725,16 @@
 
 
 
-      // Clear local session state
+      // Clear local in-memory session state only (user-scoped verified backup stays safe for re-login)
+
+      if (_cloudSyncDebounceTimer) {
+        clearTimeout(_cloudSyncDebounceTimer);
+        _cloudSyncDebounceTimer = null;
+      }
+
+      _hasPendingCloudBatchSync = false;
+
+      hasHydratedCloudBatchForUser = false;
 
       currentUser = null;
 
@@ -16729,7 +16937,7 @@
 
 
 
-      saveUserBatches();
+      saveUserBatches({ immediate: true });
 
       // Keep Previous Uploaded LRs in sync with verified data
 
@@ -19318,9 +19526,9 @@
 
 
 
-        // Persist batch state
+        // Persist batch state immediately after explicit deletion
 
-        saveUserBatches();
+        saveUserBatches({ immediate: true });
 
 
 
@@ -19502,13 +19710,19 @@
 
 
 
-      // 4. Clear verifiedBatch and persist
+      // 4. Clear verifiedBatch and local verified backup (explicit Clear All)
+
+      if (_cloudSyncDebounceTimer) {
+        clearTimeout(_cloudSyncDebounceTimer);
+        _cloudSyncDebounceTimer = null;
+      }
+      _hasPendingCloudBatchSync = false;
 
       verifiedBatch = [];
 
       savePersistentTombstones();
 
-      saveUserBatches();
+      saveUserBatches({ skipCloudSync: true });
 
       updateBatchBadge();
 

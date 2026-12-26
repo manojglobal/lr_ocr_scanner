@@ -24,8 +24,22 @@ class UserCloudService {
     return AppConfigService.instance.baseUrl;
   }
 
+  String _resolveSessionToken(SharedPreferences prefs, String? explicitToken) {
+    final direct = (explicitToken ?? '').trim();
+    if (direct.isNotEmpty) return direct;
+    final active = (AppConfigService.instance.sessionToken ?? '').trim();
+    if (active.isNotEmpty) return active;
+    final stored = (prefs.getString('bnf_user_token') ?? prefs.getString(_prefSessionToken) ?? '').trim();
+    return stored;
+  }
+
   /// Fetches active batch and user cloud records for [mobile].
-  Future<Map<String, dynamic>?> fetchUserCloudData(String mobile, {String? userId, String? baseUrl}) async {
+  Future<Map<String, dynamic>?> fetchUserCloudData(
+    String mobile, {
+    String? userId,
+    String? sessionToken,
+    String? baseUrl,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     final effectiveMobile = mobile.isNotEmpty ? mobile : (prefs.getString(_prefUserMobile) ?? '');
     final cleanMobile = effectiveMobile.replaceAll(RegExp(r'\D'), '');
@@ -41,8 +55,7 @@ class UserCloudService {
       }
       final uri = Uri.parse('$server/api/user-cloud-storage').replace(queryParameters: queryParams);
 
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('bnf_user_token') ?? prefs.getString(_prefSessionToken) ?? '';
+      final token = _resolveSessionToken(prefs, sessionToken);
       final headers = <String, String>{
         'Accept': 'application/json',
       };
@@ -69,6 +82,7 @@ class UserCloudService {
     List<BatchItem> items, {
     String? userId,
     String? userName,
+    String? sessionToken,
     String? baseUrl,
   }) async {
     final cleanMobile = mobile.replaceAll(RegExp(r'\D'), '');
@@ -79,7 +93,7 @@ class UserCloudService {
       final uri = Uri.parse('$server/api/user-cloud-storage/save-batch');
 
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('bnf_user_token') ?? prefs.getString(_prefSessionToken) ?? '';
+      final token = _resolveSessionToken(prefs, sessionToken);
       final resolvedName = userName ?? prefs.getString(_prefUserName) ?? 'Logistics User';
       final resolvedId = userId ?? prefs.getString(_prefUserId);
 
@@ -115,6 +129,7 @@ class UserCloudService {
     String mobile,
     List<String> lrIdentifiers, {
     String? userId,
+    String? sessionToken,
     String? baseUrl,
   }) async {
     final cleanMobile = mobile.replaceAll(RegExp(r'\D'), '');
@@ -125,7 +140,7 @@ class UserCloudService {
       final uri = Uri.parse('$server/api/user-cloud-storage/delete-lr');
 
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('bnf_user_token') ?? prefs.getString(_prefSessionToken) ?? '';
+      final token = _resolveSessionToken(prefs, sessionToken);
       final resolvedId = userId ?? prefs.getString(_prefUserId);
 
       final headers = <String, String>{
@@ -159,6 +174,7 @@ class UserCloudService {
     String mobile,
     List<String> lrIdentifiers, {
     String? userId,
+    String? sessionToken,
     String? baseUrl,
   }) async {
     final cleanMobile = mobile.replaceAll(RegExp(r'\D'), '');
@@ -169,7 +185,7 @@ class UserCloudService {
       final uri = Uri.parse('$server/api/user-cloud-storage/delete-upload-history');
 
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('bnf_user_token') ?? prefs.getString(_prefSessionToken) ?? '';
+      final token = _resolveSessionToken(prefs, sessionToken);
       final resolvedId = userId ?? prefs.getString(_prefUserId);
 
       final headers = <String, String>{
@@ -202,6 +218,7 @@ class UserCloudService {
     String mobile,
     List<String> lrIdentifiers, {
     String? userId,
+    String? sessionToken,
     String? baseUrl,
   }) async {
     final cleanMobile = mobile.replaceAll(RegExp(r'\D'), '');
@@ -212,7 +229,7 @@ class UserCloudService {
       final uri = Uri.parse('$server/api/user-cloud-storage/undismiss-upload');
 
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('bnf_user_token') ?? prefs.getString(_prefSessionToken) ?? '';
+      final token = _resolveSessionToken(prefs, sessionToken);
       final resolvedId = userId ?? prefs.getString(_prefUserId);
 
       final headers = <String, String>{
@@ -257,9 +274,7 @@ class UserCloudService {
       final server = await _resolveServerUrl(baseUrl);
       final uri = Uri.parse('$server/api/user-cloud-storage/clear-all');
 
-      final token = (sessionToken != null && sessionToken.isNotEmpty)
-          ? sessionToken
-          : (prefs.getString('bnf_user_token') ?? prefs.getString(_prefSessionToken) ?? '');
+      final token = _resolveSessionToken(prefs, sessionToken);
       final resolvedId = userId ?? prefs.getString(_prefUserId);
 
       final headers = <String, String>{
