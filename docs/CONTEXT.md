@@ -1,5 +1,5 @@
 # OCR to Excel: Project Context & Complete System Guide
-> **Latest System Update: December 4, 2026** — Reflects the unified **58-column [`Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx`](Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx)** schema across Backend, Web, and Flutter Android (adding columns `BA–BF`: `ExpectedDeliveryDate`, `Reference`, `ShipmentNo`, `OrderNo`, `OrderDate`, `LoadingTime`; native Excel `dd-mm-yyyy` date cells and `hh:mm` time cells), **24-hour (`HH:MM`) Combined Text Input + Compact Clock Picker** for `LoadingTime` (zero `AM/PM`), 17 mandatory BNF verification fields (`ShipmentNo`, `LoadingStartDate`, `LoadingTime`, `Goods` mandatory; `ConsigneeGST`, `OrderNo`, `OrderDate` optional), Save & Verify input preservation, Web-only rules (`Customer="Global Marketing"` default for Unicharm LRs via `client_source="web"`, `Branch` lookup from `BookingCounterMast.xlsx`, blank `CustomerRefcode`/`staxpaidby`/`DeliveryType`), disabled `driver_master.json` auto-fill, Android default test server URL `http://122.179.131.232:9015` (Auto LAN mode off by default), unified root [`run_tests.py`](../run_tests.py) runner, and strict user data isolation.
+> **Latest System Update: December 26, 2026** — Reflects the unified **58-column [`Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx`](Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx)** schema across Backend, Web, and Flutter Android (adding columns `BA–BF`: `ExpectedDeliveryDate`, `Reference`, `ShipmentNo`, `OrderNo`, `OrderDate`, `LoadingTime`; native Excel `dd-mm-yyyy` date cells and `hh:mm` time cells), **24-hour (`HH:MM`) Combined Text Input + Compact Clock Picker** for `LoadingTime` (zero `AM/PM`), 17 mandatory BNF verification fields (`ShipmentNo`, `LoadingStartDate`, `LoadingTime`, `Goods` mandatory; `ConsigneeGST`, `OrderNo`, `OrderDate` optional), Save & Verify input preservation, Web-only rules (`Customer="Global Marketing"` default for Unicharm LRs via `client_source="web"`, `Branch` lookup from `BookingCounterMast.xlsx`, blank `CustomerRefcode`/`staxpaidby`/`DeliveryType`), disabled `driver_master.json` auto-fill, Android default test server URL `http://122.179.131.232:9015` (Auto LAN mode off by default), unified root [`run_tests.py`](../run_tests.py) runner, strict user data isolation, and **`fix/main/add_department_configuration`** (customer-based department grouping/filtering and verified LR persistence fix).
 
 ---
 
@@ -189,7 +189,7 @@ The Backend (`LR_FORMAT_58_HEADERS`, with compatibility aliases `LR_FORMAT_52_HE
 
 ```text
 ocr_to_excel/
-├── lib/                                  # Flutter app (44 Dart test files in test/)
+├── lib/                                  # Flutter app (48 Dart test files in test/)
 │   ├── config/document_schema.dart       # Schema definitions (grStock, grBnf 58-col, invoice, receipt, etc.)
 │   ├── models/                           # batch_item.dart (17 mandatoryKeys, 24h LoadingTime), extraction_result.dart, ocr_word.dart
 │   ├── services/                         # app_config_service (default http://122.179.131.232:9015), gemini_backend_service, excel_service (58-col + native dates/hh:mm times), master_data_service, file_lifecycle_service, ocr_service, user_cloud_service
@@ -206,9 +206,9 @@ ocr_to_excel/
 │   ├── static/index.html                 # Web Studio SPA (58-col schema, 24h HH:MM LoadingTime picker)
 │   ├── data/                             # driver_master.json, users.json, sessions.json, cloud_db/
 │   ├── export/                           # upload_LR/, snapshots_excel/, metadata/
-│   └── test_*.py                         # 11 backend Python test scripts
+│   └── test_*.py                         # 15 backend Python test scripts
 ├── docs/                                 # Context guides, prompt specs, 6 master/template .xlsx files (Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx), sample dossiers
-├── run_tests.py                          # Unified root test runner executing all 11 Python + 44 Flutter test files
+├── run_tests.py                          # Unified root test runner executing all 15 Python + 48 Flutter test files
 ├── app-release.apk                       # Latest universal release APK (built Dec 4, 2026; mirrors build/app/outputs/flutter-apk/app-release.apk)
 ├── releases/ocr_to_excel.apk             # Previous APK served by /download-apk (Dec 2, 2026 until manually synced)
 ├── scripts/                              # search_files.py, manage_users.py, sync_exports.ps1
@@ -259,4 +259,58 @@ ocr_to_excel/
   * `backend/main.py` (`+70/-1`): Optional `multi_lr_batch_id`, `source_filename`, `source_total_pages`, `source_file_url`, `source_saved_filename`, `group_index`, `group_count` on `ParsedDocument`; optional `allow_multi_lr` form param active **only** for single-PDF uploads (`is_single_pdf_upload`). Multi-file uploads, images, and callers without `allow_multi_lr` remain completely unchanged.
   * `backend/static/index.html` (`+35/-0` plus Bug 6/7 guards): Loads `/static/multi_lr.js` synchronously, adds `#multiLrBatchBar` / `#multiLrBatchBar_custom`, configures `MultiLrUI`, sends `allow_multi_lr=true` **only** in the single-file PDF branch, shows `MULTI_LR_FAILED` errors without hiding `failed_groups` notices, preserves explicitly cleared `custom_customer` (`_custom_customer_cleared`) and manually entered `custom_freight` zeros (`_freight_manual`), renders the bar in `navigateTo`, and checks `advanceToNextPending` **only** in `saveAndVerifyFromCustomization` (so `navigateToAddMoreList` / Continue always opens `screen7_lrlist` even when sibling LRs are pending).
   * Android (`extraction_result.dart`, `gemini_backend_service.dart`, `batch_controller.dart`, `edit_bilty_screen.dart`, `customization_driver_screen.dart`): Adds optional `multiDocuments` and `multiLrWarning`, parses `multi_lr: true` **only** in single-file `extractHandwriting` for `.pdf` (`extractMultipleFiles` untouched), parses `failed_groups`/`failed_count` and HTTP 422 `MULTI_LR_FAILED`, checks `parseResult.multiDocuments.isNotEmpty` before single-LR duplicate check/enrichment/unverified-item cleanup so duplicate first LRs do not reject remaining valid LRs in the PDF, deduplicates normalized non-empty/`!= '0'` LR numbers within the same PDF via `seenMultiLrNos` and checks `isDuplicate` against each split LR's `saved_filename` (not the shared parent PDF filename), combines duplicate and extraction-failure warnings into a single notice dialog, inserts each extracted LR once, mounts `MultiLrSwitcherBar`, and auto-advances to the next pending LR on verify.
+
+---
+
+## 11. Recent Changes (December 26, 2026 — `fix/main/add_department_configuration`)
+
+* **Branch Scope**: Two commits ahead of `main` / `origin/main` (`15` files changed, `+2,137 / -390` lines):
+  * `7a5d185` — `feat(department): implement customer-based department filtering across backend, web, and android`
+  * `666efa3` — `fix(dissapper LR): Fix verified LRs disappearing on refresh, logout/login, and app restart`
+
+### 11.1 Customer-Based Department Grouping & Filtering (`7a5d185`)
+* **Canonical Grouping Rules** (shared across Backend, Web, and Android):
+  * Any customer name starting with `GLOBAL` (case-insensitive, collapsed whitespace) normalizes to **`GLOBAL MARKETING`**.
+  * Any customer name containing `PATANJALI PARIVAHAN` normalizes to **`PATANJALI PARIVAHAN PRIVATE LIMITED`**.
+  * All other customers retain their exact trimmed name; exact department strings (spelling, casing, spacing, punctuation) are preserved.
+* **Backend (`backend/main.py`)**: Added `normalize_manifest_customer_name()`, `_resolve_manifest_customer_key()` (exact normalized match + unique substring fallback), and `get_departments_for_customer()`; updated `_load_manifest_data()` to store canonical keys, `validate_department_exact()` to enforce customer-scoped membership when resolved, `_validate_export_docs()` to return explicit per-customer error details, and `auto_detect_department()` to scope candidates to the resolved canonical customer.
+* **Web (`backend/static/index.html`)**: Added `normalizeManifestCustomerNameWeb()`, `normalizeManifestMappingWeb()`, `resolveManifestCustomerKeyWeb()`, and `isDepartmentValidForCustomerWeb()`. `getDepartmentsForCustomerWeb()` and `getDepartmentDropdownOptionsWeb()` return only the selected customer's mapped departments (empty when customer is empty/unmapped; dropdown hints update to `"Select a Customer first"` / `"No matching departments for selected customer"`). `onCustomerSelectedWeb()` clears incompatible cross-customer departments (and `activeItem.data['Depatment Name']` / `department`), and `saveAndVerifyFromCustomization()` enforces `isDepartmentValidForCustomerWeb()`.
+* **Android (`lib/services/master_data_service.dart`, `lib/views/screens/customization_driver_screen.dart`, `lib/views/screens/edit_bilty_screen.dart`)**: Added `normalizeManifestCustomer()`, `normalizeManifestMap()`, and `resolveManifestCustomerKey()`; consolidated the built-in fallback map (`PATANJALI-INDORE`/`BHOPAL`/`JALNA`, `GLOBAL MARKETING REYN-DELHI`, `GLOBAL REYN-MH`, etc.) and normalized cached/API-loaded manifest maps. `getDepartmentsForCustomer()` / `getDepartmentDropdownOptions()` return only departments mapped to the selected customer. Changing `Customer` in `EditBiltyScreen` or `_onCustomerChanged()` in `CustomizationDriverScreen` clears incompatible departments (resetting `_invalidDepartment`), while `_custom_edited == 'true'` keeps unrecognized free-text entries visible so validation catches them.
+
+### 11.2 Verified LR Persistence Fix (`666efa3`)
+* **Backend (`backend/main.py`, `backend/user_cloud_service.py`)**:
+  * Added `_get_verified_cloud_data_for_actor()` and `reconcile_user_id_for_mobile()`: reconciles a stale `user_id` inside `cloud_db/<mobile>.json` **only** when the file matches the exact authenticated mobile, `actor_user_id` matches the authoritative `users.json` record, and the stale `user_id` does not belong to any other user; otherwise fails closed (`403`).
+  * Applied `_get_verified_cloud_data_for_actor()` across `_is_uploaded_file_owned_by_user`, `_is_excel_owned_by_user`, `get_export_audit_history`, `get_previous_uploads`, `get_user_cloud_storage`, and `save_user_cloud_batch`.
+  * Updated `save_user_active_batch(..., allow_empty_overwrite=False)` to merge previously persisted verified LRs that were not explicitly removed via `dismissed_uploads`, preventing empty/unhydrated client pushes from wiping verified records. Both `save_user_active_batch` and `record_uploaded_lr` also refresh stored `user_id` / `user_name`.
+* **Web (`backend/static/index.html`)**:
+  * Added user-scoped `localStorage` verified backup (`bnf_verified_batch_backup_<id>`) storing only verified, non-cancelled items with heavy media stripped (`_stripHeavyMediaForBackupWeb()`), preserved on logout alongside `bnf_completed_lr_ids_*`.
+  * Added `hasHydratedCloudBatchForUser` and `_hasPendingCloudBatchSync` guards preventing unhydrated empty overwrites; updated `syncUserBatchToCloud()` with `{ immediate, keepalive, userSnapshot, docsSnapshot }`, added `pagehide`/`beforeunload` flush hooks, switched verify and delete paths to `{ immediate: true }`, and made `logoutUser()` flush pending verified LRs (3s timeout) before revoking the session token.
+  * `loadUserBatches()` immediately restores local verified backup, merges cloud + local verified items on hydration, and pushes local-only verified LRs back to cloud. `applySuccessfulLogin()` clears in-memory state on user switch; explicit **Clear All** cancels pending debounced syncs and uses `saveUserBatches({ skipCloudSync: true })`.
+* **Android (`lib/services/user_cloud_service.dart`, `lib/state/batch_controller.dart`, `lib/views/home_screen.dart`, `lib/views/login_screen.dart`)**:
+  * Added `_resolveSessionToken()` across all `UserCloudService` calls (`explicitToken` -> `AppConfigService.instance.sessionToken` -> `SharedPreferences`).
+  * Added `_hasHydratedCloudBatchForUser`, `flushCloudSync()`, and `triggerCloudSync({ bool immediate })` (immediate sync when `normalized.isVerified` or when local-only verified LRs are missing from cloud).
+  * `home_screen.dart` logout flushes pending cloud sync (3s timeout) before clearing state / revoking token; `clearUserCachesOnLogout()` retains verified, non-deleted items inside `bnf_active_batch_<userKey>` and preserves `bnf_completed_items_<userKey>`.
+  * `login_screen.dart` persists `bnf_user_token` / `bnf_user_mobile` / `bnf_user_name` to `SharedPreferences` *before* calling `setActiveUser()` (fixing a post-login hydration token race).
+  * `deleteLr` calls now pass `sessionToken: _activeSessionToken`.
+
+### 11.3 Modified Files & Test Coverage (Not Executed)
+* **Backend**: `backend/main.py`, `backend/user_cloud_service.py`
+* **Web**: `backend/static/index.html`
+* **Android**: `lib/services/master_data_service.dart`, `lib/services/user_cloud_service.dart`, `lib/state/batch_controller.dart`, `lib/views/home_screen.dart`, `lib/views/login_screen.dart`, `lib/views/screens/customization_driver_screen.dart`, `lib/views/screens/edit_bilty_screen.dart`
+* **Tests Added / Updated (**Not Executed** — status unverified)**:
+  * `backend/test_customer_department_filtering.py` (new)
+  * `backend/test_verified_lr_persistence.py` (new)
+  * `test/customer_department_filtering_test.dart` (new)
+  * `test/patanjali_search_date_parity_test.dart` (updated)
+  * `test/verified_lr_persistence_test.dart` (new)
+
+### 11.4 Known Edge Cases & Risks
+1. **Over-broad `GLOBAL*` Prefix Rule**: `startswith("GLOBAL")` / `startsWith('GLOBAL')` folds any unrelated future customer starting with `"GLOBAL"` (e.g., `"Global Logistics"`, `"Global Pharma"`) into **`GLOBAL MARKETING`**.
+2. **Unmapped Customer Fallback to All Departments**: In `auto_detect_department` (Backend), `autoDetectDepartment` (Android), `autoDetectDepartmentWeb` (Web), and corresponding validators (`validate_department_exact`, `isDepartmentValid`, `isDepartmentValidForCustomerWeb`), a non-empty customer absent from `ManiFest.xlsx` falls back to **all** customers' departments.
+3. **Web `onCustomerSelectedWeb()` Fallback**: `const custVal = (custInput?.value.trim()) || (editCustInput?.value.trim())` falls back to `edit_customer` when `custom_customer` is explicitly cleared on Screen 4b.
+4. **Web `_postCloudBatchSyncWeb()` Retry Gap**: `_hasPendingCloudBatchSync = false` is cleared *before* `fetch` resolves; on network failure, `5xx`, or `401`, the flag remains `false` so `pagehide`/`beforeunload` will not retry, and raw `fetch` (used for `keepalive`) bypasses `authFetch` auth handling.
+5. **Delete vs. Merge Identifier Mismatch**: `delete_user_lr_record()` matches `id`, `saved_filename`, `filename`, `file_name`, `file_id`, `upload_id`, **and** `data.grno` / `LR No *` / `BNF LR No`, whereas `_doc_matches_any_key()` in `save_user_active_batch()` checks only the 6 top-level fields. An LR deleted solely by LR number can be re-merged by a stale push.
+6. **Silent Fail-Closed Exceptions**: `_get_verified_cloud_data_for_actor()` catches `Exception` and returns `None` (`403`) without logging, making rare reconciliation failures harder to diagnose.
+7. **On-Disk Post-Logout Verified Cache**: Web (`bnf_verified_batch_backup_<id>`) and Android (`bnf_active_batch_<userKey>`) retain verified LR data on disk after logout (isolated by user key so other accounts cannot view it in the UI, but still stored locally on shared devices).
+8. **Web `Clear All` Offline Race**: `Clear All` calls `saveUserBatches({ skipCloudSync: true })` (clearing local backup immediately); if the separate `/api/user-cloud-storage/clear-all` call fails offline, cloud items reappear on the next refresh.
 
