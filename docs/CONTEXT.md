@@ -92,7 +92,7 @@ The Backend (`LR_FORMAT_58_HEADERS`, with compatibility aliases `LR_FORMAT_52_HE
 | 14 (`O`) | `Consignee` | Mandatory Consignee name & address (`cnge *`). |
 | 15 (`P`) | `ConsigneeGST` | **Optional** Consignee GSTIN (`cngegstno *`; 15-character format-validated only when non-empty). |
 | 16 (`Q`) | `ProductName` | Mandatory Product Type (`Surface-FTL`, `Surface-PTL`, `Global-TT`, `Global-MT`, `AIR`; kept separate from `productcode`). |
-| 17 (`R`) | `Packing` | Packaging unit (`Box`, `Cartons`, `Bag`, etc.). |
+| 17 (`R`) | `Packing` | Packaging unit — **permanently forced to `"Box"`** on Backend & Web (`PERMANENT_PACKING_VALUE = "Box"`, overriding OCR/saved values; `PCS` count untouched). Android `lib/` unchanged. |
 | 18 (`S`) | `PMark` | Private mark / seal code (cleared blank by default in export mapping). |
 | 19 (`T`) | `Goods` | **Mandatory** commodity description (validated/filtered against active `GoodsMaster.xlsx` entries, with `_goods_manual` flag preserving manual entries). |
 | 20 (`U`) | `VehicleNo` | Mandatory vehicle registration number (`Vehicle No *`). |
@@ -157,8 +157,10 @@ The Backend (`LR_FORMAT_58_HEADERS`, with compatibility aliases `LR_FORMAT_52_HE
 
 | Endpoint | Method | Payload / Params | Description |
 |---|:---:|---|---|
-| `/` & `/web` | `GET` | None | Serves [`backend/static/index.html`](../backend/static/index.html). |
-| `/api/health` | `GET` | None | Healthcheck reporting status, model, and endpoints. |
+| `/` & `/web` | `GET` | None | Serves [`backend/static/index.html`](../backend/static/index.html) with automatic `?v=<hash>` asset rewriting, `window.__APP_VERSION__`, `X-App-Version`, and `no-cache, no-store, must-revalidate`. |
+| `/static/{file_path}` | `GET` | Optional query: `v` | Serves static assets with `ETag`, `X-App-Version`, `immutable` caching when `?v` matches the SHA-256 short hash, and `no-cache, must-revalidate` otherwise (traversal-protected). |
+| `/api/version` | `GET` | None | Returns automatic frontend build version (`version`) and per-asset hashes (`assets`) with `no-store`. |
+| `/api/health` | `GET` | None | Healthcheck reporting status, model, `app_version`, and endpoints. |
 | `/api/config` | `GET` | None | Serves centralized remote config (`server_config.json` / environment). |
 | `/download-apk` | `GET` | None | Streams Android release APK (`releases/ocr_to_excel.apk`). |
 | `/download-template` & `/api/template/download` | `GET` | None | Streams `docs/Customer_Master_GTInfiniti-Consignment_Entry__5_.xlsx` (58-column template, fallback: `docs/LR_Format.xlsx`). |
@@ -308,6 +310,22 @@ ocr_to_excel/
 1. **Over-broad `GLOBAL*` Prefix Rule**: `startswith("GLOBAL")` / `startsWith('GLOBAL')` folds any unrelated future customer starting with `"GLOBAL"` (e.g., `"Global Logistics"`, `"Global Pharma"`) into **`GLOBAL MARKETING`**.
 2. **Unmapped Customer Fallback to All Departments**: In `auto_detect_department` (Backend), `autoDetectDepartment` (Android), `autoDetectDepartmentWeb` (Web), and corresponding validators (`validate_department_exact`, `isDepartmentValid`, `isDepartmentValidForCustomerWeb`), a non-empty customer absent from `ManiFest.xlsx` falls back to **all** customers' departments.
 3. **Web `onCustomerSelectedWeb()` Fallback**: `const custVal = (custInput?.value.trim()) || (editCustInput?.value.trim())` falls back to `edit_customer` when `custom_customer` is explicitly cleared on Screen 4b.
+
+---
+
+## 12. Recent Changes (December 30, 2026 — `feat/main/frontend-versioning-packing-box`)
+
+* **Automatic Web Frontend Versioning & Cache Busting (`backend/main.py`, `backend/static/index.html`)**:
+  * Added `_get_file_short_hash()`, `_get_web_version_info()` (12-char SHA-256 cached by `(mtime_ns, size)` across `index.html` and `.js`/`.css` assets under `backend/static/`), and `_inject_web_versioning()`. Zero manual version bumping is required — modifying any frontend file automatically updates both the asset hash and `app_version`.
+  * `GET /` and `GET /web` now rewrite local `/static/*` URLs (e.g., `/static/multi_lr.js?v=<hash>`), inject `<meta name="app-version">` and `window.__APP_VERSION__`, and serve with `Cache-Control: no-cache, no-store, must-revalidate` and `X-App-Version`.
+  * Replaced the plain `StaticFiles` mount for `/static` with `GET /static/{file_path:path}` enforcing `realpath` traversal protection, `ETag` / `304 Not Modified`, `Cache-Control: public, max-age=31536000, immutable` when `?v=<current_hash>` matches, and `no-cache, must-revalidate` when unversioned or stale.
+  * Added `GET /api/version` (`no-store`) and `"app_version"` in `GET /api/health`.
+  * Added a subtle bottom-right version badge (`#appVersionBadge`) and a non-destructive top-center update banner (`#appUpdateBanner`) in `backend/static/index.html` that polls `GET /api/version` on tab visibility and every 5 minutes, offering **Reload** / **Later** without force-reloading mid-edit.
+* **Permanent `"Box"` in `Packing` Column (`backend/main.py`, `backend/static/index.html`)**:
+  * Added `PERMANENT_PACKING_VALUE = "Box"` in `backend/main.py` and forced `packing` / `Packing` (Column `R`, index `17`) to `"Box"` in `canonicalize_extracted_data()` and `map_to_gr_row()` (overriding OCR/saved values such as `"CTR"`, `"Cartons"`, `"BAG"`, or blank while leaving numeric `PCS` / Column `AK` untouched).
+  * Updated `#edit_packing` (`value="Box" readonly`), `getBnfFieldValue('Packing')`, `populateEditForm()`, and `syncEditFormToActiveItem()` in `backend/static/index.html` to always show and store `"Box"`.
+  * Android (`lib/`), `deploy`, and other documentation files were intentionally left unchanged.
+* **Tests Added**: `backend/test_versioning_and_packing.py` covering HTML rewriting, `/api/version` & `/api/health`, `/static/*` cache/ETag/traversal behavior, automatic hash updates on file changes, permanent `"Box"` mapping and `.xlsx` export, and Web inline script syntax validation.
 4. **Web `_postCloudBatchSyncWeb()` Retry Gap**: `_hasPendingCloudBatchSync = false` is cleared *before* `fetch` resolves; on network failure, `5xx`, or `401`, the flag remains `false` so `pagehide`/`beforeunload` will not retry, and raw `fetch` (used for `keepalive`) bypasses `authFetch` auth handling.
 5. **Delete vs. Merge Identifier Mismatch**: `delete_user_lr_record()` matches `id`, `saved_filename`, `filename`, `file_name`, `file_id`, `upload_id`, **and** `data.grno` / `LR No *` / `BNF LR No`, whereas `_doc_matches_any_key()` in `save_user_active_batch()` checks only the 6 top-level fields. An LR deleted solely by LR number can be re-merged by a stale push.
 6. **Silent Fail-Closed Exceptions**: `_get_verified_cloud_data_for_actor()` catches `Exception` and returns `None` (`403`) without logging, making rare reconciliation failures harder to diagnose.

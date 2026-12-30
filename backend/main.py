@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import mimetypes
 import threading
 import base64
 import io
@@ -10,7 +12,7 @@ import uuid
 from datetime import datetime, date, time, timedelta
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Header, Query, Request, Response, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -212,9 +214,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Mount static directory for web component assets
-if os.path.isdir(STATIC_DIR):
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+# Static assets under /static are served via a version-aware route below
+# (supports automatic content-hash cache busting and immutable caching).
 
 if os.path.isdir(SAMPLE_IMAGES_DIR):
     app.mount("/sample_images", StaticFiles(directory=SAMPLE_IMAGES_DIR), name="sample_images")
@@ -1392,7 +1393,7 @@ def map_to_gr_row(data: dict[str, str], headers: list[str], web_mode: bool = Fal
     cngegst = get_val("cngegstno", "cngegstno *", "consignee gst", "consignee gstin", "receiver gst")
     if cngegst:
         cngegst = re.sub(r'\s+', '', str(cngegst)).upper()
-    packing = get_val("packing", "packaging", "package type")
+    packing = PERMANENT_PACKING_VALUE  # Packing column permanently "Box" per business rule
     pmark = ""  # Private marka strictly blank per business rule
     raw_goods_direct = data.get("goods") or data.get("Goods") or data.get("Description of Goods")
     goods = str(raw_goods_direct).strip() if (raw_goods_direct and str(raw_goods_direct).strip()) else get_val("goods", "goods description", "commodity", "item description", "material")
@@ -2098,19 +2099,153 @@ def get_local_ip() -> str:
         return "127.0.0.1"
 
 
-# --- ROUTE 1: Web Component Dashboard ---
+# --- ROUTE 1: Web Component Dashboard & Automatic Asset Versioning ---
+PERMANENT_PACKING_VALUE = "Box"
+_STATIC_VERSION_EXTS = (".js", ".css")
+_STATIC_ASSET_ATTR_RE = re.compile(
+    r'((?:src|href)=["\'])/static/([^"\'?#]+)(?:\?[^"\'#]*)?(#[^"\']*)?(["\'])',
+    re.IGNORECASE,
+)
+_STATIC_HASH_CACHE: dict[str, tuple[int, int, str]] = {}
+_STATIC_HASH_LOCK = threading.Lock()
+
+
+def _get_file_short_hash(abs_path: str) -> str:
+    """Returns a 12-char SHA-256 hex digest, cached by (mtime_ns, size)."""
+    st = os.stat(abs_path)
+    sig = (st.st_mtime_ns, st.st_size)
+    with _STATIC_HASH_LOCK:
+        cached = _STATIC_HASH_CACHE.get(abs_path)
+        if cached and cached[0] == sig[0] and cached[1] == sig[1]:
+            return cached[2]
+    h = hashlib.sha256()
+    with open(abs_path, "rb") as f:
+        while chunk := f.read(65536):
+            h.update(chunk)
+    digest = h.hexdigest()[:12]
+    with _STATIC_HASH_LOCK:
+        _STATIC_HASH_CACHE[abs_path] = (sig[0], sig[1], digest)
+    return digest
+
+
+def _get_web_version_info() -> dict[str, Any]:
+    """Computes automatic frontend version and per-asset hashes from backend/static/."""
+    assets: dict[str, str] = {}
+    all_parts: list[str] = []
+    if os.path.isdir(STATIC_DIR):
+        index_file = os.path.join(STATIC_DIR, "index.html")
+        if os.path.isfile(index_file):
+            all_parts.append(f"index.html:{_get_file_short_hash(index_file)}")
+        for root, _, filenames in os.walk(STATIC_DIR):
+            for fname in sorted(filenames):
+                if not fname.lower().endswith(_STATIC_VERSION_EXTS):
+                    continue
+                abs_path = os.path.join(root, fname)
+                if not os.path.isfile(abs_path):
+                    continue
+                rel_posix = os.path.relpath(abs_path, STATIC_DIR).replace(os.sep, "/")
+                digest = _get_file_short_hash(abs_path)
+                assets[rel_posix] = digest
+                all_parts.append(f"{rel_posix}:{digest}")
+    version = hashlib.sha256("|".join(sorted(all_parts)).encode("utf-8")).hexdigest()[:12] if all_parts else "dev"
+    return {"version": version, "assets": dict(sorted(assets.items()))}
+
+
+def _inject_web_versioning(html: str, version_info: dict[str, Any]) -> str:
+    """Rewrites local /static/* URLs with ?v=<hash> and injects window.__APP_VERSION__."""
+    version = version_info["version"]
+    assets = version_info["assets"]
+
+    def _replace_attr(match: re.Match[str]) -> str:
+        prefix, rel_path, frag, quote = match.groups()
+        norm_rel = rel_path.lstrip("/")
+        digest = assets.get(norm_rel)
+        if not digest:
+            return match.group(0)
+        frag_str = frag or ""
+        return f"{prefix}/static/{norm_rel}?v={digest}{frag_str}{quote}"
+
+    out = _STATIC_ASSET_ATTR_RE.sub(_replace_attr, html)
+    if 'name="app-version"' not in out:
+        meta_block = (
+            f'  <meta name="app-version" content="{version}" />\n'
+            f'  <script>window.__APP_VERSION__ = {json.dumps(version)};</script>\n'
+        )
+        out = re.sub(r"</head>", lambda m: meta_block + m.group(0), out, count=1, flags=re.IGNORECASE)
+    return out
+
+
+def _guess_static_media_type(file_path: str) -> str:
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext == ".js":
+        return "application/javascript; charset=utf-8"
+    if ext == ".css":
+        return "text/css; charset=utf-8"
+    guessed, _ = mimetypes.guess_type(file_path)
+    return guessed or "application/octet-stream"
+
+
+@app.get("/static/{file_path:path}")
+def serve_static_asset(file_path: str, request: Request, v: str | None = Query(default=None)):
+    raw_rel = str(file_path or "").replace("\\", "/").lstrip("/")
+    if not raw_rel or ".." in raw_rel.split("/"):
+        raise HTTPException(status_code=404, detail="Static file not found.")
+    base_dir = os.path.realpath(STATIC_DIR)
+    candidate = os.path.realpath(os.path.join(base_dir, raw_rel))
+    if not candidate.startswith(base_dir + os.sep) or not os.path.isfile(candidate):
+        raise HTTPException(status_code=404, detail="Static file not found.")
+
+    asset_hash = _get_file_short_hash(candidate)
+    version = _get_web_version_info()["version"]
+    etag = f'"{asset_hash}"'
+    cache_control = (
+        "public, max-age=31536000, immutable"
+        if (v and v.strip() == asset_hash)
+        else "no-cache, must-revalidate"
+    )
+    headers = {
+        "Cache-Control": cache_control,
+        "ETag": etag,
+        "X-App-Version": version,
+    }
+    inm = request.headers.get("if-none-match", "")
+    if inm:
+        tokens = [t.strip().removeprefix("W/") for t in inm.split(",")]
+        if etag in tokens or "*" in tokens:
+            return Response(status_code=304, headers=headers)
+    return FileResponse(candidate, media_type=_guess_static_media_type(candidate), headers=headers)
+
+
+@app.get("/api/version")
+def get_web_version():
+    info = _get_web_version_info()
+    return JSONResponse(
+        content=info,
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+            "X-App-Version": info["version"],
+        },
+    )
+
+
 @app.get("/")
 @app.get("/web")
 def serve_web_component():
     index_file = os.path.join(STATIC_DIR, "index.html")
     if os.path.exists(index_file):
-        return FileResponse(
-            index_file,
-            media_type="text/html",
+        version_info = _get_web_version_info()
+        with open(index_file, "r", encoding="utf-8") as f:
+            html = f.read()
+        html = _inject_web_versioning(html, version_info)
+        return HTMLResponse(
+            content=html,
             headers={
                 "Cache-Control": "no-cache, no-store, must-revalidate",
                 "Pragma": "no-cache",
-                "Expires": "0"
+                "Expires": "0",
+                "X-App-Version": version_info["version"],
             }
         )
     return {
@@ -2128,6 +2263,7 @@ def health_check():
         "status": "online",
         "service": "OCR to Excel Dual Engine",
         "model": MODEL_NAME,
+        "app_version": _get_web_version_info()["version"],
         "local_ip": get_local_ip(),
         "port": get_server_port()
     }
@@ -3147,10 +3283,8 @@ def canonicalize_extracted_data(data_dict: dict, web_mode: bool = False) -> dict
     if str(data_dict.get("Mobile no   *") or "").strip() in ("9999999999", "0000000000", "99999 99999"):
         data_dict["Mobile no   *"] = ""
 
-    # 24. Packaging & Product Code
-    raw_pack = get_val("packing", "packaging", "package type", "packaging format")
-    if raw_pack:
-        data_dict["packing"] = raw_pack
+    # 24. Packaging & Product Code (Packing permanently "Box")
+    data_dict["packing"] = PERMANENT_PACKING_VALUE
     raw_prod = get_val("productcode", "product code", "hsn", "hsn code")
     if raw_prod and raw_prod not in {"Surface-FTL", "Surface-PTL", "Global-TT", "Global-MT", "AIR"}:
         data_dict["productcode"] = raw_prod
