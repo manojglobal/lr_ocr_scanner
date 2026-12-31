@@ -11323,7 +11323,7 @@
 
             datalist.innerHTML = Object.keys(masterCustomersMapping)
 
-              .map(c => `<option value="${c}">`)
+              .map(c => `<option value="${escapeHtmlStr(c)}">`)
 
               .join('');
 
@@ -11365,7 +11365,7 @@
 
             partyDatalist.innerHTML = masterPartiesList
 
-              .map(p => `<option value="${p.customer}">${p.department ? p.department + ' - ' : ''}${p.state || ''} [GST: ${p.gst || 'N/A'}]</option>`)
+              .map(p => `<option value="${escapeHtmlStr(p.customer)}">${p.department ? escapeHtmlStr(p.department) + ' - ' : ''}${escapeHtmlStr(p.state || '')} [GST: ${escapeHtmlStr(p.gst || 'N/A')}]</option>`)
 
               .join('');
 
@@ -18544,7 +18544,7 @@
       batchCustomerFilterOptionsWeb = sortedCustomers;
 
       if (dl) {
-        dl.innerHTML = sortedCustomers.map(c => `<option value="${c.replace(/"/g, '&quot;')}"></option>`).join('');
+        dl.innerHTML = sortedCustomers.map(c => `<option value="${escapeHtmlStr(c)}"></option>`).join('');
       }
 
       const dd = document.getElementById('filterCustomer_dropdown');
@@ -20334,7 +20334,7 @@
 
               const fallbackBadge = (isLrCol && isFallback) ? ` <span class="text-[9px] px-1 rounded bg-amber-100 text-amber-800 border border-amber-300 font-bold" title="Fallback OCR">⚠️</span>` : '';
 
-              const safeVal = displayVal.replace(/"/g, '&quot;');
+              const safeVal = escapeHtmlStr(displayVal);
 
               const w = defaultWidths[colIdx];
 
@@ -20342,9 +20342,9 @@
 
               return `
 
-                <td class="excel-cell-col-${colIdx} border-r border-b border-[#e5e7eb] h-[24px] text-[11px] text-slate-700 bg-white hover:bg-sky-50 transition-colors ${alignClass} truncate px-2 cursor-cell" data-coord="${coord}" data-val="${safeVal}" style="width: ${w}px; min-width: ${w}px; max-width: ${w}px;" title="${coord}: ${safeVal}" onclick="selectExcelPreviewCell('${coord}', '${safeVal.replace(/'/g, "\\'")}')">
+                <td class="excel-cell-col-${colIdx} border-r border-b border-[#e5e7eb] h-[24px] text-[11px] text-slate-700 bg-white hover:bg-sky-50 transition-colors ${alignClass} truncate px-2 cursor-cell" data-coord="${escapeHtmlStr(coord)}" data-val="${safeVal}" style="width: ${w}px; min-width: ${w}px; max-width: ${w}px;" title="${escapeHtmlStr(coord)}: ${safeVal}">
 
-                  ${displayVal}${fallbackBadge}
+                  ${safeVal}${fallbackBadge}
 
                 </td>
 
@@ -20371,6 +20371,12 @@
             `;
 
           }).join('');
+
+          tbody.querySelectorAll('td[data-coord]').forEach(cell => {
+            cell.addEventListener('click', () => {
+              selectExcelPreviewCell(cell.getAttribute('data-coord'), cell.getAttribute('data-val') || '');
+            });
+          });
 
         }
 
@@ -21125,7 +21131,7 @@
 
         const cust = item.data?.['Customer Name *'] ? `(${item.data['Customer Name *']})` : '';
 
-        return `<option value="${item.id}" ${item.id === modalActiveItemId ? 'selected' : ''}>LR: ${lr} ${cust}</option>`;
+        return `<option value="${escapeHtmlStr(item.id)}" ${item.id === modalActiveItemId ? 'selected' : ''}>LR: ${escapeHtmlStr(lr)} ${escapeHtmlStr(cust)}</option>`;
 
       }).join('');
 
@@ -22529,7 +22535,7 @@
 
             const hasVal = Boolean(val && val.trim() !== '');
 
-            return `<td class="py-2 px-3 border border-slate-200 ${hasVal ? 'text-slate-800 font-medium' : 'text-slate-300 italic'}">${hasVal ? val : '-'}</td>`;
+            return `<td class="py-2 px-3 border border-slate-200 ${hasVal ? 'text-slate-800 font-medium' : 'text-slate-300 italic'}">${hasVal ? escapeHtmlStr(val) : '-'}</td>`;
 
           }).join('');
 
@@ -22859,7 +22865,7 @@
       function showUpdateBanner(latest) {
         if (!banner || !bannerText || latest === dismissedVersion) return;
         banner.dataset.version = latest;
-        bannerText.textContent = 'New version available (v.' + latest + ').';
+        bannerText.textContent = 'New version available.';
         banner.classList.remove('hidden');
       }
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import copy
 import io
 import json
 import os
@@ -56,8 +57,13 @@ class PageTriageItem(BaseModel):
     page: str
     is_consignment_note: bool = False
     is_new_lr_start: bool = False
+    is_ewaybill_page: bool = False
     lr_number: str = ""
     rotation_deg: str = "0"
+
+
+class EwbPageExtractResponse(BaseModel):
+    ewaybill_numbers: list[str] = []
 
 
 class MultiLrTriageResponse(BaseModel):
@@ -436,6 +442,100 @@ def _parse_rotation_cw(raw_val: Any) -> int:
     return int(m.group(1)) if m else 0
 
 
+def extract_ewb_numbers_from_ewb_pages_gemini(
+    *,
+    model: Any,
+    pdf_bytes: bytes | None,
+    fallback_page_bytes: list[bytes] | None,
+    ewb_page_indices_0based: list[int],
+    rotations_by_page: dict[int, int] | None,
+    safety_settings: Any,
+    to_gemini_schema_fn: Callable[[Any], Any],
+    dpi: int = 200,
+) -> list[str]:
+    """Reads 12-digit E-Way Bill number(s) STRICTLY from dedicated 'e-Way Bill System' page(s).
+
+    LR and Invoice pages are never included in this request, so a handwritten/wrong EWB
+    number on the LR page can never override the official printed E-Way Bill printout.
+    """
+    unique_idxs = sorted({int(i) for i in (ewb_page_indices_0based or []) if int(i) >= 0})
+    if not unique_idxs:
+        return []
+
+    page_imgs: list[tuple[int, bytes]] = []
+    if pdf_bytes:
+        try:
+            doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+            try:
+                for p_idx in unique_idxs:
+                    if 0 <= p_idx < len(doc):
+                        pix = doc[p_idx].get_pixmap(dpi=dpi)
+                        img_b = pix.tobytes("jpeg", jpg_quality=92)
+                        cw_deg = int((rotations_by_page or {}).get(p_idx, 0))
+                        if cw_deg in (90, 180, 270):
+                            img_b = rotate_image_bytes_cw(img_b, cw_deg, quality=92)
+                        page_imgs.append((p_idx, img_b))
+            finally:
+                doc.close()
+        except Exception:
+            page_imgs = []
+
+    if not page_imgs and fallback_page_bytes:
+        for p_idx in unique_idxs:
+            if 0 <= p_idx < len(fallback_page_bytes):
+                page_imgs.append((p_idx, fallback_page_bytes[p_idx]))
+
+    if not page_imgs:
+        return []
+
+    parts: list[Any] = [
+        (
+            "TASK: Read ONLY the official 12-digit GST E-Way Bill number(s) printed on these "
+            "dedicated 'e-Way Bill System' page(s).\n"
+            "- For a normal E-Way Bill: read ONLY the 12 digits beside 'E-Way Bill No:' (also shown under the barcode).\n"
+            "- For a Consolidated E-Way Bill: IGNORE 'Consolidated E-Way Bill No.' in Section 1; "
+            "read ONLY the 12-digit numbers from the 'E-WayBill No. & Date' column in Section 2 'Item Details'.\n"
+            "- Read every digit carefully (do NOT confuse 8 vs 0 or 6 vs 5 or 3 vs 8).\n"
+            "- Do NOT include dates, IRN, Ack No., GSTIN, Document No., or any non-12-digit number.\n"
+            "- Return digits only (no spaces) inside `ewaybill_numbers`."
+        )
+    ]
+    for p_idx, img_b in page_imgs:
+        parts.append(f"--- E-Way Bill Page {p_idx + 1} ---")
+        parts.append({"mime_type": "image/jpeg", "data": img_b})
+
+    t_start = time.monotonic()
+    try:
+        resp = model.generate_content(
+            parts,
+            generation_config=genai.GenerationConfig(
+                response_mime_type="application/json",
+                response_schema=to_gemini_schema_fn(EwbPageExtractResponse),
+                temperature=0.0,
+                max_output_tokens=256,
+            ),
+            safety_settings=safety_settings,
+            request_options={"timeout": 20},
+        )
+        parsed = _safe_parse_json(resp.text or "")
+        raw_nums = parsed.get("ewaybill_numbers") if isinstance(parsed, dict) else None
+        if not isinstance(raw_nums, list):
+            return []
+        cleaned: list[str] = []
+        for item in raw_nums:
+            digits = re.sub(r"\s+", "", str(item or ""))
+            if re.fullmatch(r"\d{12}", digits) and digits not in cleaned:
+                cleaned.append(digits)
+        print(
+            f"[EWB Page Only] Extracted {cleaned} from page(s) {[p + 1 for p, _ in page_imgs]} "
+            f"in {time.monotonic() - t_start:.2f}s"
+        )
+        return cleaned
+    except Exception as exc:
+        print(f"[EWB Page Only] Notice: dedicated read failed ({time.monotonic() - t_start:.2f}s): {exc}")
+        return []
+
+
 def triage_pdf_chunks_parallel_gemini(
     *,
     model: Any,
@@ -449,6 +549,7 @@ def triage_pdf_chunks_parallel_gemini(
     chunk_size: int = 3,
     max_workers: int = 5,
     rotations_out: dict[int, int] | None = None,
+    ewb_pages_out: set[int] | None = None,
 ) -> list[dict[str, Any]] | None:
     """Classifies a multi-page PDF in parallel 3-page chunks and groups deterministically.
 
@@ -460,41 +561,89 @@ def triage_pdf_chunks_parallel_gemini(
 
     size = max(1, int(chunk_size))
     chunks = [list(range(start, min(start + size, n_pages))) for start in range(0, n_pages, size)]
-    schema = to_gemini_schema_fn(MultiLrTriageResponse)
-    gen_cfg = genai.GenerationConfig(
-        response_mime_type="application/json",
-        response_schema=schema,
-        temperature=0.0,
-        max_output_tokens=1024,
-    )
+    base_schema = to_gemini_schema_fn(MultiLrTriageResponse)
+
+    def _build_chunk_schema(chunk_indices: list[int]) -> Any:
+        if not isinstance(base_schema, dict):
+            return base_schema
+        chunk_schema = copy.deepcopy(base_schema)
+        chunk_schema["required"] = ["pages"]
+        pages_node = (chunk_schema.get("properties") or {}).get("pages")
+        if isinstance(pages_node, dict):
+            pages_node["min_items"] = len(chunk_indices)
+            pages_node["max_items"] = len(chunk_indices)
+            item_node = pages_node.get("items")
+            item_props = item_node.get("properties") if isinstance(item_node, dict) else None
+            if isinstance(item_node, dict) and isinstance(item_props, dict):
+                item_node["required"] = [
+                    k
+                    for k in (
+                        "page",
+                        "is_consignment_note",
+                        "is_new_lr_start",
+                        "is_ewaybill_page",
+                        "lr_number",
+                        "rotation_deg",
+                    )
+                    if k in item_props
+                ]
+                if isinstance(item_props.get("page"), dict):
+                    item_props["page"]["enum"] = [str(i + 1) for i in chunk_indices]
+                if isinstance(item_props.get("rotation_deg"), dict):
+                    item_props["rotation_deg"]["enum"] = ["0", "90", "180", "270"]
+        return chunk_schema
 
     def _classify_chunk(chunk_indices: list[int]) -> tuple[list[int], dict[int, dict[str, Any]] | None, str]:
+        page_count = len(chunk_indices)
         page_nums_str = ", ".join(str(i + 1) for i in chunk_indices)
+        gen_cfg = genai.GenerationConfig(
+            response_mime_type="application/json",
+            response_schema=_build_chunk_schema(chunk_indices),
+            temperature=0.0,
+            max_output_tokens=1024,
+        )
+        mapping_lines = "\n".join(
+            f"- IMAGE {local_pos} of {page_count} -> page=\"{p_idx + 1}\""
+            for local_pos, p_idx in enumerate(chunk_indices, start=1)
+        )
         parts: list[Any] = [
             (
-                f"TASK: Classify ONLY these {len(chunk_indices)} page(s) of a logistics PDF: [{page_nums_str}].\n"
-                f"Return EXACTLY {len(chunk_indices)} entries in `pages` — one for each page [{page_nums_str}] in order.\n"
-                "Do NOT skip, duplicate, or invent extra page numbers.\n"
-                "For each page return:\n"
-                "- page: exact 1-based page number string from [" + page_nums_str + "].\n"
-                "- is_consignment_note: true ONLY if the page is an LR / Bilty / Consignment Note / G.R. "
-                "(false for Tax Invoices, E-Way Bills, packing lists, RC/DL/PAN, gate passes, blank/back pages).\n"
-                "- is_new_lr_start: true if this page starts a NEW distinct LR / Consignment Note, else false.\n"
-                "- lr_number: exact LR / Bilty / GR number on the page, or '' if absent/unreadable.\n"
-                "- rotation_deg: clockwise degrees needed to turn THIS page UPRIGHT so text reads left-to-right "
-                "('0' if upright, '90' if 90° clockwise needed, '180' if upside down, '270' if top points right / 90° CCW needed).\n"
-                "Never use Invoice No, E-Way Bill No, GSTIN, Seal No, or Vehicle No as lr_number. "
-                "Pages may be rotated 90 or 180 degrees. Read carefully."
+                f"TASK: Classify ONLY these {page_count} page image(s) from a logistics PDF: [{page_nums_str}].\n"
+                "IMAGE-TO-PAGE MAPPING (1-to-1, in exact order):\n"
+                f"{mapping_lines}\n\n"
+                "STRICT OUTPUT RULES:\n"
+                f"- Output EXACTLY {page_count} objects in `pages`, one per IMAGE above, in ascending order [{page_nums_str}].\n"
+                "- NEVER skip a page, NEVER repeat a page number, NEVER output a page outside [" + page_nums_str + "].\n"
+                "- Even if a page is rotated, faint, blank, or a duplicate copy, it still gets EXACTLY 1 object.\n\n"
+                "FIELD RULES FOR EACH PAGE:\n"
+                "- page: exact page string from [" + page_nums_str + "] matching the IMAGE label.\n"
+                "- is_consignment_note: true ONLY if this page is an LR / Bilty / Consignment Note / G.R. "
+                "(look for headers like 'CONSIGNMENT NOTE', 'LORRY RECEIPT', 'BILTY', 'G.R.', or Consignor/Consignee/Freight table). "
+                "MUST be false for Tax Invoices, GST E-Way Bills, packing lists, RC/DL/PAN, gate passes, and blank/back pages.\n"
+                "- is_new_lr_start: true ONLY when is_consignment_note=true AND this page begins a distinct LR / Consignment Note "
+                "(true even if Vehicle No., Seal No., Consignor, Date, and Route are identical — e.g. multi-point unloading — "
+                "and even if the LR number is handwritten or faint). MUST be false for non-LR pages or another copy of the SAME LR number.\n"
+                "- is_ewaybill_page: true ONLY if this page is a dedicated GST E-Way Bill printout "
+                "(header 'e-Way Bill System', 'Form GST EWB-01', 'Consolidated E-Way Bill', or barcode with 'E-Way Bill No:'). "
+                "MUST be false for LR pages or Tax Invoices that merely mention an E-Way Bill number in text.\n"
+                "- lr_number: exact LR / Bilty / G.R. number from the Consignment Note No. / LR No. box ONLY, "
+                "or '' if is_consignment_note=false or unreadable. "
+                "NEVER copy Invoice No., E-Way Bill No., Seal No., GSTIN, or Vehicle No. into lr_number.\n"
+                "- rotation_deg: clockwise degrees needed to turn THIS image UPRIGHT so printed text reads horizontally left-to-right:\n"
+                "  * '0' = already upright (normal reading).\n"
+                "  * '90' = rotated left (top edge points LEFT; left-side header reads bottom-to-top) -> turn 90° clockwise.\n"
+                "  * '180' = upside down -> turn 180°.\n"
+                "  * '270' = rotated right (top edge points RIGHT; right-side header reads top-to-bottom) -> turn 90° counter-clockwise (270° clockwise)."
             )
         ]
-        for p_idx in chunk_indices:
+        for local_pos, p_idx in enumerate(chunk_indices, start=1):
             lbl = page_labels[p_idx] if (page_labels and p_idx < len(page_labels)) else f"Page {p_idx + 1}"
             snippet = ""
             if page_texts and p_idx < len(page_texts) and page_texts[p_idx]:
                 txt_clean = re.sub(r"\s+", " ", str(page_texts[p_idx])).strip()[:220]
                 if txt_clean:
                     snippet = f" [Text hint: {txt_clean}]"
-            parts.append(f"--- Page {p_idx + 1} ({lbl}) ---{snippet}")
+            parts.append(f"--- IMAGE {local_pos}/{page_count} = Page {p_idx + 1} ({lbl}) ---{snippet}")
             parts.append({"mime_type": "image/jpeg", "data": thumbnail_bytes_list[p_idx]})
 
         try:
@@ -511,7 +660,12 @@ def triage_pdf_chunks_parallel_gemini(
             raw_pages = parsed.get("pages") if isinstance(parsed, dict) else None
             if not isinstance(raw_pages, list) or len(raw_pages) != len(chunk_indices):
                 got_len = len(raw_pages) if isinstance(raw_pages, list) else "invalid"
-                return chunk_indices, None, f"page_count={got_len}/{len(chunk_indices)} ({diag_str})"
+                got_pages = (
+                    [str(e.get("page")) if isinstance(e, dict) else type(e).__name__ for e in raw_pages][:12]
+                    if isinstance(raw_pages, list)
+                    else []
+                )
+                return chunk_indices, None, f"page_count={got_len}/{len(chunk_indices)} got_pages={got_pages} ({diag_str})"
 
             chunk_map: dict[int, dict[str, Any]] = {}
             expected_set = set(chunk_indices)
@@ -522,7 +676,8 @@ def triage_pdf_chunks_parallel_gemini(
                 if p_idx is not None and p_idx in expected_set and p_idx not in chunk_map:
                     chunk_map[p_idx] = entry
             if len(chunk_map) != len(chunk_indices):
-                return chunk_indices, None, f"coverage={len(chunk_map)}/{len(chunk_indices)} ({diag_str})"
+                got_pages = [str(e.get("page")) if isinstance(e, dict) else type(e).__name__ for e in raw_pages][:12]
+                return chunk_indices, None, f"coverage={len(chunk_map)}/{len(chunk_indices)} got_pages={got_pages} ({diag_str})"
             return chunk_indices, chunk_map, diag_str
         except Exception as exc:
             return chunk_indices, None, str(exc)
@@ -548,6 +703,10 @@ def triage_pdf_chunks_parallel_gemini(
             deg = _parse_rotation_cw(page_info[p].get("rotation_deg"))
             if deg in (90, 180, 270):
                 rotations_out[p] = deg
+    if ewb_pages_out is not None:
+        for p in range(n_pages):
+            if bool(page_info[p].get("is_ewaybill_page", False)):
+                ewb_pages_out.add(p)
     summary = [
         (
             p + 1,
@@ -853,6 +1012,8 @@ async def process_multi_lr_pdf(
     file_lifecycle_mod: Any,
     extract_single_pdf_fn: Callable[[bytes, str], Awaitable[Any]],
     precomputed_groups: list[dict[str, Any]] | None = None,
+    ewb_page_indices: set[int] | None = None,
+    rotations_by_page: dict[int, int] | None = None,
     max_concurrency: int = 3,
 ) -> Any | None:
     """Orchestrates grouping, original PDF preservation, splitting, and bounded-parallel OCR.
@@ -959,6 +1120,15 @@ async def process_multi_lr_pdf(
                             for i in grp_indices
                         ],
                         "page_labels": [f"Page {k + 1}" for k in range(len(grp_indices))],
+                        "ewb_page_indices": [
+                            k for k, orig_idx in enumerate(grp_indices)
+                            if ewb_page_indices and orig_idx in ewb_page_indices
+                        ],
+                        "rotations_by_page": {
+                            k: int(rotations_by_page[orig_idx])
+                            for k, orig_idx in enumerate(grp_indices)
+                            if rotations_by_page and orig_idx in rotations_by_page
+                        },
                     }
                 tok = _CURRENT_SPLIT_PAGES.set(precomputed_slice) if precomputed_slice is not None else None
                 try:

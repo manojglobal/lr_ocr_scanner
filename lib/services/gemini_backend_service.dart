@@ -1100,7 +1100,7 @@ class GeminiBackendService {
 
 
       if (response.statusCode != 200) {
-        String detail = response.body.trim();
+        String detail = '';
         try {
           final decoded = jsonDecode(response.body);
           if (decoded is Map) {
@@ -1110,7 +1110,12 @@ class GeminiBackendService {
             }
           }
         } catch (_) {
-          // Non-JSON error body (e.g. HTML 500/502 page)
+          // Non-JSON body (e.g. proxy HTML error page): only surface short plain text
+          final rawTrim = response.body.trim();
+          final looksLikeHtml = rawTrim.startsWith('<') || rawTrim.toLowerCase().contains('<html');
+          if (!looksLikeHtml && rawTrim.isNotEmpty) {
+            detail = rawTrim.length > 200 ? '${rawTrim.substring(0, 200)}...' : rawTrim;
+          }
         }
         if (response.statusCode == 401) {
           return {
@@ -1118,6 +1123,14 @@ class GeminiBackendService {
             'status_code': 401,
             'error_code': 'UNAUTHORIZED',
             'error': 'Session expired. Please log in again.',
+          };
+        }
+        if (response.statusCode == 413) {
+          return {
+            'success': false,
+            'status_code': 413,
+            'error_code': 'PAYLOAD_TOO_LARGE',
+            'error': detail.isNotEmpty ? detail : 'Export payload is too large.',
           };
         }
         return {
@@ -1155,7 +1168,14 @@ class GeminiBackendService {
           ? downloadUrl
           : '$_currentServerUrl${downloadUrl.startsWith('/') ? downloadUrl : '/$downloadUrl'}';
       final uri = Uri.parse(fullUrl);
-      final headers = AppConfigService.instance.buildAuthHeaders(sessionToken);
+      final baseUri = Uri.tryParse(_currentServerUrl);
+      final isSameOrigin = baseUri != null &&
+          uri.scheme.toLowerCase() == baseUri.scheme.toLowerCase() &&
+          uri.host.toLowerCase() == baseUri.host.toLowerCase() &&
+          uri.port == baseUri.port;
+      final headers = isSameOrigin
+          ? AppConfigService.instance.buildAuthHeaders(sessionToken)
+          : <String, String>{};
       final response = await http.get(uri, headers: headers).timeout(const Duration(seconds: 30));
       if (response.statusCode == 200) {
         return response.bodyBytes;

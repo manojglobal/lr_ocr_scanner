@@ -89,6 +89,7 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
 
   Future<void> _fetchExportHistory() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     final mobile = widget.controller.activeUserMobile ?? prefs.getString('bnf_user_mobile') ?? _userMobile;
     setState(() {
       _isLoadingHistory = true;
@@ -204,7 +205,12 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
       );
     }
 
-    final bytes = await widget.controller.geminiService.downloadExportedFile(downloadUrl);
+    final prefs = await SharedPreferences.getInstance();
+    final userToken = widget.controller.sessionToken ?? prefs.getString('bnf_user_token');
+    final bytes = await widget.controller.geminiService.downloadExportedFile(
+      downloadUrl,
+      sessionToken: userToken,
+    );
     if (bytes != null && bytes.isNotEmpty) {
       final file = await widget.controller.excelService.saveBytesToFile(
         bytes,
@@ -539,7 +545,10 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
           String? savedFilePath;
           // Download generated Excel file from server directly to device storage
           if (downloadUrl != null && downloadUrl.isNotEmpty) {
-            final bytes = await widget.controller.geminiService.downloadExportedFile(downloadUrl);
+            final bytes = await widget.controller.geminiService.downloadExportedFile(
+              downloadUrl,
+              sessionToken: userToken,
+            );
             if (bytes != null && bytes.isNotEmpty) {
               final file = await widget.controller.excelService.saveBytesToFile(
                 bytes,

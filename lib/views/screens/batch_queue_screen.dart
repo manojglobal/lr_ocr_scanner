@@ -928,7 +928,7 @@ class _BatchQueueScreenState extends State<BatchQueueScreen> {
 
           if (downloadUrl != null && downloadUrl.isNotEmpty) {
             final bytes = await widget.controller.geminiService
-                .downloadExportedFile(downloadUrl);
+                .downloadExportedFile(downloadUrl, sessionToken: userToken);
 
             if (bytes != null && bytes.isNotEmpty) {
               final file = await widget.controller.excelService.saveBytesToFile(
@@ -947,6 +947,21 @@ class _BatchQueueScreenState extends State<BatchQueueScreen> {
               widget.controller.setLastExportedPath(finalPath);
             }
           }
+        } else if (result['status_code'] != null || result['error_code'] == 'UNAUTHORIZED') {
+          if (!mounted) return;
+          final errMsg = result['error']?.toString().trim();
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                (errMsg != null && errMsg.isNotEmpty)
+                    ? errMsg
+                    : 'Server export failed. Please try again.',
+              ),
+              backgroundColor: Colors.red.shade700,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+          return;
         }
       }
 

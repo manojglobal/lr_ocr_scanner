@@ -3856,6 +3856,7 @@ def _preprocess_uploads_sync(
             "pdf_page_count": pdf_page_count,
             "pdf_page_texts": pdf_page_texts,
             "pdf_page_labels": pdf_page_labels,
+            "target_page_idx": target_page_idx,
             "raw_upload_bytes": raw_upload_bytes,
             "image_bytes": image_bytes,
             "mime_type": mime_type,
@@ -4231,8 +4232,9 @@ async def extract_handwriting(
 
     # Optimal Multi-LR fast path: parallel 3-page chunk triage BEFORE full OCR
     # avoids throwing away a giant full-PDF OCR call and detects page rotations at zero extra API cost.
+    triage_rotations: dict[int, int] = {}
+    triage_ewb_pages: set[int] = set()
     if is_single_pdf_multi_lr and mime_type == "application/pdf" and pdf_page_count >= 2:
-        triage_rotations: dict[int, int] = {}
         try:
             if len(pdf_all_preview_bytes) == pdf_page_count:
                 thumb_bytes = await asyncio.to_thread(
@@ -4256,6 +4258,7 @@ async def extract_handwriting(
                 clean_grno_fn=_clean_grno,
                 chunk_size=3,
                 rotations_out=triage_rotations,
+                ewb_pages_out=triage_ewb_pages,
             )
         except Exception as triage_exc:
             print(f"[Multi-LR Triage] Skipped due to error: {triage_exc}")
@@ -4270,7 +4273,17 @@ async def extract_handwriting(
                 return updated
 
             pdf_all_preview_bytes = await asyncio.to_thread(_apply_rotations)
-            gemini_page_bytes = list(pdf_all_preview_bytes)
+            t_idx = int(prep.get("target_page_idx") or 0)
+            if not (0 <= t_idx < len(pdf_all_preview_bytes)):
+                t_idx = 0
+            preview_image_data_url = f"data:image/jpeg;base64,{base64.b64encode(pdf_all_preview_bytes[t_idx]).decode('utf-8')}"
+            gemini_page_bytes, gemini_page_labels = _select_gemini_pages_for_pdf(
+                pdf_all_preview_bytes,
+                prep.get("pdf_page_texts") or [],
+                target_page_idx=t_idx,
+                page_labels=prep.get("pdf_page_labels") or [],
+                is_multi_file=False,
+            )
             print(f"[Auto-Rotate] Rotated page(s) {[(p + 1, d) for p, d in sorted(triage_rotations.items())]} upright before OCR.")
 
         if isinstance(triage_groups, list) and len(triage_groups) >= 2:
@@ -4295,6 +4308,8 @@ async def extract_handwriting(
                 actor=actor, audit_snapshot_mod=audit_snapshot, file_lifecycle_mod=file_lifecycle_service,
                 extract_single_pdf_fn=_extract_split_from_triage,
                 precomputed_groups=triage_groups,
+                ewb_page_indices=triage_ewb_pages,
+                rotations_by_page=triage_rotations,
             )
             if multi_res is not None:
                 return multi_res
@@ -4479,6 +4494,8 @@ async def extract_handwriting(
                     normalize_lr_fn=_normalize_lr_candidate, clean_grno_fn=_clean_grno,
                     actor=actor, audit_snapshot_mod=audit_snapshot, file_lifecycle_mod=file_lifecycle_service,
                     extract_single_pdf_fn=_extract_split_after_ocr,
+                    ewb_page_indices=triage_ewb_pages,
+                    rotations_by_page=triage_rotations,
                 )
                 if multi_res is not None:
                     return multi_res
@@ -4742,6 +4759,56 @@ async def extract_handwriting(
         data_dict["Valid Upto"] = _sanitize_ewb_valid_upto_or_list(data_dict.get("Valid Upto"))
 
         data_dict = canonicalize_extracted_data(data_dict, web_mode=is_web)
+
+        # STRICT E-WAY BILL PRIORITY: If dedicated 'e-Way Bill System' page(s) exist in this PDF,
+        # extract ewaybillno strictly from those page(s) at 200 DPI (never from the handwritten LR page).
+        if mime_type == "application/pdf" and pdf_page_count >= 1:
+            doc_ewb_idxs: set[int] = set(triage_ewb_pages)
+            if isinstance(precomputed_split_pages, dict):
+                doc_ewb_idxs.update(precomputed_split_pages.get("ewb_page_indices") or [])
+            for p_i, p_txt in enumerate(prep.get("pdf_page_texts") or []):
+                if _is_ewaybill_page_text(str(p_txt or "")):
+                    doc_ewb_idxs.add(p_i)
+            if isinstance(page_entries, list):
+                for p_i, pe in enumerate(page_entries):
+                    if not isinstance(pe, dict) or pe.get("is_consignment_note"):
+                        continue
+                    dt_low = str(pe.get("doc_type") or "").lower()
+                    if any(tok in dt_low for tok in ("e-way", "eway", "ewb")):
+                        m_lbl = re.search(r"(\d+)", str(pe.get("page_label") or ""))
+                        idx_cand = (int(m_lbl.group(1)) - 1) if m_lbl else p_i
+                        if 0 <= idx_cand < pdf_page_count:
+                            doc_ewb_idxs.add(idx_cand)
+            if doc_ewb_idxs:
+                sorted_ewb_idxs = sorted(doc_ewb_idxs)
+                # Prefer embedded text layer from dedicated E-Way Bill pages first (exact digital digits)
+                ewb_texts_only = [
+                    str((prep.get("pdf_page_texts") or [])[i])
+                    for i in sorted_ewb_idxs
+                    if i < len(prep.get("pdf_page_texts") or [])
+                ]
+                ewb_from_page = _extract_ewb_hints_from_page_texts(ewb_texts_only)
+                if not ewb_from_page:
+                    doc_rots = (
+                        precomputed_split_pages.get("rotations_by_page")
+                        if isinstance(precomputed_split_pages, dict)
+                        else triage_rotations
+                    )
+                    ewb_from_page = await asyncio.to_thread(
+                        multi_lr_service.extract_ewb_numbers_from_ewb_pages_gemini,
+                        model=model,
+                        pdf_bytes=raw_upload_bytes,
+                        fallback_page_bytes=pdf_all_preview_bytes,
+                        ewb_page_indices_0based=sorted_ewb_idxs,
+                        rotations_by_page=doc_rots,
+                        safety_settings=SAFETY_SETTINGS,
+                        to_gemini_schema_fn=_to_gemini_compatible_schema,
+                        dpi=200,
+                    )
+                if ewb_from_page:
+                    ewb_str = ", ".join(ewb_from_page)
+                    data_dict["ewaybillno"] = ewb_str
+                    data_dict["EwayBillNo"] = ewb_str
 
         try:
             data_dict, ewaybill_enrichment = await easywaybill_service.enrich_ocr_result(

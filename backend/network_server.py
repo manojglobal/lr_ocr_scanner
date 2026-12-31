@@ -228,8 +228,16 @@ def upload_photo():
 
 @app.route("/download-excel/<filename>")
 def download_excel(filename):
-    file_path = os.path.join(PROJECT_DIR, filename)
-    if os.path.exists(file_path):
+    safe_name = os.path.basename(filename or "")
+    if (
+        safe_name != filename
+        or not safe_name.startswith("OCR_Export_Phone_Live_")
+        or not safe_name.endswith(".xlsx")
+    ):
+        return "Invalid file name", 400
+    base_dir = os.path.realpath(PROJECT_DIR)
+    file_path = os.path.realpath(os.path.join(base_dir, safe_name))
+    if file_path.startswith(base_dir + os.sep) and os.path.isfile(file_path):
         return send_file(file_path, as_attachment=True)
     return "File not found", 404
 

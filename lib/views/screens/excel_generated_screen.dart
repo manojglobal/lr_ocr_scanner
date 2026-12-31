@@ -1,5 +1,6 @@
 import '../../services/excel_service.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/document_schema.dart';
 import '../../models/batch_item.dart';
 import '../../services/master_data_service.dart';
@@ -214,7 +215,12 @@ class ExcelGeneratedScreen extends StatelessWidget {
                     // If not yet saved on device, download from backend
                     if (activePath == null && exportResult['download_url'] != null) {
                       final downloadUrl = exportResult['download_url'].toString();
-                      final bytes = await controller.geminiService.downloadExportedFile(downloadUrl);
+                      final prefs = await SharedPreferences.getInstance();
+                      final userToken = controller.sessionToken ?? prefs.getString('bnf_user_token');
+                      final bytes = await controller.geminiService.downloadExportedFile(
+                        downloadUrl,
+                        sessionToken: userToken,
+                      );
                       if (bytes != null && bytes.isNotEmpty) {
                         final file = await controller.excelService.saveBytesToFile(
                           bytes,
@@ -396,6 +402,9 @@ class ExcelGeneratedScreen extends StatelessWidget {
     }
     if (field.key == 'custrefcode' || field.key == 'staxpaidby' || field.key == 'dlvtype' || field.key == 'pmark') {
       return '';
+    }
+    if (field.key == 'packing') {
+      return 'Box';
     }
     if (field.key == 'Customer Name *') {
       final direct = (rec['Customer Name *'] ?? rec['Customer Name'] ?? rec['Customer'] ?? rec['customer_name'] ?? rec['customer'] ?? '').trim();

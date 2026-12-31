@@ -64,7 +64,7 @@ class LrPreviewScreen extends StatelessWidget {
 
     final goods = _get('goods', '');
     final pkgs = _get('bookedpckgs', '');
-    final packing = _get('packing', '');
+    final packing = 'Box';
     final actWeight = _get('bookedaweight', '');
     final chgWeight = _get('bookedcweight', '');
 

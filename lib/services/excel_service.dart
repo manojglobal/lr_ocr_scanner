@@ -692,6 +692,9 @@ class ExcelService {
           }
 
           String getVal(DocumentField f) {
+            if (f.key == 'packing') {
+              return 'Box';
+            }
             if (f.key == 'branchrefcode') {
               final cnt = normRecord['countername'] ?? normRecord['counter'] ?? normRecord['bookingcounter'] ?? '';
               final mappedBranch = MasterDataService.instance.getBranchNameForCounter(cnt);
@@ -1521,6 +1524,9 @@ class ExcelService {
     String cleanKey(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
     String getVal(Map<String, String> rawData, DocumentField f) {
+      if (f.key == 'packing') {
+        return 'Box';
+      }
       final data = Map<String, String>.from(rawData);
       MasterDataService.normalizeUnicharmCustomer(data);
       if (f.key == 'branchrefcode') {

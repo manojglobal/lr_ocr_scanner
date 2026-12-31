@@ -533,10 +533,30 @@ class TestOptimalMultiLrSplitting(unittest.TestCase):
             def __init__(self, chunk_map):
                 self._chunk_map = chunk_map
 
-            def generate_content(self, parts, **_kw):
+            def generate_content(self, parts, **kw):
                 joined = " ".join(p for p in parts if isinstance(p, str))
                 for key, val in self._chunk_map.items():
                     if f"[{key}]" in joined:
+                        expected_pages = [p.strip() for p in key.split(",")]
+                        gen_cfg = kw.get("generation_config")
+                        if gen_cfg is not None:
+                            from google.generativeai.types import generation_types
+                            gc_dict = generation_types.to_generation_config_dict(gen_cfg)
+                            root_s = gc_dict["response_schema"]
+                            assert "pages" in list(root_s.required)
+                            pages_s = root_s.properties["pages"]
+                            assert pages_s.min_items == len(expected_pages), (pages_s.min_items, expected_pages)
+                            assert pages_s.max_items == len(expected_pages), (pages_s.max_items, expected_pages)
+                            assert set(pages_s.items.required) == {
+                                "page",
+                                "is_consignment_note",
+                                "is_new_lr_start",
+                                "is_ewaybill_page",
+                                "lr_number",
+                                "rotation_deg",
+                            }
+                            assert list(pages_s.items.properties["page"].enum) == expected_pages
+                            assert list(pages_s.items.properties["rotation_deg"].enum) == ["0", "90", "180", "270"]
                         seen_chunks.append(key)
                         if isinstance(val, Exception):
                             raise val
