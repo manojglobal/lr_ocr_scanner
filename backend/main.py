@@ -3728,8 +3728,8 @@ def _preprocess_uploads_sync(
 
                     for p_idx, p in enumerate(pdf_doc):
                         try:
-                            pix = p.get_pixmap(dpi=120)
-                            pdf_all_preview_bytes.append(pix.tobytes("jpeg", jpg_quality=85))
+                            pix = p.get_pixmap(dpi=150)
+                            pdf_all_preview_bytes.append(pix.tobytes("jpeg", jpg_quality=88))
                             pdf_page_labels.append(f"Page {p_idx+1}")
                         except Exception as p_ex:
                             print(f"[PDF Preview Error] Failed rendering page {p_idx+1}: {p_ex}")
@@ -3739,7 +3739,7 @@ def _preprocess_uploads_sync(
                         pdf_preview_bytes = pdf_all_preview_bytes[t_idx]
                         b64_str = base64.b64encode(pdf_preview_bytes).decode("utf-8")
                         preview_image_data_url = f"data:image/jpeg;base64,{b64_str}"
-                        print(f"[PDF Preview] Rendered {len(pdf_all_preview_bytes)} page(s) at 120 DPI (primary page: {t_idx+1})")
+                        print(f"[PDF Preview] Rendered {len(pdf_all_preview_bytes)} page(s) at 150 DPI (primary page: {t_idx+1})")
                         try:
                             with Image.open(io.BytesIO(pdf_preview_bytes)) as pdf_pil:
                                 is_yellow_image = is_orange_yellow_image(pdf_pil)
@@ -4170,6 +4170,54 @@ async def extract_handwriting(
     print(f"[Step 3/5] Initializing Gemini model ('{MODEL_NAME}') with [{prompt_type}] prompt...")
     model = genai.GenerativeModel(MODEL_NAME)
 
+    # Optimal Multi-LR fast path: lightweight 96 DPI single-task triage BEFORE full OCR
+    # avoids throwing away a giant full-PDF OCR call and eliminates non-deterministic misses.
+    if is_single_pdf_multi_lr and mime_type == "application/pdf" and pdf_page_count >= 2:
+        try:
+            thumb_bytes, thumb_texts, thumb_labels = await asyncio.to_thread(
+                multi_lr_service.render_pdf_preview_bytes_sync, raw_upload_bytes, 96
+            )
+            triage_groups = await asyncio.to_thread(
+                multi_lr_service.triage_pdf_lr_groups_gemini,
+                model=model,
+                thumbnail_bytes_list=thumb_bytes,
+                page_labels=thumb_labels,
+                page_texts=thumb_texts,
+                safety_settings=SAFETY_SETTINGS,
+                to_gemini_schema_fn=_to_gemini_compatible_schema,
+                normalize_lr_fn=_normalize_lr_candidate,
+                clean_grno_fn=_clean_grno,
+            )
+        except Exception as triage_exc:
+            print(f"[Multi-LR Triage] Skipped due to error: {triage_exc}")
+            triage_groups = None
+
+        if isinstance(triage_groups, list) and len(triage_groups) >= 2:
+            print(f"[Multi-LR Triage] Detected {len(triage_groups)} LR groups prior to OCR; splitting immediately.")
+            async def _extract_split_from_triage(split_bytes: bytes, split_name: str):
+                return await extract_handwriting(
+                    request=multi_lr_service.InternalSplitRequest(request),
+                    file=multi_lr_service.make_single_pdf_upload(split_bytes, split_name),
+                    files=None, custom_prompt=custom_prompt,
+                    user_id=user_id, user_mobile=user_mobile, user_name=user_name,
+                    client_source=client_source, allow_multi_lr="false", authorization=authorization,
+                )
+            multi_res = await multi_lr_service.process_multi_lr_pdf(
+                raw_pdf_bytes=raw_upload_bytes, original_filename=primary_filename,
+                pdf_page_count=pdf_page_count, preview_bytes_list=pdf_all_preview_bytes,
+                page_labels=prep.get("pdf_page_labels") or [],
+                page_texts=prep.get("pdf_page_texts") or [],
+                page_lr_entries=None,
+                model=model, safety_settings=SAFETY_SETTINGS,
+                to_gemini_schema_fn=_to_gemini_compatible_schema,
+                normalize_lr_fn=_normalize_lr_candidate, clean_grno_fn=_clean_grno,
+                actor=actor, audit_snapshot_mod=audit_snapshot, file_lifecycle_mod=file_lifecycle_service,
+                extract_single_pdf_fn=_extract_split_from_triage,
+                precomputed_groups=triage_groups,
+            )
+            if multi_res is not None:
+                return multi_res
+
     print(f"[Step 4/5] Sending request to Gemini API (MIME type: {mime_type})...")
 
     try:
@@ -4184,6 +4232,18 @@ async def extract_handwriting(
                     lbl = gemini_page_labels[idx_p] if idx_p < len(gemini_page_labels) else f"Page {idx_p + 1}"
                     gemini_parts.append(f"--- {lbl} ---")
                 gemini_parts.append({"mime_type": "image/jpeg", "data": p_bytes})
+            # Provide embedded text-layer 12-digit E-Way Bill hints to avoid visual digit misreads (e.g. 8 vs 0).
+            text_layer_ewbs: list[str] = []
+            for p_txt in (prep.get("pdf_page_texts") or []):
+                for m_ewb in re.findall(r"(?<!\d)\d{12}(?!\d)", str(p_txt or "")):
+                    if m_ewb not in text_layer_ewbs:
+                        text_layer_ewbs.append(m_ewb)
+            if text_layer_ewbs:
+                gemini_parts.append(
+                    "[Embedded PDF text 12-digit numbers hint (verify visually against E-Way Bill No label): "
+                    + ", ".join(text_layer_ewbs[:15])
+                    + "]"
+                )
         else:
             gemini_parts.append({"mime_type": mime_type, "data": image_bytes})
 

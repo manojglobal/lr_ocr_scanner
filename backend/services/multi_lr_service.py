@@ -37,6 +37,17 @@ class MultiLrGroupingResponse(BaseModel):
     groups: list[MultiLrGroupSchema]
 
 
+class PageTriageItem(BaseModel):
+    page: int
+    is_consignment_note: bool = False
+    is_new_lr_start: bool = False
+    lr_number: str = ""
+
+
+class MultiLrTriageResponse(BaseModel):
+    pages: list[PageTriageItem]
+
+
 class _EmptyForm(dict):
     def getlist(self, _key: str) -> list[Any]:
         return []
@@ -142,6 +153,142 @@ def try_group_from_page_lr_entries(
         grp["page_indices"].sort()
     groups.sort(key=lambda g: g["page_indices"][0])
     return groups
+
+
+def _strip_json_fences(raw_txt: str) -> str:
+    txt = (raw_txt or "").strip()
+    if txt.startswith("```json"):
+        txt = txt[7:]
+    if txt.startswith("```"):
+        txt = txt[3:]
+    if txt.endswith("```"):
+        txt = txt[:-3]
+    return txt.strip()
+
+
+def triage_pdf_lr_groups_gemini(
+    *,
+    model: Any,
+    thumbnail_bytes_list: list[bytes],
+    page_labels: list[str] | None,
+    page_texts: list[str] | None,
+    safety_settings: Any,
+    to_gemini_schema_fn: Callable[[Any], Any],
+    normalize_lr_fn: Callable[[str], str],
+    clean_grno_fn: Callable[[str], str],
+) -> list[dict[str, Any]] | None:
+    """Lightweight single-task multi-LR triage run BEFORE full OCR on multi-page PDFs.
+
+    Returns:
+      - list of >= 1 groups when triage succeeds deterministically.
+      - None when triage fails or returns invalid output (caller falls back safely).
+    """
+    n_pages = len(thumbnail_bytes_list)
+    if n_pages < 2:
+        return None
+
+    parts: list[Any] = [
+        (
+            "TASK: Classify each page of a logistics PDF to detect whether it contains "
+            "one or MULTIPLE distinct LR / Consignment Note (Bilty) documents.\n"
+            f"Total pages: {n_pages} (1-based: 1..{n_pages}).\n\n"
+            "For EVERY page, return:\n"
+            "- page: 1-based page number.\n"
+            "- is_consignment_note: true ONLY if this page is an LR / Bilty / Consignment Note / G.R. "
+            "(false for Tax Invoices, E-Way Bills, packing lists, RC/DL/PAN, gate passes, blank/back pages).\n"
+            "- is_new_lr_start: true if this page starts a NEW distinct LR / Consignment Note "
+            "(even if Vehicle No, Seal No, Consignor, Date, and Route are identical — e.g. multi-point unloading, "
+            "and even if the LR number is handwritten, faint, or unreadable). "
+            "False for continuation/supporting pages or duplicate copies of the SAME LR number.\n"
+            "- lr_number: exact LR / Bilty / GR / Consignment Note number shown on the page, or '' if absent/unreadable.\n"
+            "Pages may be rotated 90 or 180 degrees. Read carefully."
+        )
+    ]
+
+    for idx, p_bytes in enumerate(thumbnail_bytes_list):
+        lbl = page_labels[idx] if (page_labels and idx < len(page_labels)) else f"Page {idx + 1}"
+        snippet = ""
+        if page_texts and idx < len(page_texts) and page_texts[idx]:
+            txt_clean = re.sub(r"\s+", " ", str(page_texts[idx])).strip()[:220]
+            if txt_clean:
+                snippet = f" [Text hint: {txt_clean}]"
+        parts.append(f"--- Page {idx + 1} ({lbl}) ---{snippet}")
+        parts.append({"mime_type": "image/jpeg", "data": p_bytes})
+
+    try:
+        resp = model.generate_content(
+            parts,
+            generation_config=genai.GenerationConfig(
+                response_mime_type="application/json",
+                response_schema=to_gemini_schema_fn(MultiLrTriageResponse),
+                temperature=0.0,
+            ),
+            safety_settings=safety_settings,
+        )
+        parsed = json.loads(_strip_json_fences(resp.text or ""))
+        raw_pages = parsed.get("pages") if isinstance(parsed, dict) else None
+        if not isinstance(raw_pages, list) or not raw_pages:
+            return None
+    except Exception as exc:
+        print(f"[Multi-LR Triage] Notice: triage failed, falling back to single-call path: {exc}")
+        return None
+
+    page_info: dict[int, dict[str, Any]] = {}
+    for entry in raw_pages:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            p_idx = int(entry.get("page")) - 1
+        except (TypeError, ValueError):
+            continue
+        if 0 <= p_idx < n_pages and p_idx not in page_info:
+            page_info[p_idx] = entry
+
+    if not page_info:
+        return None
+
+    groups_list: list[dict[str, Any]] = []
+    by_norm_lr: dict[str, dict[str, Any]] = {}
+    current_grp: dict[str, Any] | None = None
+
+    for p_idx in range(n_pages):
+        info = page_info.get(p_idx) or {}
+        is_cn = bool(info.get("is_consignment_note", False))
+        is_new_start = bool(info.get("is_new_lr_start", False))
+        raw_lr = str(info.get("lr_number") or "").strip()
+        norm_lr = normalize_lr_fn(clean_grno_fn(raw_lr)) if raw_lr else ""
+        has_valid_lr = bool(norm_lr and norm_lr != "0" and len(norm_lr) >= 2)
+
+        if is_cn and has_valid_lr and norm_lr in by_norm_lr:
+            target = by_norm_lr[norm_lr]
+            target["page_indices"].append(p_idx)
+            current_grp = target
+            continue
+
+        if is_cn and (is_new_start or current_grp is None or (has_valid_lr and by_norm_lr and norm_lr not in by_norm_lr)):
+            new_grp: dict[str, Any] = {"lr_number": raw_lr, "page_indices": [p_idx]}
+            groups_list.append(new_grp)
+            if has_valid_lr:
+                by_norm_lr[norm_lr] = new_grp
+            current_grp = new_grp
+            continue
+
+        if current_grp is None:
+            current_grp = {"lr_number": raw_lr if has_valid_lr else "", "page_indices": [p_idx]}
+            groups_list.append(current_grp)
+            if has_valid_lr:
+                by_norm_lr[norm_lr] = current_grp
+        else:
+            current_grp["page_indices"].append(p_idx)
+            if not current_grp["lr_number"] and is_cn and has_valid_lr:
+                current_grp["lr_number"] = raw_lr
+                by_norm_lr[norm_lr] = current_grp
+
+    # Deduplicate and sort pages within each group and groups by first page
+    for grp in groups_list:
+        grp["page_indices"] = sorted(set(grp["page_indices"]))
+    groups_list.sort(key=lambda item: item["page_indices"][0])
+    return groups_list
 
 
 def detect_lr_page_groups_gemini(
@@ -373,8 +520,10 @@ async def process_multi_lr_pdf(
     audit_snapshot_mod: Any,
     file_lifecycle_mod: Any,
     extract_single_pdf_fn: Callable[[bytes, str], Awaitable[Any]],
+    precomputed_groups: list[dict[str, Any]] | None = None,
+    max_concurrency: int = 3,
 ) -> Any | None:
-    """Orchestrates grouping, original PDF preservation, splitting, and sequential OCR.
+    """Orchestrates grouping, original PDF preservation, splitting, and bounded-parallel OCR.
 
     Returns:
       - JSONResponse (multi_lr=True) when >= 2 LRs succeed OR >= 1 succeeds with partial failures.
@@ -385,38 +534,42 @@ async def process_multi_lr_pdf(
     if pdf_page_count < 2 or not raw_pdf_bytes:
         return None
 
-    if not preview_bytes_list or len(preview_bytes_list) != pdf_page_count:
-        preview_bytes_list, page_texts, page_labels = await asyncio.to_thread(
-            render_pdf_preview_bytes_sync, raw_pdf_bytes
-        )
+    if precomputed_groups is not None:
+        lr_groups = list(precomputed_groups)
+    else:
+        if not preview_bytes_list or len(preview_bytes_list) != pdf_page_count:
+            preview_bytes_list, page_texts, page_labels = await asyncio.to_thread(
+                render_pdf_preview_bytes_sync, raw_pdf_bytes
+            )
 
-    # Zero-extra-call fast path when every page is already labeled with an LR number
-    lr_groups = try_group_from_page_lr_entries(
-        page_lr_entries,
-        len(preview_bytes_list),
-        normalize_lr_fn,
-        clean_grno_fn,
-    )
-    if not lr_groups:
-        lr_groups = await asyncio.to_thread(
-            detect_lr_page_groups_gemini,
-            model=model,
-            preview_bytes_list=preview_bytes_list,
-            page_labels=page_labels,
-            page_texts=page_texts,
-            safety_settings=safety_settings,
-            to_gemini_schema_fn=to_gemini_schema_fn,
-            normalize_lr_fn=normalize_lr_fn,
-            clean_grno_fn=clean_grno_fn,
+        # Zero-extra-call fast path when every page is already labeled with an LR number
+        lr_groups = try_group_from_page_lr_entries(
+            page_lr_entries,
+            len(preview_bytes_list),
+            normalize_lr_fn,
+            clean_grno_fn,
         )
+        if not lr_groups:
+            lr_groups = await asyncio.to_thread(
+                detect_lr_page_groups_gemini,
+                model=model,
+                preview_bytes_list=preview_bytes_list,
+                page_labels=page_labels,
+                page_texts=page_texts,
+                safety_settings=safety_settings,
+                to_gemini_schema_fn=to_gemini_schema_fn,
+                normalize_lr_fn=normalize_lr_fn,
+                clean_grno_fn=clean_grno_fn,
+            )
 
     if len(lr_groups) < 2:
         return None
 
     batch_id = f"MB_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    sem_limit = max(1, int(max_concurrency))
     print(
         f"[Multi-LR] Confirmed {len(lr_groups)} LR groups in '{original_filename}' "
-        f"({pdf_page_count} pages). Preserving original PDF and processing sequentially..."
+        f"({pdf_page_count} pages). Preserving original PDF and processing (concurrency={sem_limit})..."
     )
 
     try:
@@ -445,60 +598,67 @@ async def process_multi_lr_pdf(
 
     base_stem, _ = os.path.splitext(os.path.basename(original_filename or "document.pdf"))
     safe_stem = re.sub(r"[^a-zA-Z0-9_\-\.]", "_", base_stem)[:35]
+    sem = asyncio.Semaphore(sem_limit)
 
-    docs_out: list[dict[str, Any]] = []
-    single_doc_obj: Any = None
-    failed_groups: list[dict[str, Any]] = []
-
-    for g_idx, grp in enumerate(lr_groups):
+    async def _run_group(g_idx: int, grp: dict[str, Any]) -> tuple[int, str, Any | None, dict[str, Any] | None]:
         grp_indices = grp["page_indices"]
         lr_hint = str(grp.get("lr_number") or "").strip()
         human_pages = [i + 1 for i in grp_indices]
         lr_tag = re.sub(r"[^a-zA-Z0-9]", "", lr_hint)[:20] or f"part{g_idx + 1}"
         split_filename = f"{safe_stem}_LR_{lr_tag}.pdf"
 
-        print(
-            f"[Multi-LR] Processing LR {g_idx + 1}/{len(lr_groups)} "
-            f"(hint='{lr_hint}', pages={human_pages})..."
-        )
-        try:
-            split_bytes = await asyncio.to_thread(split_pdf_bytes_by_pages, raw_pdf_bytes, grp_indices)
-            res = await extract_single_pdf_fn(split_bytes, split_filename)
-            if isinstance(res, JSONResponse):
-                err_msg = _extract_error_message(res)
-                print(f"[Multi-LR] Group {g_idx + 1} rejected ({res.status_code}): {err_msg}")
-                failed_groups.append(
-                    {
+        async with sem:
+            print(
+                f"[Multi-LR] Processing LR {g_idx + 1}/{len(lr_groups)} "
+                f"(hint='{lr_hint}', pages={human_pages})..."
+            )
+            try:
+                split_bytes = await asyncio.to_thread(split_pdf_bytes_by_pages, raw_pdf_bytes, grp_indices)
+                res = await extract_single_pdf_fn(split_bytes, split_filename)
+                if isinstance(res, JSONResponse):
+                    err_msg = _extract_error_message(res)
+                    print(f"[Multi-LR] Group {g_idx + 1} rejected ({res.status_code}): {err_msg}")
+                    return g_idx, "fail", None, {
                         "group_index": g_idx,
                         "lr_number": lr_hint,
                         "pages": human_pages,
                         "error": err_msg,
                     }
-                )
-                continue
-
-            doc_dict = res.model_dump() if hasattr(res, "model_dump") else dict(res)
-            doc_dict["multi_lr_batch_id"] = batch_id
-            doc_dict["source_filename"] = original_filename
-            doc_dict["source_total_pages"] = pdf_page_count
-            doc_dict["source_file_url"] = source_file_url
-            doc_dict["source_saved_filename"] = source_saved_filename
-            doc_dict["group_index"] = len(docs_out)
-            doc_dict["group_count"] = len(lr_groups)
-            docs_out.append(doc_dict)
-            if single_doc_obj is None:
-                single_doc_obj = res
-        except Exception as exc:
-            err_msg = str(getattr(exc, "detail", None) or exc)
-            print(f"[Multi-LR] Group {g_idx + 1} failed independently: {err_msg}")
-            failed_groups.append(
-                {
+                return g_idx, "ok", res, None
+            except Exception as exc:
+                err_msg = str(getattr(exc, "detail", None) or exc)
+                print(f"[Multi-LR] Group {g_idx + 1} failed independently: {err_msg}")
+                return g_idx, "fail", None, {
                     "group_index": g_idx,
                     "lr_number": lr_hint,
                     "pages": human_pages,
                     "error": err_msg,
                 }
-            )
+
+    results = await asyncio.gather(*[_run_group(i, g) for i, g in enumerate(lr_groups)])
+    results.sort(key=lambda item: item[0])
+
+    docs_out: list[dict[str, Any]] = []
+    single_doc_obj: Any = None
+    failed_groups: list[dict[str, Any]] = []
+
+    for _, status, res, fail_info in results:
+        if status == "fail" and fail_info is not None:
+            failed_groups.append(fail_info)
+            continue
+        if res is None:
+            continue
+        doc_dict = res.model_dump() if hasattr(res, "model_dump") else dict(res)
+        doc_dict["multi_lr_batch_id"] = batch_id
+        doc_dict["source_filename"] = original_filename
+        doc_dict["source_total_pages"] = pdf_page_count
+        doc_dict["source_file_url"] = source_file_url
+        doc_dict["source_saved_filename"] = source_saved_filename
+        doc_dict["group_index"] = len(docs_out)
+        doc_dict["group_count"] = len(lr_groups)
+        docs_out.append(doc_dict)
+        if single_doc_obj is None:
+            single_doc_obj = res
 
     if docs_out:
         total_ok = len(docs_out)

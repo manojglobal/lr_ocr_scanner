@@ -17164,6 +17164,14 @@
 
           ewaybill_manual_fields: Array.isArray(item.ewaybill_manual_fields) ? [...item.ewaybill_manual_fields] : [],
 
+          multi_lr_batch_id: item.multi_lr_batch_id || null,
+          source_filename: item.source_filename || null,
+          source_total_pages: item.source_total_pages || null,
+          source_file_url: item.source_file_url || null,
+          source_saved_filename: item.source_saved_filename || null,
+          group_index: item.group_index != null ? item.group_index : null,
+          group_count: item.group_count || null,
+
           createdAt: item.createdAt || new Date().toISOString(),
 
           isPdf: (item.filename && item.filename.toLowerCase().endsWith('.pdf')) ||
