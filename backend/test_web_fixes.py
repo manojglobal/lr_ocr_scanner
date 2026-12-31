@@ -570,8 +570,8 @@ class TestWebVersionFixes(unittest.TestCase):
                         client_source="web",
                     )
                 )
-        self.assertEqual(ctx.exception.status_code, 500)
-        self.assertIn("Unterminated string starting at: line 6 column 23", ctx.exception.detail)
+        self.assertEqual(ctx.exception.status_code, 502)
+        self.assertIn("invalid or incomplete JSON response", ctx.exception.detail)
         logs = log_buf.getvalue()
         self.assertIn("[Gemini Diag] json_parse_error", logs)
         self.assertIn("finish_reason=MAX_TOKENS(2)", logs)

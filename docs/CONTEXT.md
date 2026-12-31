@@ -310,26 +310,31 @@ ocr_to_excel/
 1. **Over-broad `GLOBAL*` Prefix Rule**: `startswith("GLOBAL")` / `startsWith('GLOBAL')` folds any unrelated future customer starting with `"GLOBAL"` (e.g., `"Global Logistics"`, `"Global Pharma"`) into **`GLOBAL MARKETING`**.
 2. **Unmapped Customer Fallback to All Departments**: In `auto_detect_department` (Backend), `autoDetectDepartment` (Android), `autoDetectDepartmentWeb` (Web), and corresponding validators (`validate_department_exact`, `isDepartmentValid`, `isDepartmentValidForCustomerWeb`), a non-empty customer absent from `ManiFest.xlsx` falls back to **all** customers' departments.
 3. **Web `onCustomerSelectedWeb()` Fallback**: `const custVal = (custInput?.value.trim()) || (editCustInput?.value.trim())` falls back to `edit_customer` when `custom_customer` is explicitly cleared on Screen 4b.
-
----
-
-## 12. Recent Changes (December 30, 2026 — `feat/main/frontend-versioning-packing-box`)
-
-* **Automatic Web Frontend Versioning & Cache Busting (`backend/main.py`, `backend/static/index.html`)**:
-  * Added `_get_file_short_hash()`, `_get_web_version_info()` (12-char SHA-256 cached by `(mtime_ns, size)` across `index.html` and `.js`/`.css` assets under `backend/static/`), and `_inject_web_versioning()`. Zero manual version bumping is required — modifying any frontend file automatically updates both the asset hash and `app_version`.
-  * `GET /` and `GET /web` now rewrite local `/static/*` URLs (e.g., `/static/multi_lr.js?v=<hash>`), inject `<meta name="app-version">` and `window.__APP_VERSION__`, and serve with `Cache-Control: no-cache`, `ETag` (`304 Not Modified` when unchanged), and `X-App-Version`.
-  * Replaced the plain `StaticFiles` mount for `/static` with `GET /static/{file_path:path}` enforcing `realpath` traversal protection, `ETag` / `304 Not Modified`, `X-App-Version`, and `Cache-Control: no-cache` so browsers always revalidate with the server and reuse the cached file when unchanged.
-  * Added HTML `<meta http-equiv="Cache-Control" content="no-cache" />` in `backend/static/index.html`.
-  * Added `GET /api/version` (`no-store`) and `"app_version"` in `GET /api/health`.
-  * Added a subtle bottom-right version badge (`#appVersionBadge`) and a non-destructive top-center update banner (`#appUpdateBanner`) in `backend/static/index.html` that polls `GET /api/version` on tab visibility and every 5 minutes, offering **Reload** / **Later** without force-reloading mid-edit.
-* **Permanent `"Box"` in `Packing` Column (`backend/main.py`, `backend/static/index.html`)**:
-  * Added `PERMANENT_PACKING_VALUE = "Box"` in `backend/main.py` and forced `packing` / `Packing` (Column `R`, index `17`) to `"Box"` in `canonicalize_extracted_data()` and `map_to_gr_row()` (overriding OCR/saved values such as `"CTR"`, `"Cartons"`, `"BAG"`, or blank while leaving numeric `PCS` / Column `AK` untouched).
-  * Updated `#edit_packing` (`value="Box" readonly`), `getBnfFieldValue('Packing')`, `populateEditForm()`, and `syncEditFormToActiveItem()` in `backend/static/index.html` to always show and store `"Box"`.
-  * Android (`lib/`), `deploy`, and other documentation files were intentionally left unchanged.
-* **Tests Added**: `backend/test_versioning_and_packing.py` covering HTML rewriting, `/api/version` & `/api/health`, `/static/*` cache/ETag/traversal behavior, automatic hash updates on file changes, permanent `"Box"` mapping and `.xlsx` export, and Web inline script syntax validation.
 4. **Web `_postCloudBatchSyncWeb()` Retry Gap**: `_hasPendingCloudBatchSync = false` is cleared *before* `fetch` resolves; on network failure, `5xx`, or `401`, the flag remains `false` so `pagehide`/`beforeunload` will not retry, and raw `fetch` (used for `keepalive`) bypasses `authFetch` auth handling.
 5. **Delete vs. Merge Identifier Mismatch**: `delete_user_lr_record()` matches `id`, `saved_filename`, `filename`, `file_name`, `file_id`, `upload_id`, **and** `data.grno` / `LR No *` / `BNF LR No`, whereas `_doc_matches_any_key()` in `save_user_active_batch()` checks only the 6 top-level fields. An LR deleted solely by LR number can be re-merged by a stale push.
 6. **Silent Fail-Closed Exceptions**: `_get_verified_cloud_data_for_actor()` catches `Exception` and returns `None` (`403`) without logging, making rare reconciliation failures harder to diagnose.
 7. **On-Disk Post-Logout Verified Cache**: Web (`bnf_verified_batch_backup_<id>`) and Android (`bnf_active_batch_<userKey>`) retain verified LR data on disk after logout (isolated by user key so other accounts cannot view it in the UI, but still stored locally on shared devices).
 8. **Web `Clear All` Offline Race**: `Clear All` calls `saveUserBatches({ skipCloudSync: true })` (clearing local backup immediately); if the separate `/api/user-cloud-storage/clear-all` call fails offline, cloud items reappear on the next refresh.
+
+---
+
+## 12. Recent Changes (December 30–31, 2026 — `feat/main/frontend-versioning-packing-box`)
+
+* **Automatic Web Frontend Versioning, `no-cache` Revalidation & Auto-Update (`backend/main.py`, `backend/static/index.html`)**:
+  * Added `_get_file_short_hash()`, `_get_web_version_info()` (12-char SHA-256 cached by `(mtime_ns, size)` across `index.html` and `.js`/`.css` assets under `backend/static/`), and `_inject_web_versioning()`. Zero manual version bumping is required — modifying any frontend file automatically updates both the asset hash and `app_version`.
+  * `GET /`, `GET /web`, and `GET /static/index.html` rewrite local `/static/*` URLs (e.g., `/static/multi_lr.js?v=<hash>`), inject `<meta name="app-version">` and `window.__APP_VERSION__`, and serve with `Cache-Control: no-cache`, `ETag` (`304 Not Modified` when unchanged), and `X-App-Version`.
+  * Replaced the plain `StaticFiles` mount for `/static` with `GET /static/{file_path:path}` enforcing `realpath` traversal protection, `ETag` / `304 Not Modified`, `X-App-Version`, and `Cache-Control: no-cache` so browsers always revalidate with the server and reuse the cached file when unchanged.
+  * Added `add_app_version_header` HTTP middleware attaching `X-App-Version` (and exposing it in `Access-Control-Expose-Headers`) on every backend response so open tabs detect deploys passively on any API call.
+  * Added HTML `<meta http-equiv="Cache-Control" content="no-cache" />` in `backend/static/index.html`, `GET /api/version` (`no-store`), and `"app_version"` in `GET /api/health`.
+  * Added a subtle bottom-right version badge (`#appVersionBadge`) and a top-center update banner (`#appUpdateBanner`). Client checks run via wrapped `window.fetch` (`X-App-Version` header inspection), on initial load, `pageshow` (`event.persisted` / bfcache), `visibilitychange`, `focus`, and every 60 seconds (5s throttle). When a newer version is detected, it **auto-reloads once** (`sessionStorage` guard `bnf_reloaded_for_version`) when idle and not on `screen3_ocr`/`screen4_edit`/`screen4b_customization`; otherwise it displays the **Reload / Later** banner so unsaved edits are preserved.
+  * Deployed to `192.168.1.7` (commit `67a79db`, live version `9fa167e22ec5`, FastAPI `:9015` behind `nginx/1.24.0`).
+* **Permanent `"Box"` in `Packing` Column (`backend/main.py`, `backend/static/index.html`)**:
+  * Added `PERMANENT_PACKING_VALUE = "Box"` in `backend/main.py` and forced `packing` / `Packing` (Column `R`, index `17`) to `"Box"` in `canonicalize_extracted_data()` and `map_to_gr_row()` (overriding OCR/saved values such as `"CTR"`, `"Cartons"`, `"BAG"`, or blank while leaving numeric `PCS` / Column `AK` untouched).
+  * Updated `#edit_packing` (`value="Box" readonly`), `getBnfFieldValue('Packing')`, `populateEditForm()`, and `syncEditFormToActiveItem()` in `backend/static/index.html` to always show and store `"Box"`.
+  * Android (`lib/`) and `deploy` were intentionally left unchanged.
+* **Backend Test Suite Maintenance & Verification (`16/16` Passing)**:
+  * Added `backend/test_versioning_and_packing.py` (6/6 passing) covering HTML rewriting, `/static/index.html`, `/api/version` & `/api/health`, `X-App-Version` middleware & CORS exposure, `/static/*` `no-cache`/`ETag`/`304`/traversal behavior, automatic hash updates, permanent `"Box"` mapping & `.xlsx` export, and Web inline script checks.
+  * Updated 4 outdated backend test files to match current backend contracts: `backend/test_15_page_validation.py` (authenticated `test_session` header), `backend/test_five_changes_backend.py` (`origin_city` params for `auto_detect_department`), `backend/test_plan_implementation.py` (58-column headers, `dd-mm-yyyy` dates, blank `PMark`, `"Box"` `Packing`, mandatory `Freight`), and `backend/test_web_fixes.py` (HTTP `502` and friendly invalid-JSON detail).
+  * Executed `venv/bin/python run_tests.py --python-only`: **PASS (`16/16` files passed)**.
+  * Note: Flutter tests were also executed via `/home/deepak/develop-flutter/flutter/bin/flutter test` (`229 passed, 34 failed`, pre-existing — no Android files were modified on this branch).
 

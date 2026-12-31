@@ -81,17 +81,17 @@ class TestFiveChangesBackend(unittest.TestCase):
         # Unique match preserving exact original string including trailing space
         matched = auto_detect_department(
             customer="HIMALAYA WELLNESS COMPANY",
-            destination="ZIRAKPUR",
+            origin_city="ZIRAKPUR",
             dept_raw="",
             consignee=""
         )
         self.assertEqual(matched, "HIMALAYA-ZIRAKPUR ", "Must match unique department and preserve trailing space")
 
-        # Match via raw department clue
+        # Match via origin city clue
         matched_sili = auto_detect_department(
             customer="HIMALAYA WELLNESS COMPANY",
-            destination="",
-            dept_raw="SILIGURI",
+            origin_city="SILIGURI",
+            dept_raw="",
             consignee=""
         )
         self.assertEqual(matched_sili, "HIMALAYA-SILIGURI")
