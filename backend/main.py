@@ -363,7 +363,7 @@ A. UNICHARM (COMPANY NAME)
 - "invoiceno": Commercial invoice number from Tax Invoice (e.g., 10906I26-001898, 10906F26-001407, 3324726-000484).
 - "invoiedt": Commercial invoice date from Tax Invoice (DD/MM/YYYY).
 - "valgoods": Total declared invoice value of goods from Tax Invoice (numeric without commas, e.g. 2112307.00, 2817236.00).
-- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from E-Way Bill page(s) or handwritten/printed on the bilty / LR or its INVOICE DETAILS table (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 362343603918).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from dedicated GST E-Way Bill page(s) showing "e-Way Bill System" / "e-Way Bill" header when attached (ignoring LR/bilty/invoice pages); ONLY if NO E-Way Bill page is attached, read from the bilty / LR or its INVOICE DETAILS table (single or comma-separated per the Type 1/2/3/4 rules, e.g., 362343603918).
 - "Valid Upto": E-Way Bill validity expiry date from the attached GST E-Way Bill (strictly DD/MM/YYYY, e.g., 28/09/2026); else "" if no E-Way Bill or validity date is clearly printed (never default, fabricate, or copy grdt / Driver DL validity).
 - "Transit Days": Calculated integer difference between grdt and Valid Upto.
 - "Vehicle No *": Indian motor vehicle registration plate from bilty 'Tempo/Truck No.', mParivahan RC status, or truck photo (e.g., HR55AX5490, RJ18GB7132, NL01AFS826).
@@ -421,7 +421,7 @@ B. PATANJALI (COMPANY NAME)
 - "invoiceno": Commercial invoice number from INVOICE DETAILS table (e.g., 8501817437, 8501817324, 8604510455).
 - "invoiedt": Commercial invoice date (strictly DD/MM/YYYY).
 - "valgoods": Declared invoice value of goods printed under 'Declared Value' without commas (e.g., 476204, 519158).
-- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) printed or handwritten on the bilty / INVOICE DETAILS table under 'Eway Bill No' / 'E-Way Bill No.' or from attached E-Way Bill page(s) (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 612053161654, 811752253963).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from dedicated GST E-Way Bill page(s) showing "e-Way Bill System" / "e-Way Bill" header when attached (ignoring LR/bilty/invoice pages); ONLY if NO E-Way Bill page is attached, read printed/handwritten EWB from the bilty / INVOICE DETAILS table under 'Eway Bill No' / 'E-Way Bill No.' (single or comma-separated per the Type 1/2/3/4 rules, e.g., 612053161654, 811752253963).
 - "Vehicle No *": Indian motor vehicle registration plate printed in 'Vehicle Number' box or attached RC Form 23A (e.g., RJ32GC5386, UP21FT4643, BR03K4305).
 - "Vehicle Type *": Vehicle body type: "Market".
 - "Loading Start date *": Booking date (matches grdt).
@@ -480,7 +480,7 @@ C. HIMALAYA (COMPANY NAME)
 - "invoiceno": Commercial shipper invoice number (e.g., 5526701832, 5526701889, MPR 2627/BOS01035).
 - "invoiedt": Commercial invoice date (DD/MM/YYYY).
 - "valgoods": Declared invoice value of goods in INR (numeric without commas, e.g., 11488522.00, 7646623.00).
-- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from bilty, INVOICE DETAILS table, or attached E-Way Bill (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 102566549518).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from dedicated GST E-Way Bill page(s) showing "e-Way Bill System" / "e-Way Bill" header when attached (ignoring LR/bilty/invoice pages); ONLY if NO E-Way Bill page is attached, read from the bilty / INVOICE DETAILS table (single or comma-separated per the Type 1/2/3/4 rules, e.g., 102566549518).
 - "Valid Upto": E-Way Bill validity date from E-Way Bill header (DD/MM/YYYY); else "" if missing/absent (never fabricate or copy LR Date / Driver DL validity).
 - "Transit Days": Calculated integer difference between grdt and Valid Upto.
 - "Vehicle No *": Indian motor vehicle registration plate (e.g., GJ05BZ0237, RJ14GT3819, MP09HH0830).
@@ -537,7 +537,7 @@ D. GOLD PLUS (COMPANY NAME)
 - "invoiceno": Commercial invoice number from bilty or Tax Invoice (e.g., 26271010344 or 262710344).
 - "invoiedt": Commercial invoice date from Tax Invoice (DD/MM/YYYY, e.g., 01/10/2026).
 - "valgoods": Declared invoice value / Total invoice amount without commas (e.g., 1285094.81).
-- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from bilty, INVOICE DETAILS table, or E-Way Bill page (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 132567309121).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from dedicated GST E-Way Bill page(s) showing "e-Way Bill System" / "e-Way Bill" header when attached (ignoring LR/bilty/invoice pages); ONLY if NO E-Way Bill page is attached, read from the bilty / INVOICE DETAILS table (single or comma-separated per the Type 1/2/3/4 rules, e.g., 132567309121).
 - "Valid Upto": E-Way Bill validity expiry date from E-Way Bill header (DD/MM/YYYY, e.g., 04/10/2026); else "" if absent (never fabricate or copy LR Date / Driver DL validity).
 - "Transit Days": Calculated integer difference between booking date (01/10/2026) and E-Way validity (04/10/2026) = 3.
 - "Vehicle No *": Indian motor vehicle registration plate from bilty, Gate Pass, or Weighment Slip (e.g., KA25AB2955, KA22D0257, KA23A5937).
@@ -597,7 +597,7 @@ When outputting `key_value_pairs`, every extracted field MUST use the standardiz
 - "invoiceno": Commercial invoice number.
 - "invoiedt": Commercial invoice date (DD/MM/YYYY).
 - "valgoods": Declared invoice goods value (numeric without commas).
-- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from bilty / LR (handwritten, printed, or INVOICE DETAILS table) or attached E-Way Bill page(s) (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from dedicated GST E-Way Bill page(s) showing "e-Way Bill System" / "e-Way Bill" header when attached (ignoring LR/bilty/invoice pages); ONLY if NO E-Way Bill page is attached, read from the bilty / LR (handwritten, printed, or INVOICE DETAILS table) (single or comma-separated per the Type 1/2/3/4 rules).
 - "Valid Upto": E-Way Bill validity expiry date from the E-Way Bill document (DD/MM/YYYY); else "" if absent (never fabricate or copy grdt / Driver DL validity).
 - "Transit Days": Days difference between booking date and E-Way validity.
 - "grtype": Payment terms ('TBB', 'TO PAY', 'PAID').
@@ -652,7 +652,7 @@ Inspect ALL pages thoroughly and map the data strictly into the 49 target column
 - "invoiceno": Commercial shipper invoice number (e.g., 5526701832, 5526701889, MPR 2627/BOS01035).
 - "invoiedt": Commercial invoice date (DD/MM/YYYY).
 - "valgoods": Declared invoice value of goods in INR (numeric without commas, e.g., 11488522.00, 7646623.00).
-- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from bilty, INVOICE DETAILS table, or attached E-Way Bill (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 102566549518).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from dedicated GST E-Way Bill page(s) showing "e-Way Bill System" / "e-Way Bill" header when attached (ignoring LR/bilty/invoice pages); ONLY if NO E-Way Bill page is attached, read from the bilty / INVOICE DETAILS table (single or comma-separated per the Type 1/2/3/4 rules, e.g., 102566549518).
 - "Valid Upto": E-Way Bill validity date from E-Way Bill header (DD/MM/YYYY); else "" if missing/absent (never fabricate or copy LR Date / Driver DL validity).
 - "Transit Days": Calculated integer difference between grdt and Valid Upto.
 - "Vehicle No *": Indian motor vehicle registration plate (e.g., GJ05BZ0237, RJ14GT3819, MP09HH0830).
@@ -721,7 +721,7 @@ Inspect ALL pages thoroughly and map the data strictly into the 49 target column
 - "invoiceno": Commercial invoice number from bilty or Tax Invoice (e.g., 26271010344 or 262710344).
 - "invoiedt": Commercial invoice date from Tax Invoice (DD/MM/YYYY, e.g., 01/10/2026).
 - "valgoods": Declared invoice value / Total invoice amount without commas (e.g., 1285094.81).
-- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from bilty, INVOICE DETAILS table, or E-Way Bill page (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 132567309121).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from dedicated GST E-Way Bill page(s) showing "e-Way Bill System" / "e-Way Bill" header when attached (ignoring LR/bilty/invoice pages); ONLY if NO E-Way Bill page is attached, read from the bilty / INVOICE DETAILS table (single or comma-separated per the Type 1/2/3/4 rules, e.g., 132567309121).
 - "Valid Upto": E-Way Bill validity expiry date from E-Way Bill header (DD/MM/YYYY, e.g., 04/10/2026); else "" if absent (never fabricate or copy LR Date / Driver DL validity).
 - "Transit Days": Calculated integer difference between booking date (01/10/2026) and E-Way validity (04/10/2026) = 3.
 - "Vehicle No *": Indian motor vehicle registration plate from bilty, Gate Pass, or Weighment Slip (e.g., KA25AB2955, KA22D0257, KA23A5937).
@@ -782,7 +782,7 @@ Inspect ALL pages thoroughly and map the data strictly into the 49 target column
 - "invoiceno": Commercial invoice number from INVOICE DETAILS table (e.g., 8501817437, 8501817324, 8604510455).
 - "invoiedt": Commercial invoice date (strictly DD/MM/YYYY).
 - "valgoods": Declared invoice value of goods printed under 'Declared Value' without commas (e.g., 476204, 519158).
-- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) printed or handwritten on the bilty / INVOICE DETAILS table under 'Eway Bill No' / 'E-Way Bill No.' or from attached E-Way Bill page(s) (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 612053161654, 811752253963).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from dedicated GST E-Way Bill page(s) showing "e-Way Bill System" / "e-Way Bill" header when attached (ignoring LR/bilty/invoice pages); ONLY if NO E-Way Bill page is attached, read printed/handwritten EWB from the bilty / INVOICE DETAILS table under 'Eway Bill No' / 'E-Way Bill No.' (single or comma-separated per the Type 1/2/3/4 rules, e.g., 612053161654, 811752253963).
 - "Vehicle No *": Indian motor vehicle registration plate printed in 'Vehicle Number' box or attached RC Form 23A (e.g., RJ32GC5386, UP21FT4643, BR03K4305).
 - "Vehicle Type *": Vehicle body type: "Market".
 - "Loading Start date *": Booking date (matches grdt).
@@ -847,7 +847,7 @@ Inspect ALL pages thoroughly and map the data strictly into the 49 target column
 - "invoiceno": Commercial invoice number from Tax Invoice (e.g., 10906I26-001898, 10906F26-001407, 3324726-000484).
 - "invoiedt": Commercial invoice date from Tax Invoice (DD/MM/YYYY).
 - "valgoods": Total declared invoice value of goods from Tax Invoice (numeric without commas, e.g. 2112307.00, 2817236.00).
-- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from E-Way Bill page(s) or handwritten/printed on the bilty / LR or its INVOICE DETAILS table (single or comma-separated per the Type 1/2/3/4 E-Way Bill rules, e.g., 362343603918).
+- "ewaybillno": Individual 12-digit GST E-Way Bill number(s) from dedicated GST E-Way Bill page(s) showing "e-Way Bill System" / "e-Way Bill" header when attached (ignoring LR/bilty/invoice pages); ONLY if NO E-Way Bill page is attached, read from the bilty / LR or its INVOICE DETAILS table (single or comma-separated per the Type 1/2/3/4 rules, e.g., 362343603918).
 - "Valid Upto": E-Way Bill validity expiry date from the attached GST E-Way Bill (strictly DD/MM/YYYY, e.g., 28/09/2026); else "" if no E-Way Bill or validity date is clearly printed (never default, fabricate, or copy grdt / Driver DL validity).
 - "Transit Days": Calculated integer difference between grdt and Valid Upto.
 - "Vehicle No *": Indian motor vehicle registration plate from bilty 'Tempo/Truck No.', mParivahan RC status, or truck photo (e.g., HR55AX5490, RJ18GB7132, NL01AFS826).
@@ -1849,9 +1849,10 @@ Before extracting fields, inspect EVERY labeled page from Page 1 through the FIN
    - If two or more Consignment Note / Bilty pages carry DIFFERENT LR tracking numbers (multiple shipments uploaded together) -> set `has_multiple_different_lrs: true` and `rejection_reason: 'Multiple LR documents detected. Please upload documents belonging to only one LR at a time.'`.
    - If all pages belong to ONE LR (even with multiple invoices, E-Way bills, RC, or DL) -> set `has_multiple_different_lrs: false` and list that single LR number in `detected_lr_numbers`.
 4. DRIVER LICENCE SCANNING: Inspect ALL attached pages through the end of the dossier (including back/trailing pages behind invoices) for any Driving Licence (DL) card. If a DL is attached, extract "Driver Name *", "Liscense No *", and "Valid Up to *" (preferring 'Validity(TR)' expiry date formatted DD/MM/YYYY); if no DL is attached, leave them strictly "".
-5. MANDATORY E-WAY BILL IDENTIFICATION AND EXTRACTION:
-   Inspect EVERY page associated with the current LR — including the LR / Consignment Note / Bilty itself AND any attached E-Way Bill or continuation pages — and classify by structure:
-   - Type 1 — Normal E-Way Bill (heading "e-Way Bill" or "E-Way Bill"):
+5. MANDATORY E-WAY BILL IDENTIFICATION AND EXTRACTION (STRICT PRIORITY RULE):
+   **PRIORITY 1 — DEDICATED E-WAY BILL PAGE PRESENT:**
+   If ANY dedicated GST E-Way Bill page is attached (displaying **"e-Way Bill System"**, **"e-Way Bill"**, **"Form GST EWB-01"**, or **"Consolidated E-Way Bill"** at the top/header), extract `ewaybillno` (and E-Way Bill `Valid Upto`) **ONLY** from those dedicated E-Way Bill page(s). Do **NOT** read, merge, or override E-Way Bill numbers from LR / Consignment Note / Bilty pages, Tax Invoices, packing lists, or any other page when an E-Way Bill page is available.
+   - Type 1 — Normal E-Way Bill (heading "e-Way Bill System", "e-Way Bill", or "E-Way Bill"):
      * Locate the field labelled "E-Way Bill No:" and extract ONLY the individual 12-digit number printed beside that label (e.g., 102564021724).
      * Do NOT include the E-Way Bill date, and do NOT confuse IRN, Ack No., GSTIN, invoice number, or transporter ID with the E-Way Bill number.
      * If multiple normal E-Way Bill pages are attached for the same LR, extract EVERY individual 12-digit E-Way Bill number.
@@ -1860,28 +1861,62 @@ Before extracting fields, inspect EVERY labeled page from Page 1 through the FIN
      * 2. Locate Section 2 ("Item Details") and the column labelled "E-WayBill No. & Date" (or equivalent).
      * 3. Read EVERY row across this page and any continuation pages, extracting ONLY the individual 12-digit E-Way Bill number from each row (whether 2, 3, 5, 6, or more rows, e.g., 102564716297, 142564716299, 172564716298) without dates.
      * 4. Do NOT extract from Consolidated E-Way Bill No., S.No., E-WayBill By, Document No., Value, Transporter ID, or Vehicle Number.
-   - Type 3 — E-Way Bill Number Written or Printed on LR / Bilty (no separate E-Way Bill page required):
-     * Inspect the LR / Consignment Note / Bilty itself (including handwritten notes inside 'Description (Said to Contain)', body fields, margins, headers, or tables) for E-Way Bill numbers even when NO separate E-Way Bill page is attached.
-     * Locate fields labelled "E-Way Bill No.", "E-way Bill No.", "Eway Bill No.", "EWB No.", or equivalent.
-     * Extract all clearly readable individual 12-digit E-Way Bill numbers (single or multiple) written beside/under those labels, and remove duplicates if the same number also appears on an attached E-Way Bill page.
+   **PRIORITY 2 — NO DEDICATED E-WAY BILL PAGE ATTACHED (FALLBACK TO LR / BILTY ONLY):**
+   **ONLY** when NO dedicated E-Way Bill page (Type 1 or Type 2) is present in the attached pages, fall back to reading E-Way Bill number(s) from the LR / Consignment Note / Bilty itself (NEVER from Tax Invoices or other unrelated pages):
+   - Type 3 — E-Way Bill Number Written or Printed on LR / Bilty (only when no E-Way Bill page is attached):
+     * Inspect the LR / Consignment Note / Bilty itself (including handwritten notes inside 'Description (Said to Contain)', body fields, margins, headers, or tables) for labels "E-Way Bill No.", "E-way Bill No.", "Eway Bill No.", "EWB No.", or equivalent.
+     * Extract all clearly readable individual 12-digit E-Way Bill numbers (single or multiple) written beside/under those labels, and deduplicate.
      * Carefully inspect handwritten numbers, including numbers partially overlapped by rubber stamps.
-     * STRICT NO-GUESSING RULE: Output a 12-digit E-Way Bill number ONLY when all 12 digits are clearly legible. If a stamp or cutoff obscures any digit (leaving fewer than 12 readable digits or illegible digits), DO NOT guess or fabricate missing digits — omit the incomplete number (return "" if no complete 12-digit number is readable so the user can enter it manually).
-     * Never confuse seal codes (e.g. top margin numbers), LR/C-Note numbers, GSTINs, invoice numbers, or phone numbers with E-Way Bill numbers.
-   - Type 4 — E-Way Bill Number Inside LR Invoice Details Table (across any LR / Consignment Note / Bilty):
+     * STRICT NO-GUESSING RULE: Output a 12-digit E-Way Bill number ONLY when all 12 digits are clearly legible. If a stamp or cutoff obscures any digit, DO NOT guess or fabricate missing digits — omit the incomplete number (return "" if no complete 12-digit number is readable so the user can enter it manually).
+     * Never confuse seal codes, LR/C-Note numbers, GSTINs, invoice numbers, or phone numbers with E-Way Bill numbers.
+   - Type 4 — E-Way Bill Number Inside LR Invoice Details Table (only when no E-Way Bill page is attached):
      * Inspect the LR, Bilty, or Consignment Note for any invoice table (e.g. labelled "INVOICE DETAILS" or equivalent).
-     * Locate the column labelled "Eway Bill No", "E-Way Bill No.", "EWB No.", or equivalent.
-     * Read EVERY invoice row under this column dynamically (whether 1, 2, 3, or more rows) without requiring a separate E-Way Bill page.
-     * Extract all clearly readable individual 12-digit E-Way Bill numbers while preserving the row-level order and correspondence with each row's Invoice No. (`invoiceno`), Invoice Date (`invoiedt`), and Declared Value (`valgoods`, comma-separated per row in exact order when multiple rows exist).
-     * IGNORE the bottom total / summary row (do NOT re-add or duplicate the summary Declared Value, Packages, or Weight, and do NOT extract numbers from Sr.No., Dimensions, CFT, Weight, or unrelated columns).
-     * Do NOT guess or fabricate faint/unreadable digits, and remove duplicate E-Way Bill numbers across rows/pages while preserving their original order.
+     * Locate the column labelled "Eway Bill No", "E-Way Bill No.", "EWB No.", or equivalent, and read EVERY invoice row dynamically.
+     * Preserve row-level order with Invoice No. (`invoiceno`), Invoice Date (`invoiedt`), and Declared Value (`valgoods`), ignoring the bottom total / summary row.
+     * Do NOT guess or fabricate faint/unreadable digits, and remove duplicate E-Way Bill numbers preserving original order.
    - Common Output Format for "ewaybillno" in `key_value_pairs`:
      * Return the "ewaybillno" key ONCE only (no duplicate keys).
      * One valid 12-digit number -> string e.g. "102564021724".
-     * Multiple distinct 12-digit numbers -> comma-separated preserving table/page order and deduplicated, e.g. "102564716297, 142564716299, 172564716298" (never join numbers together without separators).
+     * Multiple distinct 12-digit numbers -> comma-separated preserving page/row order and deduplicated, e.g. "102564716297, 142564716299, 172564716298" (never join numbers together without separators).
      * When multiple E-Way Bills or Consolidated E-Way Bill rows are present, also output their corresponding invoice numbers ("invoiceno"), invoice dates ("invoiedt"), E-Way Bill validity dates ("Valid Upto"), and individual invoice values ("valgoods", e.g. "651591, 261274, 342849") as comma-separated lists in the EXACT same row order; never copy one row's partial value onto another row or guess missing numbers.
-     * Never guess missing/unreadable numbers and never fall back to the Consolidated E-Way Bill number; if no individual 12-digit number exists, return "".
+     * Never guess missing/unreadable numbers and never fall back to the Consolidated E-Way Bill number; if no valid individual 12-digit number exists, return "".
    - These instructions take priority over any single-number E-Way Bill instruction below.
 """
+
+
+def _is_ewaybill_page_text(text: str) -> bool:
+    """Returns True when a PDF page's embedded text identifies a dedicated GST E-Way Bill page."""
+    low = re.sub(r"\s+", " ", str(text or "")).strip().lower()
+    if not low:
+        return False
+    if "e-way bill system" in low or "eway bill system" in low:
+        return True
+    if "form gst ewb" in low or "consolidated e-way bill" in low or "consolidated eway bill" in low:
+        return True
+    # Standalone E-Way Bill header (exclude Tax Invoices / LR Consignment Notes that merely mention an EWB number)
+    has_ewb_label = bool(re.search(r"\be-?way\s*bill\s*no\b", low))
+    is_other_doc = ("consignment note" in low) or ("tax invoice" in low) or ("lorry receipt" in low)
+    return has_ewb_label and not is_other_doc
+
+
+def _extract_ewb_hints_from_page_texts(page_texts: list[str]) -> list[str]:
+    """Extracts 12-digit E-Way Bill hint numbers ONLY from dedicated E-Way Bill pages."""
+    hints: list[str] = []
+    for raw_txt in page_texts or []:
+        txt = str(raw_txt or "")
+        if not _is_ewaybill_page_text(txt):
+            continue
+        low = txt.lower()
+        search_txt = txt
+        if "consolidated e-way bill" in low or "consolidated eway bill" in low:
+            m_items = re.search(r"item\s*details", txt, re.IGNORECASE)
+            if not m_items:
+                continue
+            search_txt = txt[m_items.end():]
+        for m_ewb in re.findall(r"(?<!\d)\d{12}(?!\d)", search_txt):
+            if m_ewb not in hints:
+                hints.append(m_ewb)
+    return hints
 
 
 def _extract_lr_candidates_from_text(text: str) -> set[str]:
@@ -4232,15 +4267,12 @@ async def extract_handwriting(
                     lbl = gemini_page_labels[idx_p] if idx_p < len(gemini_page_labels) else f"Page {idx_p + 1}"
                     gemini_parts.append(f"--- {lbl} ---")
                 gemini_parts.append({"mime_type": "image/jpeg", "data": p_bytes})
-            # Provide embedded text-layer 12-digit E-Way Bill hints to avoid visual digit misreads (e.g. 8 vs 0).
-            text_layer_ewbs: list[str] = []
-            for p_txt in (prep.get("pdf_page_texts") or []):
-                for m_ewb in re.findall(r"(?<!\d)\d{12}(?!\d)", str(p_txt or "")):
-                    if m_ewb not in text_layer_ewbs:
-                        text_layer_ewbs.append(m_ewb)
+            # Provide embedded text-layer 12-digit E-Way Bill hints ONLY from actual E-Way Bill pages
+            # (pages showing "e-Way Bill System" / Form GST EWB / Consolidated E-Way Bill), never LR or Invoice pages.
+            text_layer_ewbs = _extract_ewb_hints_from_page_texts(prep.get("pdf_page_texts") or [])
             if text_layer_ewbs:
                 gemini_parts.append(
-                    "[Embedded PDF text 12-digit numbers hint (verify visually against E-Way Bill No label): "
+                    "[Embedded PDF E-Way Bill page 12-digit number hint (verify visually against E-Way Bill No label): "
                     + ", ".join(text_layer_ewbs[:15])
                     + "]"
                 )

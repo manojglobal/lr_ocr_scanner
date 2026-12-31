@@ -264,6 +264,8 @@ class _ExcelPreviewScreenState extends State<ExcelPreviewScreen> {
         final rawBr = (rec['Branch'] ?? rec['branchrefcode'] ?? '').trim();
         res = (rawBr.isNotEmpty && rawBr != cnt) ? rawBr : '';
       }
+    } else if (header == 'packing' || header == 'Packing') {
+      res = 'Box';
     } else if (header == 'custrefcode' || header == 'CustomerRefcode' || header == 'staxpaidby' || header == 'dlvtype' || header == 'DeliveryType' || header == 'pmark' || header == 'PMark') {
       res = '';
     } else if (header == 'Customer Name *' || header == 'Customer') {

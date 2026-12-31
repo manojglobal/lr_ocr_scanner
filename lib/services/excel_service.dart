@@ -573,7 +573,7 @@ class ExcelService {
                 }
                 return 'Surface-FTL';
               case 'Packing':
-                return normRecord['packing'] ?? normRecord['packaging'] ?? '';
+                return 'Box';
               case 'PMark':
                 return '';
               case 'Goods':

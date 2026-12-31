@@ -130,6 +130,79 @@ class TestOptimalMultiLrSplitting(unittest.TestCase):
         self.assertEqual(len(groups_dup), 1)
         self.assertEqual(groups_dup[0]["page_indices"], [0, 1, 2])
 
+        # Verify leading supporting pages (invoice / EWB before the first LR) stay attached to the first LR
+        fake_leading_single = _FakeModel([{
+            "pages": [
+                {"page": "1", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                {"page": "2", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34710"},
+                {"page": "3", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+            ]
+        }])
+        groups_lead_single = multi_lr_service.triage_pdf_lr_groups_gemini(
+            model=fake_leading_single,
+            thumbnail_bytes_list=[b"img"] * 3,
+            page_labels=[f"Page {i+1}" for i in range(3)],
+            page_texts=[""] * 3,
+            safety_settings={},
+            to_gemini_schema_fn=main._to_gemini_compatible_schema,
+            normalize_lr_fn=main._normalize_lr_candidate,
+            clean_grno_fn=main._clean_grno,
+        )
+        self.assertEqual(len(groups_lead_single), 1)
+        self.assertEqual(groups_lead_single[0]["page_indices"], [0, 1, 2])
+        self.assertEqual(groups_lead_single[0]["lr_number"], "34710")
+
+        # Leading invoice + LR 1 + EWB 1 + LR 2 + EWB 2 -> 2 groups, leading page stays with LR 1
+        fake_leading_two = _FakeModel([{
+            "pages": [
+                {"page": "1", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                {"page": "2", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34710"},
+                {"page": "3", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                {"page": "4", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34711"},
+                {"page": "5", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+            ]
+        }])
+        groups_lead_two = multi_lr_service.triage_pdf_lr_groups_gemini(
+            model=fake_leading_two,
+            thumbnail_bytes_list=[b"img"] * 5,
+            page_labels=[f"Page {i+1}" for i in range(5)],
+            page_texts=[""] * 5,
+            safety_settings={},
+            to_gemini_schema_fn=main._to_gemini_compatible_schema,
+            normalize_lr_fn=main._normalize_lr_candidate,
+            clean_grno_fn=main._clean_grno,
+        )
+        self.assertEqual(
+            groups_lead_two,
+            [
+                {"lr_number": "34710", "page_indices": [0, 1, 2]},
+                {"lr_number": "34711", "page_indices": [3, 4]},
+            ],
+        )
+
+        # E-Way Bill text hints must come ONLY from dedicated E-Way Bill pages ("e-Way Bill System")
+        hints_with_ewb = main._extract_ewb_hints_from_page_texts([
+            "CONSIGNMENT NOTE No 34710 E-Way Bill No: 999999999999",
+            "TAX INVOICE Inv 101 Ref 888888888888 E-Way Bill No: 777777777777",
+            "e-Way Bill System\nE-Way Bill No: 182655050363\nValid Upto: 31/12/2026",
+        ])
+        self.assertEqual(hints_with_ewb, ["182655050363"])
+
+        hints_no_ewb_page = main._extract_ewb_hints_from_page_texts([
+            "CONSIGNMENT NOTE No 34710 E-Way Bill No: 999999999999",
+            "TAX INVOICE Inv 101 Ref 888888888888 E-Way Bill No: 777777777777",
+        ])
+        self.assertEqual(hints_no_ewb_page, [])
+
+        hints_consolidated = main._extract_ewb_hints_from_page_texts([
+            "Consolidated E-Way Bill\nConsolidated E-Way Bill No.: 1290685346\nItem Details\n102564716297 142564716299",
+        ])
+        self.assertEqual(hints_consolidated, ["102564716297", "142564716299"])
+
+        # Prompt must enforce Priority 1 (E-Way Bill page first) and Priority 2 (LR fallback only if absent)
+        self.assertIn("PRIORITY 1 — DEDICATED E-WAY BILL PAGE PRESENT", main.MULTI_DOCUMENT_CONSIGNMENT_RULE)
+        self.assertIn("PRIORITY 2 — NO DEDICATED E-WAY BILL PAGE ATTACHED", main.MULTI_DOCUMENT_CONSIGNMENT_RULE)
+
     def test_03_triage_failure_returns_none_for_safe_fallback(self):
         fake_err = _FakeModel([RuntimeError("timeout")])
         res = multi_lr_service.triage_pdf_lr_groups_gemini(

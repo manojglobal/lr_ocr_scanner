@@ -243,6 +243,7 @@ def triage_pdf_lr_groups_gemini(
             "and even if the LR number is handwritten, faint, or unreadable). "
             "False for continuation/supporting pages or duplicate copies of the SAME LR number.\n"
             "- lr_number: exact LR / Bilty / GR / Consignment Note number shown on the page, or '' if absent/unreadable.\n"
+            "Supporting pages (Tax Invoices, E-Way Bills) may appear BEFORE or AFTER their LR copy. "
             "Pages may be rotated 90 or 180 degrees. Read carefully."
         )
     ]
@@ -297,6 +298,7 @@ def triage_pdf_lr_groups_gemini(
     groups_list: list[dict[str, Any]] = []
     by_norm_lr: dict[str, dict[str, Any]] = {}
     current_grp: dict[str, Any] | None = None
+    leading_pages: list[int] = []
 
     for p_idx in range(n_pages):
         info = page_info.get(p_idx) or {}
@@ -308,12 +310,17 @@ def triage_pdf_lr_groups_gemini(
 
         if is_cn and has_valid_lr and norm_lr in by_norm_lr:
             target = by_norm_lr[norm_lr]
+            if leading_pages:
+                target["page_indices"].extend(leading_pages)
+                leading_pages.clear()
             target["page_indices"].append(p_idx)
             current_grp = target
             continue
 
         if is_cn and (is_new_start or current_grp is None or (has_valid_lr and by_norm_lr and norm_lr not in by_norm_lr)):
-            new_grp: dict[str, Any] = {"lr_number": raw_lr, "page_indices": [p_idx]}
+            init_pages = [*leading_pages, p_idx] if leading_pages else [p_idx]
+            leading_pages.clear()
+            new_grp: dict[str, Any] = {"lr_number": raw_lr, "page_indices": init_pages}
             groups_list.append(new_grp)
             if has_valid_lr:
                 by_norm_lr[norm_lr] = new_grp
@@ -321,15 +328,19 @@ def triage_pdf_lr_groups_gemini(
             continue
 
         if current_grp is None:
-            current_grp = {"lr_number": raw_lr if has_valid_lr else "", "page_indices": [p_idx]}
-            groups_list.append(current_grp)
-            if has_valid_lr:
-                by_norm_lr[norm_lr] = current_grp
+            # Hold leading non-LR pages (cover / invoice / E-Way Bill before the first LR)
+            # so they attach to the first real LR instead of forming a bogus split group.
+            leading_pages.append(p_idx)
         else:
             current_grp["page_indices"].append(p_idx)
             if not current_grp["lr_number"] and is_cn and has_valid_lr:
                 current_grp["lr_number"] = raw_lr
                 by_norm_lr[norm_lr] = current_grp
+
+    # If no consignment note was detected on any page, keep all pages in one group
+    # so the caller falls back cleanly to normal single-LR handling/rejection.
+    if not groups_list and leading_pages:
+        groups_list.append({"lr_number": "", "page_indices": leading_pages})
 
     # Deduplicate and sort pages within each group and groups by first page
     for grp in groups_list:

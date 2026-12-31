@@ -834,6 +834,9 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
     final allKeys = {..._basicKeys, ..._partyKeys, ..._cargoKeys, ..._otherKeys};
     for (final key in allKeys) {
       String val = _currentItem.resolveField(key);
+      if (key == 'packing') {
+        val = 'Box';
+      }
       if (key == 'oamount') {
         if (val.isEmpty || val == '0') val = '0.00';
       }
@@ -1226,6 +1229,9 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
         updated['ewaybilldt'] = textVal;
         updated['EwayBillDate'] = textVal;
         updated['ewaybilldate'] = textVal;
+      } else if (entry.key == 'packing') {
+        updated['packing'] = 'Box';
+        updated['Packing'] = 'Box';
       } else if (entry.key == 'pmark') {
         updated['pmark'] = textVal;
         updated['Private Mark'] = textVal;
@@ -2080,7 +2086,9 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
                           ? const Icon(Icons.search, size: 18, color: Colors.blueGrey)
                           : null))),
           filled: true,
-          fillColor: isRed ? const Color(0xFFFEF2F2) : const Color(0xFFF8FAFC),
+          fillColor: key == 'packing'
+              ? const Color(0xFFF1F5F9)
+              : (isRed ? const Color(0xFFFEF2F2) : const Color(0xFFF8FAFC)),
           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
@@ -2141,6 +2149,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
                   key: Key('field_$key'),
                   controller: ctrl,
                   focusNode: _fieldFocusNodes[key],
+                  readOnly: key == 'packing',
                   keyboardType: key == 'Transit Days'
                       ? TextInputType.number
                       : TextInputType.text,
@@ -2839,7 +2848,7 @@ class _EditBiltyScreenState extends State<EditBiltyScreen> with SingleTickerProv
       case 'bookedpckgs':
         return 'Number of packages (e.g. 10)';
       case 'packing':
-        return 'Packing type (e.g. Cartons, Bags)';
+        return 'Box';
       case 'bookedaweight':
         return 'Actual weight in KG (e.g. 150.00)';
       case 'bookedcweight':

@@ -1695,9 +1695,11 @@ bool _duplicateNoticePending = false;
       }
     }
 
-    // 4. Freight mandatory manual entry, PMark blank on initial load, blank 3 BNF fields
+    // 4. Freight mandatory manual entry, PMark blank on initial load, Packing permanently Box, blank 3 BNF fields
     data['freight  *'] = '';
     data['freight'] = '';
+    data['packing'] = 'Box';
+    data['Packing'] = 'Box';
     data['pmark'] = '';
     data['Private Mark'] = '';
     data['custrefcode'] = '';
