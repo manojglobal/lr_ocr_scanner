@@ -126,7 +126,7 @@ class _MockGeminiService extends GeminiBackendService {
   }
 
   @override
-  Future<List<int>?> downloadExportedFile(String downloadUrl) async {
+  Future<List<int>?> downloadExportedFile(String downloadUrl, {String? sessionToken}) async {
     return [0x50, 0x4B, 0x03, 0x04];
   }
 }
@@ -411,7 +411,7 @@ BatchItem _makeVerifiedItem({
     imagePath: '/docs/$id.pdf',
     fileName: '$lrNo.pdf',
     status: BatchItemStatus.completed,
-    createdAt: DateTime(2026, 11, 24, 10),
+    createdAt: DateTime.now().subtract(const Duration(days: 1)),
     editedAt: editedAt,
     exportedAt: exportedAt,
     record: rec,
@@ -1071,7 +1071,7 @@ void main() {
           imagePath: '/a.pdf',
           fileName: 'UserA.pdf',
           status: BatchItemStatus.completed,
-          createdAt: DateTime(2026, 11, 24),
+          createdAt: DateTime.now().subtract(const Duration(days: 1)),
           record: {'grno (*)': 'LR-A1'},
         ).toLocalJson(),
       ]);

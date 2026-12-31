@@ -120,8 +120,11 @@ HTML_PAGE = """
                 const data = await res.json();
 
                 if (data.success) {
+                    const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+                    const rawUrl = String(data.download_url || '');
+                    const safeUrl = /^(\\/|https?:\\/\\/)/i.test(rawUrl) ? esc(rawUrl) : '#';
                     status.className = 'status status-success';
-                    status.innerHTML = '✅ <b>Success!</b> Saved on laptop:<br><code>' + data.excel_file + '</code><br><br><a href="' + data.download_url + '" class="btn btn-primary" style="margin-top:8px;">📥 Download Excel to Phone</a>';
+                    status.innerHTML = '✅ <b>Success!</b> Saved on laptop:<br><code>' + esc(data.excel_file) + '</code><br><br><a href="' + safeUrl + '" class="btn btn-primary" style="margin-top:8px;">📥 Download Excel to Phone</a>';
                     status.style.display = 'block';
                 } else {
                     alert('Error processing image: ' + (data.error || 'Unknown error'));

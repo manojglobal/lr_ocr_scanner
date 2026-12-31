@@ -2371,7 +2371,8 @@ bool _duplicateNoticePending = false;
                 notifyListeners();
                 continue;
               } else {
-                debugPrint('Server validation failed: . Discarding item.');
+                final serverMsg = serverResult.message?.trim() ?? '';
+                debugPrint('Server validation failed (${serverResult.errorCode}): $serverMsg. Discarding item.');
                 final rejectedId = item.id;
                 final rejectedFn = item.fileName;
                 final rejectedPath = item.imagePath;
@@ -2383,12 +2384,24 @@ bool _duplicateNoticePending = false;
                   imagePath: rejectedPath,
                   savedFilename: rejectedSaved,
                 );
-                triggerConnectionErrorNotice('Unable to reach the validation server. Please check your network connection and try again.');
+                if (serverResult.errorCode == 'UNAUTHORIZED') {
+                  triggerDuplicateNotice(
+                    serverMsg.isNotEmpty ? serverMsg : 'Session expired. Please log in again.',
+                    'Session Expired',
+                  );
+                } else if (serverMsg.isNotEmpty) {
+                  triggerDuplicateNotice(
+                    serverMsg,
+                    serverResult.errorCode == 'PAYLOAD_TOO_LARGE' ? 'File Too Large' : 'Server Error',
+                  );
+                } else {
+                  triggerConnectionErrorNotice('Unable to reach the validation server. Please check your network connection and try again.');
+                }
                 notifyListeners();
                 continue;
               }
             } catch (serverErr) {
-              debugPrint('Server OCR unavailable (). Discarding item.');
+              debugPrint('Server OCR unavailable ($serverErr). Discarding item.');
               final rejectedId = item.id;
               final rejectedFn = item.fileName;
               final rejectedPath = item.imagePath;

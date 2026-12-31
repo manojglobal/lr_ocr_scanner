@@ -238,6 +238,97 @@ class TestOptimalMultiLrSplitting(unittest.TestCase):
             "string",
         )
 
+        # Missing page(s) (len(page_info) < n_pages) must return None so fallback runs
+        fake_missing = _FakeModel([{
+            "pages": [
+                {"page": "1", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34710"},
+                {"page": "2", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+            ]
+        }])
+        self.assertIsNone(
+            multi_lr_service.triage_pdf_lr_groups_gemini(
+                model=fake_missing,
+                thumbnail_bytes_list=[b"img"] * 4,
+                page_labels=[f"Page {i+1}" for i in range(4)],
+                page_texts=[""] * 4,
+                safety_settings={},
+                to_gemini_schema_fn=main._to_gemini_compatible_schema,
+                normalize_lr_fn=main._normalize_lr_candidate,
+                clean_grno_fn=main._clean_grno,
+            )
+        )
+
+        # Extra/duplicate page count (e.g. 3/2) must return None
+        fake_extra = _FakeModel([{
+            "pages": [
+                {"page": "1", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34710"},
+                {"page": "2", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                {"page": "2", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+            ]
+        }])
+        self.assertIsNone(
+            multi_lr_service.triage_pdf_lr_groups_gemini(
+                model=fake_extra,
+                thumbnail_bytes_list=[b"img"] * 2,
+                page_labels=["Page 1", "Page 2"],
+                page_texts=["", ""],
+                safety_settings={},
+                to_gemini_schema_fn=main._to_gemini_compatible_schema,
+                normalize_lr_fn=main._normalize_lr_candidate,
+                clean_grno_fn=main._clean_grno,
+            )
+        )
+
+        # Duplicate page number with same total length (page_info < n_pages) must return None
+        fake_dup = _FakeModel([{
+            "pages": [
+                {"page": "1", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34710"},
+                {"page": "1", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34710"},
+            ]
+        }])
+        self.assertIsNone(
+            multi_lr_service.triage_pdf_lr_groups_gemini(
+                model=fake_dup,
+                thumbnail_bytes_list=[b"img"] * 2,
+                page_labels=["Page 1", "Page 2"],
+                page_texts=["", ""],
+                safety_settings={},
+                to_gemini_schema_fn=main._to_gemini_compatible_schema,
+                normalize_lr_fn=main._normalize_lr_candidate,
+                clean_grno_fn=main._clean_grno,
+            )
+        )
+
+        # MAX_TOKENS finish reason (string or enum int 2) must return None
+        class _MaxTokModel:
+            def __init__(self, reason):
+                self._reason = reason
+
+            def generate_content(self, *_a, **_kw):
+                return SimpleNamespace(
+                    text=json.dumps({
+                        "pages": [
+                            {"page": "1", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34710"},
+                            {"page": "2", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                        ]
+                    }),
+                    candidates=[SimpleNamespace(finish_reason=self._reason)],
+                )
+
+        for reason in ("MAX_TOKENS", 2):
+            self.assertIsNone(
+                multi_lr_service.triage_pdf_lr_groups_gemini(
+                    model=_MaxTokModel(reason),
+                    thumbnail_bytes_list=[b"img"] * 2,
+                    page_labels=["Page 1", "Page 2"],
+                    page_texts=["", ""],
+                    safety_settings={},
+                    to_gemini_schema_fn=main._to_gemini_compatible_schema,
+                    normalize_lr_fn=main._normalize_lr_candidate,
+                    clean_grno_fn=main._clean_grno,
+                )
+            )
+
     def test_04_process_multi_lr_uses_precomputed_groups_in_parallel_and_keeps_order(self):
         pdf_bytes = _make_pdf(["p1", "p2", "p3", "p4"])
         active_now = 0
@@ -355,9 +446,24 @@ class TestOptimalMultiLrSplitting(unittest.TestCase):
 
             def generate_content(self, parts, generation_config=None, safety_settings=None, request_options=None):
                 joined = " ".join(p for p in parts if isinstance(p, str))
-                if "TASK: Classify each page" in joined:
-                    model_calls.append("triage")
-                    return SimpleNamespace(text=json.dumps(triage_resp))
+                if "TASK: Classify ONLY these" in joined:
+                    model_calls.append("triage_chunk")
+                    if "[1, 2, 3]" in joined:
+                        return SimpleNamespace(text=json.dumps({
+                            "pages": [
+                                {"page": "1", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34710"},
+                                {"page": "2", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                                {"page": "3", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                            ]
+                        }))
+                    if "[4, 5, 6]" in joined:
+                        return SimpleNamespace(text=json.dumps({
+                            "pages": [
+                                {"page": "4", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34711"},
+                                {"page": "5", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                                {"page": "6", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                            ]
+                        }))
                 if "182655050363" in joined:
                     model_calls.append("ocr_34710")
                     return SimpleNamespace(text=json.dumps(_ocr_resp("34710", "182655050363")))
@@ -393,6 +499,8 @@ class TestOptimalMultiLrSplitting(unittest.TestCase):
 
         with test_session() as auth, \
              patch.object(main.genai, "GenerativeModel", _DispatchModel), \
+             patch.object(multi_lr_service, "render_pdf_preview_bytes_sync", side_effect=AssertionError("Must not re-render PDF for triage")), \
+             patch.object(multi_lr_service, "downscale_preview_bytes_sync", wraps=multi_lr_service.downscale_preview_bytes_sync) as downscale_mock, \
              patch.object(main.easywaybill_service, "enrich_ocr_result", _fake_ewb), \
              patch.object(main.audit_snapshot, "save_uploaded_lr_document", side_effect=lambda file_bytes, original_filename, lr_no: (f"saved_{lr_no}.pdf", f"/tmp/saved_{lr_no}.pdf")), \
              patch.object(main.file_lifecycle_service, "record_file_creation", side_effect=lambda **kw: {"file_id": kw.get("file_id") or "fid"}), \
@@ -407,14 +515,106 @@ class TestOptimalMultiLrSplitting(unittest.TestCase):
                     authorization=auth,
                 )
             )
+            self.assertEqual(downscale_mock.call_count, 1)
+            self.assertIsNone(multi_lr_service.get_current_split_pages())
 
         self.assertIsInstance(res, JSONResponse)
         self.assertEqual(res.status_code, 200)
         body = json.loads(res.body.decode("utf-8"))
         self.assertTrue(body["multi_lr"])
         self.assertEqual(body["lr_count"], 2)
-        self.assertEqual(sorted(model_calls), ["ocr_34710", "ocr_34711", "triage"])
+        self.assertEqual(sorted(model_calls), ["ocr_34710", "ocr_34711", "triage_chunk", "triage_chunk"])
         self.assertNotIn("unexpected_full_ocr", model_calls)
+
+    def test_07_parallel_3page_chunk_triage_cases(self):
+        seen_chunks: list[str] = []
+
+        class _ChunkModel:
+            def __init__(self, chunk_map):
+                self._chunk_map = chunk_map
+
+            def generate_content(self, parts, **_kw):
+                joined = " ".join(p for p in parts if isinstance(p, str))
+                for key, val in self._chunk_map.items():
+                    if f"[{key}]" in joined:
+                        seen_chunks.append(key)
+                        if isinstance(val, Exception):
+                            raise val
+                        return SimpleNamespace(text=json.dumps(val))
+                raise AssertionError(f"Unexpected chunk prompt: {joined[:120]}")
+
+        def _run(n_pages, chunk_map):
+            seen_chunks.clear()
+            return multi_lr_service.triage_pdf_chunks_parallel_gemini(
+                model=_ChunkModel(chunk_map),
+                thumbnail_bytes_list=[b"img"] * n_pages,
+                page_labels=[f"Page {i + 1}" for i in range(n_pages)],
+                page_texts=[""] * n_pages,
+                safety_settings={},
+                to_gemini_schema_fn=main._to_gemini_compatible_schema,
+                normalize_lr_fn=main._normalize_lr_candidate,
+                clean_grno_fn=main._clean_grno,
+                chunk_size=3,
+            )
+
+        # Case 1: 6-page PDF splits into 2 parallel 3-page calls ([1, 2, 3] and [4, 5, 6])
+        res_6 = _run(6, {
+            "1, 2, 3": {"pages": [
+                {"page": "1", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34710"},
+                {"page": "2", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                {"page": "3", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+            ]},
+            "4, 5, 6": {"pages": [
+                {"page": "4", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34711"},
+                {"page": "5", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                {"page": "6", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+            ]},
+        })
+        self.assertEqual(sorted(seen_chunks), ["1, 2, 3", "4, 5, 6"])
+        self.assertEqual(res_6, [
+            {"lr_number": "34710", "page_indices": [0, 1, 2]},
+            {"lr_number": "34711", "page_indices": [3, 4, 5]},
+        ])
+
+        # Case 2: Blank 2nd LR after supporting pages still splits cleanly
+        res_blank = _run(4, {
+            "1, 2, 3": {"pages": [
+                {"page": "1", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34710"},
+                {"page": "2", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                {"page": "3", "is_consignment_note": True, "is_new_lr_start": False, "lr_number": ""},
+            ]},
+            "4": {"pages": [
+                {"page": "4", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+            ]},
+        })
+        self.assertEqual(res_blank, [
+            {"lr_number": "34710", "page_indices": [0, 1]},
+            {"lr_number": "", "page_indices": [2, 3]},
+        ])
+
+        # Case 3: Leading invoice attaches to LR #1 (no false split)
+        res_lead = _run(3, {
+            "1, 2, 3": {"pages": [
+                {"page": "1", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                {"page": "2", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34710"},
+                {"page": "3", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+            ]},
+        })
+        self.assertEqual(res_lead, [{"lr_number": "34710", "page_indices": [0, 1, 2]}])
+
+        # Case 4: Wrong page count inside one chunk (2/3) returns None safely
+        res_bad = _run(6, {
+            "1, 2, 3": {"pages": [
+                {"page": "1", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34710"},
+                {"page": "2", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+            ]},
+            "4, 5, 6": {"pages": [
+                {"page": "4", "is_consignment_note": True, "is_new_lr_start": True, "lr_number": "34711"},
+                {"page": "5", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+                {"page": "6", "is_consignment_note": False, "is_new_lr_start": False, "lr_number": ""},
+            ]},
+        })
+        self.assertIsNone(res_bad)
 
     def test_06_save_recent_upload_web_preserves_multi_lr_metadata(self):
         html = (BACKEND_DIR / "static" / "index.html").read_text(encoding="utf-8")

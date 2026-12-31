@@ -11476,7 +11476,12 @@
     let batchCustomerFilterOptionsWeb = [];
 
     function escapeHtmlStr(str) {
-      return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
     function positionDropdownWeb(inputEl, dd) {
@@ -17635,27 +17640,28 @@
 
               </div>
 
-              <span class="text-[10px] font-semibold text-slate-700 line-clamp-2 px-1 break-all leading-tight" title="${r.filename}">
+              <span class="text-[10px] font-semibold text-slate-700 line-clamp-2 px-1 break-all leading-tight" title="${escapeHtmlStr(r.filename)}">
 
-                ${r.filename}
+                ${escapeHtmlStr(r.filename)}
 
               </span>
 
-              ${r.page_count && r.page_count > 1 ? `<span class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 text-[9px] font-semibold bg-red-100 text-red-700 rounded-full border border-red-200 shadow-xs">${r.page_count} Pages</span>` : ''}
+              ${r.page_count && r.page_count > 1 ? `<span class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 text-[9px] font-semibold bg-red-100 text-red-700 rounded-full border border-red-200 shadow-xs">${Number(r.page_count) || 1} Pages</span>` : ''}
 
             </div>
 
           `;
 
         } else if (thumbSrc) {
+          const safeThumbSrc = /^(\/|https?:\/\/|data:image\/)/i.test(String(thumbSrc)) ? escapeHtmlStr(thumbSrc) : '';
 
           mediaPreview = `
 
             <div id="thumb_box_${idx}" class="relative w-full h-24 rounded-lg overflow-hidden bg-slate-100 flex items-center justify-center border border-slate-200">
 
-              <img src="${thumbSrc}" alt="${r.filename}" class="w-full h-full object-cover" />
+              <img src="${safeThumbSrc}" alt="${escapeHtmlStr(r.filename)}" class="w-full h-full object-cover" />
 
-              ${r.page_count && r.page_count > 1 ? `<span class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 text-[9px] font-bold rounded bg-slate-900/75 text-white shadow-xs">${r.page_count} Pgs</span>` : ''}
+              ${r.page_count && r.page_count > 1 ? `<span class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 text-[9px] font-bold rounded bg-slate-900/75 text-white shadow-xs">${Number(r.page_count) || 1} Pgs</span>` : ''}
 
             </div>
 
@@ -17669,7 +17675,7 @@
 
               <i data-lucide="image" class="w-6 h-6 mb-1 text-slate-400"></i>
 
-              <span class="text-[10px] font-medium text-slate-500 line-clamp-1 px-1">${r.filename}</span>
+              <span class="text-[10px] font-medium text-slate-500 line-clamp-1 px-1">${escapeHtmlStr(r.filename)}</span>
 
             </div>
 
@@ -17680,16 +17686,17 @@
 
 
         const targetId = encodeURIComponent(r.id || r.saved_filename || r.filename || ('prev_' + idx)).replace(/'/g, "%27");
+        const safeTargetAttr = escapeHtmlStr(targetId);
 
         return `
 
-          <div onclick="openPreviousUploadPreview('${targetId}')" class="group relative cursor-pointer bg-white p-2.5 rounded-xl border border-slate-200 hover:border-sky-400 hover:shadow-md transition flex flex-col justify-between" title="Click to Open Step 2: LR & Master Verification">
+          <div data-prev-open-id="${safeTargetAttr}" class="group relative cursor-pointer bg-white p-2.5 rounded-xl border border-slate-200 hover:border-sky-400 hover:shadow-md transition flex flex-col justify-between" title="Click to Open Step 2: LR & Master Verification">
 
             <!-- Remove Button (Dismiss from History Strip ONLY - Top Right, Zero Collision) -->
 
             <button type="button"
 
-                    onclick="removePreviousUploadItem(event, '${targetId}')"
+                    data-prev-remove-id="${safeTargetAttr}"
 
                     class="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-slate-900/75 hover:bg-red-600 text-white flex items-center justify-center transition shadow-sm opacity-85 group-hover:opacity-100 z-10 cursor-pointer"
 
@@ -17705,15 +17712,15 @@
 
               <div class="flex items-center justify-between gap-1.5">
 
-                <span class="text-xs font-bold text-slate-800 truncate flex-1 min-w-0" title="${lrNo}">${lrNo.startsWith('LR') ? lrNo : 'LR: ' + lrNo}</span>
+                <span class="text-xs font-bold text-slate-800 truncate flex-1 min-w-0" title="${escapeHtmlStr(lrNo)}">${escapeHtmlStr(lrNo.startsWith('LR') ? lrNo : 'LR: ' + lrNo)}</span>
 
                 <span class="text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${isPdf ? 'bg-red-50 text-red-600 border border-red-200' : 'bg-sky-50 text-sky-600 border border-sky-200'}">${isPdf ? 'PDF' : 'IMG'}</span>
 
               </div>
 
-              <p class="text-[10px] text-slate-500 truncate mt-0.5" title="${r.filename}">${r.filename}</p>
+              <p class="text-[10px] text-slate-500 truncate mt-0.5" title="${escapeHtmlStr(r.filename)}">${escapeHtmlStr(r.filename)}</p>
 
-              <p class="text-[9px] text-slate-400 mt-1">${dateStr}</p>
+              <p class="text-[9px] text-slate-400 mt-1">${escapeHtmlStr(dateStr)}</p>
 
             </div>
 
@@ -17722,6 +17729,13 @@
         `;
 
       }).join('');
+
+      container.querySelectorAll('[data-prev-open-id]').forEach(card => {
+        card.addEventListener('click', () => openPreviousUploadPreview(card.getAttribute('data-prev-open-id')));
+      });
+      container.querySelectorAll('[data-prev-remove-id]').forEach(btn => {
+        btn.addEventListener('click', (event) => removePreviousUploadItem(event, btn.getAttribute('data-prev-remove-id')));
+      });
 
 
 
@@ -17745,11 +17759,11 @@
 
             const thumb = cached.preview_image || cached.preview_url || cached.imageSrc;
 
-            if (thumb && !thumb.startsWith('data:application/pdf')) {
+            if (thumb && !thumb.startsWith('data:application/pdf') && /^(\/|https?:\/\/|data:image\/)/i.test(String(thumb))) {
 
               boxEl.className = 'relative w-full h-24 rounded-lg overflow-hidden bg-slate-100 flex items-center justify-center border border-slate-200';
 
-              boxEl.innerHTML = `<img src="${thumb}" alt="${r.filename}" class="w-full h-full object-cover" />` + (r.page_count && r.page_count > 1 ? `<span class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 text-[9px] font-bold rounded bg-slate-900/75 text-white shadow-xs">${r.page_count} Pgs</span>` : '');
+              boxEl.innerHTML = `<img src="${escapeHtmlStr(thumb)}" alt="${escapeHtmlStr(r.filename)}" class="w-full h-full object-cover" />` + (r.page_count && r.page_count > 1 ? `<span class="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 text-[9px] font-bold rounded bg-slate-900/75 text-white shadow-xs">${Number(r.page_count) || 1} Pgs</span>` : '');
 
             }
 
@@ -19187,7 +19201,7 @@
 
 
 
-          return `<td class="py-2.5 px-3.5 text-[13px] ${textClass} whitespace-nowrap border-r border-slate-100 font-sans" title="${colKey}: ${displayVal.replace(/"/g, '&quot;')}">${displayVal}${fallbackBadge}</td>`;
+          return `<td class="py-2.5 px-3.5 text-[13px] ${textClass} whitespace-nowrap border-r border-slate-100 font-sans" title="${escapeHtmlStr(colKey)}: ${escapeHtmlStr(displayVal)}">${escapeHtmlStr(displayVal)}${fallbackBadge}</td>`;
 
         }).join('');
 
@@ -19211,13 +19225,13 @@
 
               <div class="flex items-center justify-center space-x-1.5">
 
-                <button onclick="viewBatchItem(${origIdx})" class="p-1.5 text-slate-400 hover:text-sky-600 hover:bg-sky-50 rounded-md transition cursor-pointer" title="View / Edit LR">
+                <button data-view-idx="${origIdx}" class="p-1.5 text-slate-400 hover:text-sky-600 hover:bg-sky-50 rounded-md transition cursor-pointer" title="View / Edit LR">
 
                   <i data-lucide="edit-3" class="w-4 h-4"></i>
 
                 </button>
 
-                <button id="delBtn_${origIdx}" onclick="deleteBatchItem(${origIdx}, '${(item.id || '').replace(/'/g, "\'")}')" class="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition cursor-pointer" title="Delete">
+                <button id="delBtn_${origIdx}" data-del-idx="${origIdx}" data-del-id="${escapeHtmlStr(item.id || '')}" class="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-md transition cursor-pointer" title="Delete">
 
                   <i data-lucide="trash-2" class="w-4 h-4"></i>
 
@@ -19232,6 +19246,13 @@
         `;
 
       }).join('');
+
+      tbody.querySelectorAll('[data-view-idx]').forEach(btn => {
+        btn.addEventListener('click', () => viewBatchItem(Number(btn.getAttribute('data-view-idx'))));
+      });
+      tbody.querySelectorAll('[data-del-idx]').forEach(btn => {
+        btn.addEventListener('click', () => deleteBatchItem(Number(btn.getAttribute('data-del-idx')), btn.getAttribute('data-del-id')));
+      });
 
       lucide.createIcons();
 
@@ -20427,29 +20448,29 @@
 
             <td class="py-2.5 px-3 font-bold text-slate-800">
 
-              <span>${d['grno'] || d['LR No *'] || '-'}</span>
+              <span>${escapeHtmlStr(d['grno'] || d['LR No *'] || '-')}</span>
 
               ${item.ocrEngine === 'ml_fallback' ? `<span class="px-1.5 py-0.5 text-[9.5px] font-bold bg-amber-50 text-amber-800 rounded border border-amber-300 ml-1">⚠️ Fallback</span>` : ''}
 
             </td>
 
-            <td class="py-2.5 px-3 text-slate-600">${formatDdMmYyyyWeb(d['grdt'] || d['stockdt '] || d['stockdt']) || '-'}</td>
+            <td class="py-2.5 px-3 text-slate-600">${escapeHtmlStr(formatDdMmYyyyWeb(d['grdt'] || d['stockdt '] || d['stockdt']) || '-')}</td>
 
-            <td class="py-2.5 px-3 font-medium text-slate-800">${d['Customer Name *'] || d['cngr *'] || '-'}</td>
+            <td class="py-2.5 px-3 font-medium text-slate-800">${escapeHtmlStr(d['Customer Name *'] || d['cngr *'] || '-')}</td>
 
-            <td class="py-2.5 px-3 font-mono font-semibold text-sky-700">${d['Vehicle No *'] || '-'}</td>
+            <td class="py-2.5 px-3 font-mono font-semibold text-sky-700">${escapeHtmlStr(d['Vehicle No *'] || '-')}</td>
 
-            <td class="py-2.5 px-3 text-slate-700">${d['orgrefcode'] || '-'}</td>
+            <td class="py-2.5 px-3 text-slate-700">${escapeHtmlStr(d['orgrefcode'] || '-')}</td>
 
-            <td class="py-2.5 px-3 text-slate-700">${d['destrefcode'] || '-'}</td>
+            <td class="py-2.5 px-3 text-slate-700">${escapeHtmlStr(d['destrefcode'] || '-')}</td>
 
-            <td class="py-2.5 px-3 font-semibold">${d['bookedpckgs'] || '-'}</td>
+            <td class="py-2.5 px-3 font-semibold">${escapeHtmlStr(d['bookedpckgs'] || '-')}</td>
 
-            <td class="py-2.5 px-3 font-semibold">${d['bookedaweight'] || '-'}</td>
+            <td class="py-2.5 px-3 font-semibold">${escapeHtmlStr(d['bookedaweight'] || '-')}</td>
 
-            <td class="py-2.5 px-3 font-bold text-emerald-700">${d['valgoods'] ? '₹' + d['valgoods'] : '-'}</td>
+            <td class="py-2.5 px-3 font-bold text-emerald-700">${d['valgoods'] ? '₹' + escapeHtmlStr(d['valgoods']) : '-'}</td>
 
-            <td class="py-2.5 px-3 font-mono">${d['ewaybillno'] || '-'}</td>
+            <td class="py-2.5 px-3 font-mono">${escapeHtmlStr(d['ewaybillno'] || '-')}</td>
 
           </tr>
 
@@ -20699,7 +20720,7 @@
 
           const val = getBnfFieldValue(evt.data, col);
 
-          return `<td class="py-2 px-3 border-l border-slate-100 ${val ? 'text-slate-800 font-medium' : 'text-slate-300'}">${val || '-'}</td>`;
+          return `<td class="py-2 px-3 border-l border-slate-100 ${val ? 'text-slate-800 font-medium' : 'text-slate-300'}">${escapeHtmlStr(val || '-')}</td>`;
 
         }).join('');
 
@@ -20711,19 +20732,19 @@
 
             <td class="py-2.5 px-3 font-bold text-slate-400 text-center sticky left-0 z-10 bg-white">${idx + 1}</td>
 
-            <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold border ${badgeColor}">${actionUpper}</span></td>
+            <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold border ${badgeColor}">${escapeHtmlStr(actionUpper)}</span></td>
 
-            <td class="py-2.5 px-3 font-bold text-slate-800">${evt.userName}</td>
+            <td class="py-2.5 px-3 font-bold text-slate-800">${escapeHtmlStr(evt.userName)}</td>
 
-            <td class="py-2.5 px-3 font-mono text-slate-600">${evt.userMobile}</td>
+            <td class="py-2.5 px-3 font-mono text-slate-600">${escapeHtmlStr(evt.userMobile)}</td>
 
-            <td class="py-2.5 px-3 text-slate-600">${tStr}</td>
+            <td class="py-2.5 px-3 text-slate-600">${escapeHtmlStr(tStr)}</td>
 
-            <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300">${evt.version}</span></td>
+            <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300">${escapeHtmlStr(evt.version)}</span></td>
 
-            <td class="py-2.5 px-3 font-semibold text-slate-700">${evt.fileName}</td>
+            <td class="py-2.5 px-3 font-semibold text-slate-700">${escapeHtmlStr(evt.fileName)}</td>
 
-            <td class="py-2.5 px-3 text-slate-500 max-w-[200px] truncate" title="${evt.details}">${evt.details}</td>
+            <td class="py-2.5 px-3 text-slate-500 max-w-[200px] truncate" title="${escapeHtmlStr(evt.details)}">${escapeHtmlStr(evt.details)}</td>
 
             ${colsHtml}
 
@@ -20888,6 +20909,7 @@
           const lrs = item.lr_count ?? item.total_lrs ?? '-';
 
           const dUrl = item.download_url || `/api/download-export/${fn}`;
+          const safeDUrl = /^(\/|https?:\/\/)/i.test(String(dUrl)) ? escapeHtmlStr(dUrl) : '#';
 
 
 
@@ -20903,19 +20925,19 @@
 
                   <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-600 shrink-0"></i>
 
-                  <span class="truncate max-w-[260px]" title="${fn}">${fn}</span>
+                  <span class="truncate max-w-[260px]" title="${escapeHtmlStr(fn)}">${escapeHtmlStr(fn)}</span>
 
                 </div>
 
               </td>
 
-              <td class="py-2.5 px-3 text-slate-600 font-mono text-[11px]">${dt}</td>
+              <td class="py-2.5 px-3 text-slate-600 font-mono text-[11px]">${escapeHtmlStr(dt)}</td>
 
-              <td class="py-2.5 px-3 text-slate-700">${user}<span class="text-slate-400 text-[10px] block">${uMob}</span></td>
+              <td class="py-2.5 px-3 text-slate-700">${escapeHtmlStr(user)}<span class="text-slate-400 text-[10px] block">${escapeHtmlStr(uMob)}</span></td>
 
               <td class="py-2.5 px-3 text-center">
 
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">${lrs} LRs</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">${escapeHtmlStr(lrs)} LRs</span>
 
               </td>
 
@@ -20927,7 +20949,7 @@
 
               <td class="py-2.5 px-3 text-center">
 
-                <a href="${dUrl}" download="${fn}" class="inline-flex items-center space-x-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-sm transition" title="Download Excel">
+                <a href="${safeDUrl}" download="${escapeHtmlStr(fn)}" class="inline-flex items-center space-x-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs shadow-sm transition" title="Download Excel">
 
                   <i data-lucide="download" class="w-3.5 h-3.5"></i>
 
@@ -21207,11 +21229,11 @@
 
               <tr class="border-b border-slate-100 text-[11px]">
 
-                <td class="py-1 px-2 font-bold text-slate-600">${key}</td>
+                <td class="py-1 px-2 font-bold text-slate-600">${escapeHtmlStr(key)}</td>
 
-                <td class="py-1 px-2 text-rose-700 bg-rose-50 rounded">${oldVal || '<i class="text-slate-400">blank</i>'}</td>
+                <td class="py-1 px-2 text-rose-700 bg-rose-50 rounded">${oldVal ? escapeHtmlStr(oldVal) : '<i class="text-slate-400">blank</i>'}</td>
 
-                <td class="py-1 px-2 text-emerald-700 bg-emerald-50 rounded font-semibold">${newVal || '<i class="text-slate-400">blank</i>'}</td>
+                <td class="py-1 px-2 text-emerald-700 bg-emerald-50 rounded font-semibold">${newVal ? escapeHtmlStr(newVal) : '<i class="text-slate-400">blank</i>'}</td>
 
               </tr>
 
@@ -21245,7 +21267,7 @@
 
         const restoreBtn = !isCurrent ? `
 
-          <button onclick="restoreVersionFromModal('${item.id}', ${v.version})" class="px-2.5 py-1 text-[11px] font-bold text-sky-700 hover:bg-sky-50 rounded-lg border border-sky-200 flex items-center space-x-1 transition">
+          <button data-restore-id="${escapeHtmlStr(item.id)}" data-restore-ver="${Number(v.version)}" class="px-2.5 py-1 text-[11px] font-bold text-sky-700 hover:bg-sky-50 rounded-lg border border-sky-200 flex items-center space-x-1 transition">
 
             <i data-lucide="rotate-ccw" class="w-3 h-3"></i>
 
@@ -21265,11 +21287,11 @@
 
               <div class="flex items-center space-x-2">
 
-                <span class="px-2 py-0.5 rounded text-xs font-black ${isCurrent ? 'bg-sky-600 text-white' : 'bg-slate-200 text-slate-700'}">Snapshot #${v.version}</span>
+                <span class="px-2 py-0.5 rounded text-xs font-black ${isCurrent ? 'bg-sky-600 text-white' : 'bg-slate-200 text-slate-700'}">Snapshot #${escapeHtmlStr(v.version)}</span>
 
                 <span class="font-bold text-slate-800 text-xs">${v.action === 'create' ? 'Created / Uploaded' : (v.action === 'restore' ? 'Restored Version' : 'Field Edit')}</span>
 
-                <span class="text-[11px] text-slate-400">&bull; ${timeStr}</span>
+                <span class="text-[11px] text-slate-400">&bull; ${escapeHtmlStr(timeStr)}</span>
 
               </div>
 
@@ -21277,7 +21299,7 @@
 
             </div>
 
-            <div class="text-xs text-slate-600">${v.details || 'Version snapshot recorded'}</div>
+            <div class="text-xs text-slate-600">${escapeHtmlStr(v.details || 'Version snapshot recorded')}</div>
 
             ${diffHtml}
 
@@ -21286,6 +21308,10 @@
         `;
 
       }).join('');
+
+      container.querySelectorAll('[data-restore-id]').forEach(btn => {
+        btn.addEventListener('click', () => restoreVersionFromModal(btn.getAttribute('data-restore-id'), Number(btn.getAttribute('data-restore-ver'))));
+      });
 
       lucide.createIcons();
 
@@ -21411,21 +21437,21 @@
 
             <td class="py-2.5 px-3 font-bold text-slate-400 text-center">${idx + 1}</td>
 
-            <td class="py-2.5 px-3 font-bold text-slate-800">${d['grno'] || '-'}</td>
+            <td class="py-2.5 px-3 font-bold text-slate-800">${escapeHtmlStr(d['grno'] || '-')}</td>
 
-            <td class="py-2.5 px-3 font-semibold text-slate-700">${item.filename}</td>
+            <td class="py-2.5 px-3 font-semibold text-slate-700">${escapeHtmlStr(item.filename)}</td>
 
-            <td class="py-2.5 px-3 text-slate-500">${cAt}</td>
+            <td class="py-2.5 px-3 text-slate-500">${escapeHtmlStr(cAt)}</td>
 
-            <td class="py-2.5 px-3 text-rose-700 font-bold">${dAt}</td>
+            <td class="py-2.5 px-3 text-rose-700 font-bold">${escapeHtmlStr(dAt)}</td>
 
-            <td class="py-2.5 px-3 text-slate-600">${currentUser?.name || 'Logistics User'}</td>
+            <td class="py-2.5 px-3 text-slate-600">${escapeHtmlStr(currentUser?.name || 'Logistics User')}</td>
 
             <td class="py-2.5 px-3 text-slate-500 text-[11px]">User deleted from batch</td>
 
             <td class="py-2.5 px-3 text-center">
 
-              <button onclick="restoreDeletedItemFromModal('${item.id}')" class="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg shadow-sm flex items-center space-x-1 mx-auto transition">
+              <button data-restore-del-id="${escapeHtmlStr(item.id)}" class="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg shadow-sm flex items-center space-x-1 mx-auto transition">
 
                 <i data-lucide="rotate-ccw" class="w-3 h-3"></i>
 
@@ -21440,6 +21466,10 @@
         `;
 
       }).join('');
+
+      tbody.querySelectorAll('[data-restore-del-id]').forEach(btn => {
+        btn.addEventListener('click', () => restoreDeletedItemFromModal(btn.getAttribute('data-restore-del-id')));
+      });
 
       lucide.createIcons();
 
@@ -22817,7 +22847,13 @@
       function isSafeToAutoReload() {
         const active = document.querySelector('.screen-view.active');
         const id = active ? active.id : '';
-        return id !== 'screen3_ocr' && id !== 'screen4_edit' && id !== 'screen4b_customization';
+        return (
+          id !== 'screen1_login' &&
+          id !== 'screen2_upload' &&
+          id !== 'screen3_ocr' &&
+          id !== 'screen4_edit' &&
+          id !== 'screen4b_customization'
+        );
       }
 
       function showUpdateBanner(latest) {

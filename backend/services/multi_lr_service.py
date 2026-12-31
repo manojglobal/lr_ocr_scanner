@@ -13,12 +13,14 @@ Design guarantees:
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import io
 import json
 import os
 import re
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any, Awaitable, Callable
 
@@ -26,7 +28,19 @@ import fitz
 import google.generativeai as genai
 from fastapi import UploadFile
 from fastapi.responses import JSONResponse
+from PIL import Image
 from pydantic import BaseModel
+
+
+_CURRENT_SPLIT_PAGES: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "multi_lr_current_split_pages",
+    default=None,
+)
+
+
+def get_current_split_pages() -> dict[str, Any] | None:
+    """Returns pre-rendered page buffers for the current multi-LR split task, if any."""
+    return _CURRENT_SPLIT_PAGES.get()
 
 
 class MultiLrGroupSchema(BaseModel):
@@ -43,6 +57,7 @@ class PageTriageItem(BaseModel):
     is_consignment_note: bool = False
     is_new_lr_start: bool = False
     lr_number: str = ""
+    rotation_deg: str = "0"
 
 
 class MultiLrTriageResponse(BaseModel):
@@ -119,6 +134,31 @@ def render_pdf_preview_bytes_sync(pdf_bytes: bytes, dpi: int = 120) -> tuple[lis
         return previews, texts, labels
     finally:
         doc.close()
+
+
+def downscale_preview_bytes_sync(
+    preview_bytes_list: list[bytes],
+    scale: float = 0.64,
+    quality: int = 82,
+) -> list[bytes]:
+    """Downscales already-rendered JPEG page previews without re-opening or re-rendering the PDF."""
+    if not preview_bytes_list:
+        return []
+    safe_scale = max(0.2, min(1.0, float(scale)))
+    out: list[bytes] = []
+    for img_bytes in preview_bytes_list:
+        try:
+            with Image.open(io.BytesIO(img_bytes)) as im:
+                rgb = im.convert("RGB") if im.mode != "RGB" else im
+                new_w = max(1, int(round(rgb.width * safe_scale)))
+                new_h = max(1, int(round(rgb.height * safe_scale)))
+                resized = rgb.resize((new_w, new_h), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                resized.save(buf, format="JPEG", quality=quality)
+                out.append(buf.getvalue())
+        except Exception:
+            out.append(img_bytes)
+    return out
 
 
 def try_group_from_page_lr_entries(
@@ -234,6 +274,10 @@ def triage_pdf_lr_groups_gemini(
             "TASK: Classify each page of a logistics PDF to detect whether it contains "
             "one or MULTIPLE distinct LR / Consignment Note (Bilty) documents.\n"
             f"Total pages: {n_pages} (1-based: 1..{n_pages}).\n\n"
+            "STRICT PAGE COMPLETENESS RULE:\n"
+            f"- Return EXACTLY {n_pages} entries in `pages` — one entry for EACH page from '1' to '{n_pages}' in order.\n"
+            "- Do NOT miss, skip, merge, duplicate, or invent extra page numbers (no pages beyond '" + str(n_pages) + "').\n"
+            "- Carefully inspect EVERY page (including middle and final pages) so a 2nd/3rd LR is never missed.\n\n"
             "For EVERY page, return:\n"
             "- page: 1-based page number as a short numeric string (e.g. '1', '2', ..., up to '" + str(n_pages) + "').\n"
             "- is_consignment_note: true ONLY if this page is an LR / Bilty / Consignment Note / G.R. "
@@ -273,10 +317,16 @@ def triage_pdf_lr_groups_gemini(
         )
         elapsed_s = time.monotonic() - t_start
         diag_str = _get_resp_diag(resp)
+        if re.search(r"finish_reason=(?:2\b|.*MAX_TOKENS)", diag_str, re.IGNORECASE):
+            print(f"[Multi-LR Triage] Truncated response (duration={elapsed_s:.2f}s {diag_str}); falling back.")
+            return None
         parsed = _safe_parse_json(resp.text or "")
         raw_pages = parsed.get("pages") if isinstance(parsed, dict) else None
         if not isinstance(raw_pages, list) or not raw_pages:
             print(f"[Multi-LR Triage] Empty/invalid response (duration={elapsed_s:.2f}s {diag_str}); falling back.")
+            return None
+        if len(raw_pages) != n_pages:
+            print(f"[Multi-LR Triage] Page count mismatch ({len(raw_pages)}/{n_pages}, duration={elapsed_s:.2f}s {diag_str}); falling back.")
             return None
         print(f"[Multi-LR Triage] OK duration={elapsed_s:.2f}s pages={len(raw_pages)}/{n_pages} {diag_str}")
     except Exception as exc:
@@ -292,8 +342,20 @@ def triage_pdf_lr_groups_gemini(
         if p_idx is not None and p_idx not in page_info:
             page_info[p_idx] = entry
 
-    if not page_info:
+    if len(page_info) < n_pages:
+        print(f"[Multi-LR Triage] Incomplete page coverage ({len(page_info)}/{n_pages}); falling back.")
         return None
+
+    triage_summary = [
+        (
+            p + 1,
+            int(bool((page_info.get(p) or {}).get("is_consignment_note", False))),
+            int(bool((page_info.get(p) or {}).get("is_new_lr_start", False))),
+            str((page_info.get(p) or {}).get("lr_number") or "").strip()[:16],
+        )
+        for p in range(n_pages)
+    ]
+    print(f"[Multi-LR Triage] Summary (page,is_cn,is_new,lr)={triage_summary}")
 
     groups_list: list[dict[str, Any]] = []
     by_norm_lr: dict[str, dict[str, Any]] = {}
@@ -349,6 +411,220 @@ def triage_pdf_lr_groups_gemini(
     return groups_list
 
 
+def rotate_image_bytes_cw(img_bytes: bytes, cw_degrees: int, quality: int = 88) -> bytes:
+    """Rotates JPEG bytes clockwise by 90/180/270 degrees (0 is a zero-cost no-op)."""
+    if cw_degrees not in (90, 180, 270) or not img_bytes:
+        return img_bytes
+    transpose_map = {
+        90: Image.Transpose.ROTATE_270,   # PIL rotates CCW; ROTATE_270 == 90° CW
+        180: Image.Transpose.ROTATE_180,
+        270: Image.Transpose.ROTATE_90,   # ROTATE_90 == 270° CW (90° CCW)
+    }
+    try:
+        with Image.open(io.BytesIO(img_bytes)) as im:
+            rgb = im.convert("RGB") if im.mode != "RGB" else im
+            rotated = rgb.transpose(transpose_map[cw_degrees])
+            buf = io.BytesIO()
+            rotated.save(buf, format="JPEG", quality=quality)
+            return buf.getvalue()
+    except Exception:
+        return img_bytes
+
+
+def _parse_rotation_cw(raw_val: Any) -> int:
+    m = re.fullmatch(r"\s*(0|90|180|270)\s*", str(raw_val or "0"))
+    return int(m.group(1)) if m else 0
+
+
+def triage_pdf_chunks_parallel_gemini(
+    *,
+    model: Any,
+    thumbnail_bytes_list: list[bytes],
+    page_labels: list[str] | None,
+    page_texts: list[str] | None,
+    safety_settings: Any,
+    to_gemini_schema_fn: Callable[[Any], Any],
+    normalize_lr_fn: Callable[[str], str],
+    clean_grno_fn: Callable[[str], str],
+    chunk_size: int = 3,
+    max_workers: int = 5,
+    rotations_out: dict[int, int] | None = None,
+) -> list[dict[str, Any]] | None:
+    """Classifies a multi-page PDF in parallel 3-page chunks and groups deterministically.
+
+    For a 6-page PDF, runs 2 parallel calls: Pages [1, 2, 3] and Pages [4, 5, 6].
+    """
+    n_pages = len(thumbnail_bytes_list)
+    if n_pages < 2:
+        return None
+
+    size = max(1, int(chunk_size))
+    chunks = [list(range(start, min(start + size, n_pages))) for start in range(0, n_pages, size)]
+    schema = to_gemini_schema_fn(MultiLrTriageResponse)
+    gen_cfg = genai.GenerationConfig(
+        response_mime_type="application/json",
+        response_schema=schema,
+        temperature=0.0,
+        max_output_tokens=1024,
+    )
+
+    def _classify_chunk(chunk_indices: list[int]) -> tuple[list[int], dict[int, dict[str, Any]] | None, str]:
+        page_nums_str = ", ".join(str(i + 1) for i in chunk_indices)
+        parts: list[Any] = [
+            (
+                f"TASK: Classify ONLY these {len(chunk_indices)} page(s) of a logistics PDF: [{page_nums_str}].\n"
+                f"Return EXACTLY {len(chunk_indices)} entries in `pages` — one for each page [{page_nums_str}] in order.\n"
+                "Do NOT skip, duplicate, or invent extra page numbers.\n"
+                "For each page return:\n"
+                "- page: exact 1-based page number string from [" + page_nums_str + "].\n"
+                "- is_consignment_note: true ONLY if the page is an LR / Bilty / Consignment Note / G.R. "
+                "(false for Tax Invoices, E-Way Bills, packing lists, RC/DL/PAN, gate passes, blank/back pages).\n"
+                "- is_new_lr_start: true if this page starts a NEW distinct LR / Consignment Note, else false.\n"
+                "- lr_number: exact LR / Bilty / GR number on the page, or '' if absent/unreadable.\n"
+                "- rotation_deg: clockwise degrees needed to turn THIS page UPRIGHT so text reads left-to-right "
+                "('0' if upright, '90' if 90° clockwise needed, '180' if upside down, '270' if top points right / 90° CCW needed).\n"
+                "Never use Invoice No, E-Way Bill No, GSTIN, Seal No, or Vehicle No as lr_number. "
+                "Pages may be rotated 90 or 180 degrees. Read carefully."
+            )
+        ]
+        for p_idx in chunk_indices:
+            lbl = page_labels[p_idx] if (page_labels and p_idx < len(page_labels)) else f"Page {p_idx + 1}"
+            snippet = ""
+            if page_texts and p_idx < len(page_texts) and page_texts[p_idx]:
+                txt_clean = re.sub(r"\s+", " ", str(page_texts[p_idx])).strip()[:220]
+                if txt_clean:
+                    snippet = f" [Text hint: {txt_clean}]"
+            parts.append(f"--- Page {p_idx + 1} ({lbl}) ---{snippet}")
+            parts.append({"mime_type": "image/jpeg", "data": thumbnail_bytes_list[p_idx]})
+
+        try:
+            resp = model.generate_content(
+                parts,
+                generation_config=gen_cfg,
+                safety_settings=safety_settings,
+                request_options={"timeout": 20},
+            )
+            diag_str = _get_resp_diag(resp)
+            if re.search(r"finish_reason=(?:2\b|.*MAX_TOKENS)", diag_str, re.IGNORECASE):
+                return chunk_indices, None, f"MAX_TOKENS ({diag_str})"
+            parsed = _safe_parse_json(resp.text or "")
+            raw_pages = parsed.get("pages") if isinstance(parsed, dict) else None
+            if not isinstance(raw_pages, list) or len(raw_pages) != len(chunk_indices):
+                got_len = len(raw_pages) if isinstance(raw_pages, list) else "invalid"
+                return chunk_indices, None, f"page_count={got_len}/{len(chunk_indices)} ({diag_str})"
+
+            chunk_map: dict[int, dict[str, Any]] = {}
+            expected_set = set(chunk_indices)
+            for entry in raw_pages:
+                if not isinstance(entry, dict):
+                    continue
+                p_idx = _extract_page_index(entry.get("page"), n_pages)
+                if p_idx is not None and p_idx in expected_set and p_idx not in chunk_map:
+                    chunk_map[p_idx] = entry
+            if len(chunk_map) != len(chunk_indices):
+                return chunk_indices, None, f"coverage={len(chunk_map)}/{len(chunk_indices)} ({diag_str})"
+            return chunk_indices, chunk_map, diag_str
+        except Exception as exc:
+            return chunk_indices, None, str(exc)
+
+    t_start = time.monotonic()
+    page_info: dict[int, dict[str, Any]] = {}
+    workers = max(1, min(len(chunks), int(max_workers)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for c_idxs, c_map, diag in pool.map(_classify_chunk, chunks):
+            human_chunk = [i + 1 for i in c_idxs]
+            if c_map is None:
+                elapsed_s = time.monotonic() - t_start
+                print(
+                    f"[Multi-LR Triage] Chunk {human_chunk} failed "
+                    f"(duration={elapsed_s:.2f}s): {diag}; falling back."
+                )
+                return None
+            page_info.update(c_map)
+
+    elapsed_s = time.monotonic() - t_start
+    if rotations_out is not None:
+        for p in range(n_pages):
+            deg = _parse_rotation_cw(page_info[p].get("rotation_deg"))
+            if deg in (90, 180, 270):
+                rotations_out[p] = deg
+    summary = [
+        (
+            p + 1,
+            int(bool(page_info[p].get("is_consignment_note", False))),
+            int(bool(page_info[p].get("is_new_lr_start", False))),
+            str(page_info[p].get("lr_number") or "").strip()[:16],
+            _parse_rotation_cw(page_info[p].get("rotation_deg")),
+        )
+        for p in range(n_pages)
+    ]
+    print(
+        f"[Multi-LR Triage] Parallel chunks OK duration={elapsed_s:.2f}s "
+        f"chunks={len(chunks)} (size={size}) pages={n_pages}/{n_pages} summary={summary}"
+    )
+
+    groups_list: list[dict[str, Any]] = []
+    by_norm_lr: dict[str, dict[str, Any]] = {}
+    current_grp: dict[str, Any] | None = None
+    leading_pages: list[int] = []
+    seen_supporting_since_cn = False
+
+    for p_idx in range(n_pages):
+        info = page_info[p_idx]
+        is_cn = bool(info.get("is_consignment_note", False))
+        is_new_start = bool(info.get("is_new_lr_start", False))
+        raw_lr = str(info.get("lr_number") or "").strip()
+        norm_lr = normalize_lr_fn(clean_grno_fn(raw_lr)) if raw_lr else ""
+        has_valid_lr = bool(norm_lr and norm_lr != "0" and len(norm_lr) >= 2)
+
+        if is_cn:
+            if has_valid_lr and norm_lr in by_norm_lr:
+                target = by_norm_lr[norm_lr]
+                if leading_pages:
+                    target["page_indices"].extend(leading_pages)
+                    leading_pages.clear()
+                target["page_indices"].append(p_idx)
+                current_grp = target
+                seen_supporting_since_cn = False
+                continue
+
+            starts_new_group = (
+                is_new_start
+                or current_grp is None
+                or (has_valid_lr and by_norm_lr and norm_lr not in by_norm_lr)
+                or (has_valid_lr and bool(current_grp["lr_number"]) and norm_lr != normalize_lr_fn(clean_grno_fn(current_grp["lr_number"])))
+                or (not has_valid_lr and seen_supporting_since_cn)
+            )
+            if starts_new_group:
+                init_pages = [*leading_pages, p_idx] if leading_pages else [p_idx]
+                leading_pages.clear()
+                new_grp: dict[str, Any] = {"lr_number": raw_lr if has_valid_lr else "", "page_indices": init_pages}
+                groups_list.append(new_grp)
+                if has_valid_lr:
+                    by_norm_lr[norm_lr] = new_grp
+                current_grp = new_grp
+            else:
+                current_grp["page_indices"].append(p_idx)
+                if not current_grp["lr_number"] and has_valid_lr:
+                    current_grp["lr_number"] = raw_lr
+                    by_norm_lr[norm_lr] = current_grp
+            seen_supporting_since_cn = False
+        else:
+            if current_grp is None:
+                leading_pages.append(p_idx)
+            else:
+                current_grp["page_indices"].append(p_idx)
+                seen_supporting_since_cn = True
+
+    if not groups_list and leading_pages:
+        groups_list.append({"lr_number": "", "page_indices": leading_pages})
+
+    for grp in groups_list:
+        grp["page_indices"] = sorted(set(grp["page_indices"]))
+    groups_list.sort(key=lambda item: item["page_indices"][0])
+    return groups_list
+
+
 def detect_lr_page_groups_gemini(
     *,
     model: Any,
@@ -385,9 +661,10 @@ def detect_lr_page_groups_gemini(
             "E-Way Bills, packing lists, back pages, etc., matching by LR No, Invoice No, E-Way Bill No, "
             "and page sequence).\n"
             "4. Never put the same page in two different groups.\n"
-            "5. Never create a separate LR group for a standalone invoice/E-Way Bill that belongs to an LR.\n"
-            "6. If all pages actually belong to a single LR, return 1 group with all pages.\n"
-            "7. Use 1-based page numbers."
+            f"5. Do NOT miss, skip, or omit ANY page — every single page from 1 to {n_pages} MUST appear in exactly one group.\n"
+            "6. Never create a separate LR group for a standalone invoice/E-Way Bill that belongs to an LR.\n"
+            "7. If all pages actually belong to a single LR, return 1 group with all pages.\n"
+            "8. Use 1-based page numbers."
         )
     ]
 
@@ -669,7 +946,26 @@ async def process_multi_lr_pdf(
             )
             try:
                 split_bytes = await asyncio.to_thread(split_pdf_bytes_by_pages, raw_pdf_bytes, grp_indices)
-                res = await extract_single_pdf_fn(split_bytes, split_filename)
+                precomputed_slice: dict[str, Any] | None = None
+                if (
+                    preview_bytes_list
+                    and len(preview_bytes_list) == pdf_page_count
+                    and all(0 <= i < len(preview_bytes_list) for i in grp_indices)
+                ):
+                    precomputed_slice = {
+                        "preview_bytes": [preview_bytes_list[i] for i in grp_indices],
+                        "page_texts": [
+                            page_texts[i] if (page_texts and 0 <= i < len(page_texts)) else ""
+                            for i in grp_indices
+                        ],
+                        "page_labels": [f"Page {k + 1}" for k in range(len(grp_indices))],
+                    }
+                tok = _CURRENT_SPLIT_PAGES.set(precomputed_slice) if precomputed_slice is not None else None
+                try:
+                    res = await extract_single_pdf_fn(split_bytes, split_filename)
+                finally:
+                    if tok is not None:
+                        _CURRENT_SPLIT_PAGES.reset(tok)
                 if isinstance(res, JSONResponse):
                     err_msg = _extract_error_message(res)
                     print(f"[Multi-LR] Group {g_idx + 1} rejected ({res.status_code}): {err_msg}")

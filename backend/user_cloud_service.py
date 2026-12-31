@@ -137,10 +137,10 @@ def _is_doc_verified(doc: Any) -> bool:
 
 
 def _doc_matches_any_key(doc: dict, keys_lower: set[str]) -> bool:
-    """Checks whether a cloud document matches any identifier in keys_lower."""
+    """Checks whether a cloud document matches any stable unique identifier in keys_lower."""
     if not keys_lower or not isinstance(doc, dict):
         return False
-    for field in ("id", "saved_filename", "filename", "file_name", "file_id", "upload_id"):
+    for field in ("id", "saved_filename", "file_id", "upload_id"):
         val = str(doc.get(field) or "").strip().lower()
         if val and val != "lr document" and val in keys_lower:
             return True
@@ -148,7 +148,7 @@ def _doc_matches_any_key(doc: dict, keys_lower: set[str]) -> bool:
 
 
 def _docs_represent_same_lr(a: dict, b: dict) -> bool:
-    """Returns True when two batch documents refer to the same LR entry."""
+    """Returns True when two batch documents refer to the same LR entry (id or saved_filename only)."""
     if not isinstance(a, dict) or not isinstance(b, dict):
         return False
     a_id = str(a.get("id") or "").strip()
@@ -158,10 +158,6 @@ def _docs_represent_same_lr(a: dict, b: dict) -> bool:
     a_sv = str(a.get("saved_filename") or "").strip().lower()
     b_sv = str(b.get("saved_filename") or "").strip().lower()
     if a_sv and b_sv and a_sv == b_sv:
-        return True
-    a_fn = str(a.get("filename") or "").strip().lower()
-    b_fn = str(b.get("filename") or "").strip().lower()
-    if a_fn and b_fn and a_fn != "lr document" and b_fn != "lr document" and a_fn == b_fn:
         return True
     return False
 
@@ -238,12 +234,11 @@ def save_user_active_batch(
                 continue
             d_id = str(doc.get("id") or "").strip()
             d_sv = str(doc.get("saved_filename") or "").strip().lower()
-            d_fn = str(doc.get("filename") or "").strip().lower()
             d_fid = str(doc.get("file_id") or "").strip().lower()
 
-            # Check if this document was explicitly dismissed by user
+            # Check if this document was explicitly dismissed by stable unique identifier
             is_dismissed = False
-            for cand in (d_id.lower(), d_sv, d_fn, d_fid):
+            for cand in (d_id.lower(), d_sv, d_fid):
                 if cand and cand in dismissed_set:
                     is_dismissed = True
                     break
@@ -254,13 +249,11 @@ def save_user_active_batch(
             for idx, u in enumerate(uploaded_list):
                 u_id = str(u.get("id") or "").strip()
                 u_sv = str(u.get("saved_filename") or "").strip().lower()
-                u_fn = str(u.get("filename") or "").strip().lower()
 
                 id_match = d_id and u_id and d_id == u_id
                 sv_match = d_sv and u_sv and d_sv == u_sv
-                fn_match = d_fn and u_fn and d_fn != "lr document" and u_fn != "lr document" and d_fn == u_fn
 
-                if id_match or sv_match or fn_match:
+                if id_match or sv_match:
                     matched_idx = idx
                     break
 
@@ -337,7 +330,7 @@ def record_uploaded_lr(mobile: str, lr_entry: dict, user_id: str | None = None, 
             lr_data = lr_entry.get("data") or {}
             to_clear_lower = {
                 str(x).strip().lower() for x in (
-                    doc_id, doc_fn, doc_saved,
+                    doc_id, doc_saved,
                     lr_entry.get("lrNo"),
                     lr_data.get("grno"),
                     lr_data.get("LR No *"),
@@ -352,11 +345,7 @@ def record_uploaded_lr(mobile: str, lr_entry: dict, user_id: str | None = None, 
         for idx, u in enumerate(uploaded_list):
             id_match = doc_id and u.get("id") and str(u.get("id")).strip() == str(doc_id).strip()
             saved_match = doc_saved and u.get("saved_filename") and str(u.get("saved_filename")).strip().lower() == str(doc_saved).strip().lower()
-            fn_match = doc_fn and u.get("filename") and \
-                       str(doc_fn).strip().lower() != "lr document" and \
-                       str(u.get("filename")).strip().lower() != "lr document" and \
-                       str(u.get("filename")).strip().lower() == str(doc_fn).strip().lower()
-            if id_match or saved_match or fn_match:
+            if id_match or saved_match:
                 existing_up_idx = idx
                 break
 
@@ -388,11 +377,7 @@ def record_uploaded_lr(mobile: str, lr_entry: dict, user_id: str | None = None, 
         for idx, a in enumerate(active_list):
             id_match = doc_id and a.get("id") and str(a.get("id")).strip() == str(doc_id).strip()
             saved_match = doc_saved and a.get("saved_filename") and str(a.get("saved_filename")).strip().lower() == str(doc_saved).strip().lower()
-            fn_match = doc_fn and a.get("filename") and \
-                       str(doc_fn).strip().lower() != "lr document" and \
-                       str(a.get("filename")).strip().lower() != "lr document" and \
-                       str(a.get("filename")).strip().lower() == str(doc_fn).strip().lower()
-            if id_match or saved_match or fn_match:
+            if id_match or saved_match:
                 existing_act_idx = idx
                 break
 
@@ -605,7 +590,7 @@ def delete_user_lr_record(
     def _matches(item: dict) -> bool:
         if not isinstance(item, dict):
             return False
-        for field in ("id", "saved_filename", "filename", "file_name", "file_id", "upload_id"):
+        for field in ("id", "saved_filename", "file_id", "upload_id"):
             val = str(item.get(field) or "").strip().lower()
             if val and val in target_keys_lower:
                 return True
@@ -698,7 +683,7 @@ def delete_user_upload_history(
     def _matches(item: dict) -> bool:
         if not isinstance(item, dict):
             return False
-        for field in ("id", "saved_filename", "filename", "file_name", "file_id", "upload_id"):
+        for field in ("id", "saved_filename", "file_id", "upload_id"):
             val = str(item.get(field) or "").strip().lower()
             if val and val in target_keys_lower:
                 return True

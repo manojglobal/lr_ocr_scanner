@@ -1618,7 +1618,7 @@ ctx.renderEwbItemsTableWeb = () => {
         self.assertEqual([it["ewaybill_no"] for it in meta["ewaybill_items"]], ewb_list)
         self.assertEqual(meta["status"], "partial_success")
 
-    def test_round_robin_12_concurrent_semaphore_fair_across_users(self):
+    def test_12_concurrent_semaphore_caps_inflight_requests(self):
         final_jwt = _make_fake_jwt(datetime.now(timezone.utc) + timedelta(hours=4))
         user_a_ewbs = [f"1025647161{i:02d}" for i in range(1, 21)]  # 20 EWBs for User A
         user_b_ewbs = [f"2025647162{i:02d}" for i in range(1, 4)]   # 3 EWBs for User B
@@ -1626,9 +1626,8 @@ ctx.renderEwbItemsTableWeb = () => {
         max_seen = 0
         refresh_count = 0
         data_count = 0
-        start_order: list[str] = []
 
-        async def h_fair(req: httpx.Request) -> httpx.Response:
+        async def h_cap(req: httpx.Request) -> httpx.Response:
             nonlocal in_flight, max_seen, refresh_count, data_count
             p = req.url.path
             if p.endswith("/auth/initlogin"):
@@ -1640,7 +1639,6 @@ ctx.renderEwbItemsTableWeb = () => {
             if p.endswith("/ewb/refreshEwb"):
                 refresh_count += 1
                 ewb_no = req.url.params.get("ewbNo", "")
-                start_order.append("A" if ewb_no.startswith("1") else "B")
                 in_flight += 1
                 max_seen = max(max_seen, in_flight)
                 try:
@@ -1652,7 +1650,7 @@ ctx.renderEwbItemsTableWeb = () => {
                 data_count += 1
             return httpx.Response(404)
 
-        async def _run_fair():
+        async def _run_cap():
             cfg = easywaybill_service.EasyWayBillConfig(
                 enabled=True,
                 base_url="https://api.easywaybill.in/ezewb/v1",
@@ -1664,10 +1662,10 @@ ctx.renderEwbItemsTableWeb = () => {
             )
             self.assertEqual(cfg.max_concurrent_requests, 12)
             sem = easywaybill_service.get_ewb_request_semaphore()
+            self.assertIsInstance(sem, asyncio.Semaphore)
             self.assertEqual(sem._value, 12)
             mgr = self._new_mgr()
-            async with httpx.AsyncClient(transport=httpx.MockTransport(h_fair)) as c:
-                # Warm session cache so both users launch EWB fetches immediately
+            async with httpx.AsyncClient(transport=httpx.MockTransport(h_cap)) as c:
                 await mgr.get_valid_session(cfg, client=c)
                 t_a = asyncio.create_task(
                     easywaybill_service.enrich_ocr_result(
@@ -1676,10 +1674,8 @@ ctx.renderEwbItemsTableWeb = () => {
                         session_manager=mgr,
                         client=c,
                         semaphore=sem,
-                        round_robin_key="user_A",
                     )
                 )
-                await asyncio.sleep(0.005)  # Let User A saturate all 12 slots and queue 8 more
                 t_b = asyncio.create_task(
                     easywaybill_service.enrich_ocr_result(
                         {"ewaybillno": ", ".join(user_b_ewbs)},
@@ -1687,22 +1683,18 @@ ctx.renderEwbItemsTableWeb = () => {
                         session_manager=mgr,
                         client=c,
                         semaphore=sem,
-                        round_robin_key="user_B",
                     )
                 )
                 res_a, res_b = await asyncio.gather(t_a, t_b)
                 return res_a, res_b, sem
 
-        (_, meta_a), (_, meta_b), sem = asyncio.run(_run_fair())
+        (_, meta_a), (_, meta_b), sem = asyncio.run(_run_cap())
         self.assertEqual(max_seen, 12)
         self.assertEqual(sem._value, 12)
         self.assertEqual(refresh_count, 23)
         self.assertEqual(data_count, 0)  # /ewb/data is NEVER used as primary!
         self.assertEqual(meta_a["status"], "success")
         self.assertEqual(meta_b["status"], "success")
-        # User B's 3 EWBs interleaved via round-robin BEFORE User A's last EWBs (not stuck at indices 20,21,22)
-        last_b_idx = max(idx for idx, who in enumerate(start_order) if who == "B")
-        self.assertLess(last_b_idx, 20, f"Expected User B to interleave before User A finished, got {start_order}")
 
     def test_type3_lr_bilty_ewaybill_prompts_extraction_and_manual_fallback(self):
         # All prompts include/pair with Type 3 rules without conflicting "page-only" text

@@ -1099,7 +1099,44 @@ class GeminiBackendService {
 
 
 
-      return jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode != 200) {
+        String detail = response.body.trim();
+        try {
+          final decoded = jsonDecode(response.body);
+          if (decoded is Map) {
+            final msg = (decoded['message'] ?? decoded['detail'] ?? decoded['error'])?.toString().trim();
+            if (msg != null && msg.isNotEmpty) {
+              detail = msg;
+            }
+          }
+        } catch (_) {
+          // Non-JSON error body (e.g. HTML 500/502 page)
+        }
+        if (response.statusCode == 401) {
+          return {
+            'success': false,
+            'status_code': 401,
+            'error_code': 'UNAUTHORIZED',
+            'error': 'Session expired. Please log in again.',
+          };
+        }
+        return {
+          'success': false,
+          'status_code': response.statusCode,
+          'error': detail.isNotEmpty
+              ? 'Server error (${response.statusCode}): $detail'
+              : 'Server error (${response.statusCode}). Please try again.',
+        };
+      }
+
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) {
+        return decoded;
+      }
+      return {
+        'success': false,
+        'error': 'Unexpected server response format during export.',
+      };
 
     } catch (e) {
 
@@ -1394,6 +1431,22 @@ class GeminiBackendService {
         errorMessage: detailMsg.isNotEmpty
             ? detailMsg
             : 'Multiple LR documents detected. Please upload documents belonging to only one LR at a time.',
+      );
+    }
+
+    if (statusCode == 401) {
+      return ExtractionResult.failure(
+        errorCode: 'UNAUTHORIZED',
+        errorMessage: 'Session expired. Please log in again.',
+      );
+    }
+
+    if (statusCode == 413) {
+      return ExtractionResult.failure(
+        errorCode: 'PAYLOAD_TOO_LARGE',
+        errorMessage: detailMsg.isNotEmpty
+            ? detailMsg
+            : 'File is too large. Please upload a file under 10 MB.',
       );
     }
 

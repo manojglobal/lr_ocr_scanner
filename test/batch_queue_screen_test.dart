@@ -54,7 +54,7 @@ class MockGeminiBackendService extends GeminiBackendService {
   }
 
   @override
-  Future<List<int>?> downloadExportedFile(String downloadUrl) async {
+  Future<List<int>?> downloadExportedFile(String downloadUrl, {String? sessionToken}) async {
     return [0x50, 0x4B, 0x03, 0x04];
   }
 }
@@ -156,6 +156,11 @@ void main() {
     controller.addImagePath('/docs/test_lr.jpg');
     final item = controller.items.first;
     _makeItemVerified(controller, item.id);
+    final verifiedCopy = controller.items.first.copyWith(status: BatchItemStatus.completed);
+    controller.removeItem(item.id);
+    controller.addItemDirectly(verifiedCopy);
+    final completedItem = controller.items.first;
+    expect(completedItem.status, BatchItemStatus.completed);
 
     await tester.pumpWidget(buildTestableWidget());
     await tester.pumpAndSettle();
@@ -178,7 +183,7 @@ void main() {
     expect(find.text('Are you sure you want to download 1 verified consignment note(s)?'), findsNothing);
   });
 
-  testWidgets('ExcelPreviewScreen generates Excel with in-place confirmation without opening ExcelGeneratedScreen', (tester) async {
+  testWidgets('ExcelPreviewScreen renders 58-column preview without commented Generate Excel bar or ExcelGeneratedScreen', (tester) async {
     controller.addImagePath('/docs/test_lr.jpg');
     final item = controller.items.first;
     _makeItemVerified(controller, item.id);
@@ -190,21 +195,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final genBtnFinder = find.textContaining('Generate Excel');
-    expect(genBtnFinder, findsOneWidget);
-
-    await tester.tap(genBtnFinder);
-    await tester.pumpAndSettle();
-
-    expect(find.text('Are you sure you want to generate the Excel sheet with 1 verified consignment note(s)?'), findsOneWidget);
-
-    // Tap Cancel
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Are you sure you want to generate the Excel sheet with 1 verified consignment note(s)?'), findsNothing);
-    // Verified: ExcelGeneratedScreen was NOT opened
     expect(find.byType(ExcelPreviewScreen), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Sheet 1: BNF Import Format (58 Columns)'), findsOneWidget);
+    expect(find.textContaining('Generate Excel'), findsNothing);
+    expect(find.byType(Tab), findsNothing);
+    await tester.pump(const Duration(milliseconds: 500));
   });
 
   testWidgets('BatchQueueScreen Download Excel invokes geminiService.exportExcelWithSnapshot for History persistence', (tester) async {

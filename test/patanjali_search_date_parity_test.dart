@@ -17,7 +17,6 @@ import 'package:ocr_to_excel/services/permission_service.dart';
 import 'package:ocr_to_excel/state/batch_controller.dart';
 import 'package:ocr_to_excel/views/screens/customization_driver_screen.dart';
 import 'package:ocr_to_excel/views/screens/edit_bilty_screen.dart';
-import 'package:ocr_to_excel/views/widgets/searchable_master_picker_sheet.dart';
 
 class _StubPermissionService extends PermissionService {}
 
@@ -202,7 +201,7 @@ void main() {
       expect(ctrlMulti.items.length, 1);
       expect(ctrlMulti.items.first.record['Customer Name *'], 'Patanjali Parivahan Private Limited');
 
-      // 3. Excel output keeps 52 BNF columns & exports Customer correctly
+      // 3. Excel output keeps 58 BNF columns & exports Customer correctly
       final itemForExcel = ctrl.items.first.copyWith(
         record: {
           ...ctrl.items.first.record,
@@ -213,7 +212,7 @@ void main() {
       final bytes = ExcelService().generateExcelBytes(items: [itemForExcel], schema: DocumentSchema.grBnf);
       final excel = Excel.decodeBytes(bytes);
       final sheet = excel.tables['Sheet1']!;
-      expect(sheet.maxColumns, 52);
+      expect(sheet.maxColumns, 58);
       expect(sheet.cell(CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: 1)).value?.toString(), 'Patanjali Parivahan Private Limited');
     });
   });
@@ -268,28 +267,31 @@ void main() {
       expect(validFieldFinder, findsOneWidget);
       expect(find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'DD/MM/YYYY'), findsNothing);
 
-      // Req 2: Department searchable picker (search "HYD" -> "PATANJALI-HYDERABAD")
-      await tester.tap(find.byKey(const Key('selector_custom_department')));
+      // Req 2: Department inline searchable dropdown (search "HYD" -> "PATANJALI-HYDERABAD")
+      final deptField = find.byKey(const Key('custom_department_field'));
+      await tester.tap(deptField);
       await tester.pumpAndSettle();
-      expect(find.byType(SearchableMasterPickerSheet), findsOneWidget);
-      await tester.enterText(find.byKey(const Key('picker_search_custom_department')), 'HYD');
+      await tester.enterText(deptField, 'HYD');
       await tester.pumpAndSettle();
       expect(find.text('PATANJALI-HYDERABAD'), findsOneWidget);
       await tester.tap(find.text('PATANJALI-HYDERABAD'));
       await tester.pumpAndSettle();
 
-      // Req 2: Counter searchable picker (search "MUM" -> "MUMBAI 01")
-      await tester.tap(find.byKey(const Key('selector_custom_counter')));
+      // Req 2: Counter inline searchable dropdown (search "MUM" -> "MUMBAI 01")
+      final counterField = find.byKey(const Key('custom_counter_field'));
+      await tester.tap(counterField);
       await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('picker_search_custom_counter')), 'MUM');
+      await tester.enterText(counterField, 'MUM');
       await tester.pumpAndSettle();
       await tester.tap(find.text('MUMBAI 01'));
       await tester.pumpAndSettle();
 
-      // Req 2: Product Type searchable picker (search "PTL" -> "Surface-PTL")
-      await tester.tap(find.byKey(const Key('selector_custom_product_type')));
+      // Req 2: Product Type inline searchable dropdown (search "PTL" -> "Surface-PTL")
+      final prodField = find.byKey(const Key('custom_product_type_field'));
+      await tester.ensureVisible(prodField);
+      await tester.tap(prodField);
       await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('picker_search_custom_product_type')), 'PTL');
+      await tester.enterText(prodField, 'PTL');
       await tester.pumpAndSettle();
       await tester.tap(find.text('Surface-PTL'));
       await tester.pumpAndSettle();
@@ -352,8 +354,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tab 4 Other Details has E-Way Bill Valid Upto and Invoice Date picker buttons
-      expect(find.byIcon(Icons.calendar_today), findsNWidgets(2));
+      // Tab 4 Other Details has Invoice Date picker button
+      expect(find.byIcon(Icons.calendar_today), findsOneWidget);
       await tester.tap(find.byIcon(Icons.calendar_today).first);
       await tester.pumpAndSettle();
       expect(find.byType(DatePickerDialog), findsOneWidget);
@@ -365,15 +367,14 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Switch to Tab 0 (Basic Details) to verify shared Vehicle Type picker still works identically
+      // Switch to Tab 0 (Basic Details) to verify inline Vehicle Type searchable dropdown
       await tester.tap(find.text('Basic Details'));
       await tester.pumpAndSettle();
-      final vehPickerBtn = find.byKey(const Key('picker_btn_Vehicle Type *'));
-      await tester.ensureVisible(vehPickerBtn);
-      await tester.tap(vehPickerBtn);
+      final vehField = find.byKey(const Key('field_Vehicle Type *'));
+      await tester.ensureVisible(vehField);
+      await tester.tap(vehField);
       await tester.pumpAndSettle();
-      expect(find.byType(SearchableMasterPickerSheet), findsOneWidget);
-      await tester.enterText(find.byKey(const Key('picker_search_Vehicle Type *')), '32 FT O');
+      await tester.enterText(vehField, '32 FT O');
       await tester.pumpAndSettle();
       await tester.tap(find.text('32 FT Open'));
       await tester.pumpAndSettle();

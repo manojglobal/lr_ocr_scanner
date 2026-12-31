@@ -95,7 +95,7 @@
         iconHtml = '<i data-lucide="clock" class="w-4 h-4 shrink-0 text-slate-500"></i>';
       }
 
-      return '<button type="button" onclick="window.MultiLrUI.switchTo(\'' + safeId + '\')" ' +
+      return '<button type="button" data-mlr-id="' + safeId + '" ' +
         'class="flex-1 min-w-[140px] flex items-center justify-center gap-1.5 px-3 py-1.5 ' +
         'rounded-lg border text-xs font-bold transition whitespace-nowrap ' + cls + '">' +
         iconHtml + '<span>' + safeLabel + ' &middot; ' + statusText + '</span></button>';
@@ -126,6 +126,11 @@
       const el = document.getElementById(id);
       if (el) {
         el.innerHTML = html;
+        el.querySelectorAll('[data-mlr-id]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            switchTo(btn.getAttribute('data-mlr-id'));
+          });
+        });
         el.classList.remove('hidden');
       }
     });

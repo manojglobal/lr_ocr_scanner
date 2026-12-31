@@ -1840,7 +1840,8 @@ class KeyValuePair(BaseModel):
 MULTI_DOCUMENT_CONSIGNMENT_RULE = """
 ### STEP 0B: MANDATORY PAGE-BY-PAGE CONSIGNMENT AUDIT & MULTI-LR CHECK
 Before extracting fields, inspect EVERY labeled page from Page 1 through the FINAL page (do NOT stop after reading the first LR):
-1. `page_lr_entries`: Output one entry for EACH attached page (`page_label`, `is_consignment_note`, `lr_number`, `doc_type`):
+1. `page_lr_entries`: Output EXACTLY one entry for EACH attached page (`page_label`, `is_consignment_note`, `lr_number`, `doc_type`):
+   - Do NOT miss, skip, or duplicate ANY page — if N pages are attached, output ALL N entries from Page 1 through Page N in order, carefully checking middle and final pages for a 2nd or 3rd distinct LR.
    - Set `is_consignment_note: true` ONLY when that page itself is a Lorry Receipt / Consignment Note / Bilty / C-Note receipt, and extract its LR tracking number into `lr_number`.
    - For Tax Invoices, E-Way Bills, Driving Licences, Vehicle RC, or photos, set `is_consignment_note: false` and `lr_number: ""`.
    - CRITICAL: Never treat invoice numbers, vehicle numbers, GSTINs, e-way bill numbers, or seal numbers as LR numbers.
@@ -1881,6 +1882,7 @@ Before extracting fields, inspect EVERY labeled page from Page 1 through the FIN
      * When multiple E-Way Bills or Consolidated E-Way Bill rows are present, also output their corresponding invoice numbers ("invoiceno"), invoice dates ("invoiedt"), E-Way Bill validity dates ("Valid Upto"), and individual invoice values ("valgoods", e.g. "651591, 261274, 342849") as comma-separated lists in the EXACT same row order; never copy one row's partial value onto another row or guess missing numbers.
      * Never guess missing/unreadable numbers and never fall back to the Consolidated E-Way Bill number; if no valid individual 12-digit number exists, return "".
    - These instructions take priority over any single-number E-Way Bill instruction below.
+   - CRITICAL JSON OUTPUT: Always return a complete JSON object including a non-empty `key_value_pairs` list with all extracted fields (do not stop after `page_lr_entries`).
 """
 
 
@@ -3540,6 +3542,7 @@ def _normalize_image_to_jpeg_bytes(
 def _preprocess_uploads_sync(
     upload_meta: list[tuple[str, str, bytes]],
     custom_prompt: str | None,
+    precomputed_pdf_pages: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Runs synchronous CPU-bound PDF parsing/rasterization and PIL resizing off the asyncio
@@ -3733,8 +3736,17 @@ def _preprocess_uploads_sync(
                     print(f"[PDF Detection] Document contains {pdf_page_count} page(s).")
 
                     found_target_page = False
-                    for p_idx, p in enumerate(pdf_doc):
-                        page_txt = p.get_text()
+                    can_reuse_precomputed = (
+                        isinstance(precomputed_pdf_pages, dict)
+                        and len(precomputed_pdf_pages.get("preview_bytes") or []) == pdf_page_count
+                        and len(precomputed_pdf_pages.get("page_texts") or []) == pdf_page_count
+                    )
+                    source_texts = (
+                        precomputed_pdf_pages["page_texts"]
+                        if can_reuse_precomputed
+                        else [p.get_text() for p in pdf_doc]
+                    )
+                    for p_idx, page_txt in enumerate(source_texts):
                         pdf_page_texts.append(page_txt)
                         txt_low = page_txt.lower()
                         active_prompt, prompt_type = _detect_customer_prompt_from_text(
@@ -3761,20 +3773,30 @@ def _preprocess_uploads_sync(
                             )
                         }
 
-                    for p_idx, p in enumerate(pdf_doc):
-                        try:
-                            pix = p.get_pixmap(dpi=150)
-                            pdf_all_preview_bytes.append(pix.tobytes("jpeg", jpg_quality=88))
-                            pdf_page_labels.append(f"Page {p_idx+1}")
-                        except Exception as p_ex:
-                            print(f"[PDF Preview Error] Failed rendering page {p_idx+1}: {p_ex}")
+                    if can_reuse_precomputed:
+                        pdf_all_preview_bytes.extend(precomputed_pdf_pages["preview_bytes"])
+                        reused_labels = precomputed_pdf_pages.get("page_labels") or []
+                        if len(reused_labels) == pdf_page_count:
+                            pdf_page_labels.extend(reused_labels)
+                        else:
+                            pdf_page_labels.extend([f"Page {i + 1}" for i in range(pdf_page_count)])
+                        print(f"[PDF Preview] Reused {len(pdf_all_preview_bytes)} pre-rendered page(s) (skipped re-render)")
+                    else:
+                        for p_idx, p in enumerate(pdf_doc):
+                            try:
+                                pix = p.get_pixmap(dpi=150)
+                                pdf_all_preview_bytes.append(pix.tobytes("jpeg", jpg_quality=88))
+                                pdf_page_labels.append(f"Page {p_idx+1}")
+                            except Exception as p_ex:
+                                print(f"[PDF Preview Error] Failed rendering page {p_idx+1}: {p_ex}")
 
                     if pdf_all_preview_bytes:
                         t_idx = target_page_idx if target_page_idx < len(pdf_all_preview_bytes) else 0
                         pdf_preview_bytes = pdf_all_preview_bytes[t_idx]
                         b64_str = base64.b64encode(pdf_preview_bytes).decode("utf-8")
                         preview_image_data_url = f"data:image/jpeg;base64,{b64_str}"
-                        print(f"[PDF Preview] Rendered {len(pdf_all_preview_bytes)} page(s) at 150 DPI (primary page: {t_idx+1})")
+                        if not can_reuse_precomputed:
+                            print(f"[PDF Preview] Rendered {len(pdf_all_preview_bytes)} page(s) at 150 DPI (primary page: {t_idx+1})")
                         try:
                             with Image.open(io.BytesIO(pdf_preview_bytes)) as pdf_pil:
                                 is_yellow_image = is_orange_yellow_image(pdf_pil)
@@ -4071,7 +4093,8 @@ def _parse_gemini_ocr_json(cleaned_text: str, finish_reason: str) -> dict[str, A
         parsed = json.loads(cleaned_text + "".join(reversed(stack)))
 
     if not isinstance(parsed, dict) or not isinstance(parsed.get("key_value_pairs"), list):
-        raise ValueError("Incomplete OCR JSON structure: missing object or key_value_pairs list.")
+        found_keys = sorted(parsed.keys()) if isinstance(parsed, dict) else type(parsed).__name__
+        raise ValueError(f"Incomplete OCR JSON structure: missing object or key_value_pairs list (keys={found_keys}).")
     return parsed
 
 
@@ -4155,7 +4178,8 @@ async def extract_handwriting(
         (uf.filename or f"doc_{idx+1}", uf.content_type or "", b)
         for idx, (uf, b) in enumerate(zip(all_uploads, upload_bytes_list))
     ]
-    prep = await asyncio.to_thread(_preprocess_uploads_sync, upload_meta, custom_prompt)
+    precomputed_split_pages = multi_lr_service.get_current_split_pages()
+    prep = await asyncio.to_thread(_preprocess_uploads_sync, upload_meta, custom_prompt, precomputed_split_pages)
     if prep.get("rejected") is not None:
         rej = prep["rejected"]
         if is_single_pdf_multi_lr and getattr(rej, "status_code", 0) == 422:
@@ -4205,15 +4229,23 @@ async def extract_handwriting(
     print(f"[Step 3/5] Initializing Gemini model ('{MODEL_NAME}') with [{prompt_type}] prompt...")
     model = genai.GenerativeModel(MODEL_NAME)
 
-    # Optimal Multi-LR fast path: lightweight 96 DPI single-task triage BEFORE full OCR
-    # avoids throwing away a giant full-PDF OCR call and eliminates non-deterministic misses.
+    # Optimal Multi-LR fast path: parallel 3-page chunk triage BEFORE full OCR
+    # avoids throwing away a giant full-PDF OCR call and detects page rotations at zero extra API cost.
     if is_single_pdf_multi_lr and mime_type == "application/pdf" and pdf_page_count >= 2:
+        triage_rotations: dict[int, int] = {}
         try:
-            thumb_bytes, thumb_texts, thumb_labels = await asyncio.to_thread(
-                multi_lr_service.render_pdf_preview_bytes_sync, raw_upload_bytes, 96
-            )
+            if len(pdf_all_preview_bytes) == pdf_page_count:
+                thumb_bytes = await asyncio.to_thread(
+                    multi_lr_service.downscale_preview_bytes_sync, pdf_all_preview_bytes, 0.8, 84
+                )
+                thumb_texts = prep.get("pdf_page_texts") or []
+                thumb_labels = prep.get("pdf_page_labels") or []
+            else:
+                thumb_bytes, thumb_texts, thumb_labels = await asyncio.to_thread(
+                    multi_lr_service.render_pdf_preview_bytes_sync, raw_upload_bytes, 96
+                )
             triage_groups = await asyncio.to_thread(
-                multi_lr_service.triage_pdf_lr_groups_gemini,
+                multi_lr_service.triage_pdf_chunks_parallel_gemini,
                 model=model,
                 thumbnail_bytes_list=thumb_bytes,
                 page_labels=thumb_labels,
@@ -4222,10 +4254,24 @@ async def extract_handwriting(
                 to_gemini_schema_fn=_to_gemini_compatible_schema,
                 normalize_lr_fn=_normalize_lr_candidate,
                 clean_grno_fn=_clean_grno,
+                chunk_size=3,
+                rotations_out=triage_rotations,
             )
         except Exception as triage_exc:
             print(f"[Multi-LR Triage] Skipped due to error: {triage_exc}")
             triage_groups = None
+
+        if triage_rotations and len(pdf_all_preview_bytes) == pdf_page_count:
+            def _apply_rotations() -> list[bytes]:
+                updated = list(pdf_all_preview_bytes)
+                for p_idx, cw_deg in sorted(triage_rotations.items()):
+                    if 0 <= p_idx < len(updated):
+                        updated[p_idx] = multi_lr_service.rotate_image_bytes_cw(updated[p_idx], cw_deg, quality=88)
+                return updated
+
+            pdf_all_preview_bytes = await asyncio.to_thread(_apply_rotations)
+            gemini_page_bytes = list(pdf_all_preview_bytes)
+            print(f"[Auto-Rotate] Rotated page(s) {[(p + 1, d) for p, d in sorted(triage_rotations.items())]} upright before OCR.")
 
         if isinstance(triage_groups, list) and len(triage_groups) >= 2:
             print(f"[Multi-LR Triage] Detected {len(triage_groups)} LR groups prior to OCR; splitting immediately.")
@@ -4284,9 +4330,9 @@ async def extract_handwriting(
         else:
             gemini_parts.append(active_prompt + "\n" + MULTI_DOCUMENT_CONSIGNMENT_RULE)
 
-        def _sync_gemini_call():
+        def _sync_gemini_call(parts_to_send):
             return model.generate_content(
-                gemini_parts,
+                parts_to_send,
                 generation_config=genai.GenerationConfig(
                     response_mime_type="application/json",
                     response_schema=_to_gemini_compatible_schema(GeminiOCRResponse),
@@ -4306,8 +4352,17 @@ async def extract_handwriting(
         gemini_elapsed_s = 0.0
 
         for attempt in (1, 2):
+            attempt_parts = (
+                gemini_parts
+                if attempt == 1
+                else [
+                    *gemini_parts,
+                    "IMPORTANT: Your previous response was invalid or omitted `key_value_pairs`. "
+                    "Return a complete valid JSON object matching the schema with ALL extracted fields inside a non-empty `key_value_pairs` list.",
+                ]
+            )
             t_gemini_start = loop.time()
-            response = await asyncio.to_thread(_sync_gemini_call)
+            response = await asyncio.to_thread(_sync_gemini_call, attempt_parts)
             gemini_elapsed_s = loop.time() - t_gemini_start
             print("[Step 5/5] Response received from Gemini. Parsing JSON into key-value pairs...")
 
@@ -4349,7 +4404,8 @@ async def extract_handwriting(
                     f"cleaned_chars={len(cleaned_text)} line_count={diag['line_count']} "
                     f"prompt_tokens={diag['prompt_tokens']} output_tokens={diag['output_tokens']} "
                     f"total_tokens={diag['total_tokens']} "
-                    f"err_pos={getattr(json_exc, 'pos', None)} err_line={getattr(json_exc, 'lineno', None)} err_col={getattr(json_exc, 'colno', None)}"
+                    f"err_pos={getattr(json_exc, 'pos', None)} err_line={getattr(json_exc, 'lineno', None)} err_col={getattr(json_exc, 'colno', None)} "
+                    f"err_type={type(json_exc).__name__} err={json_exc}"
                 )
                 if attempt == 1 and not is_disconn:
                     print("[Gemini Retry] Invalid JSON response; retrying once...")
@@ -4688,10 +4744,8 @@ async def extract_handwriting(
         data_dict = canonicalize_extracted_data(data_dict, web_mode=is_web)
 
         try:
-            ewb_rr_key = str((actor or {}).get("id") or (actor or {}).get("mobile") or "").strip()
             data_dict, ewaybill_enrichment = await easywaybill_service.enrich_ocr_result(
                 data_dict,
-                round_robin_key=ewb_rr_key or None,
             )
             if ewaybill_enrichment.get("status") in ("success", "partial_success", "verified"):
                 _post_ewb_recompute_delivery_fields(data_dict, web_mode=is_web)
@@ -5324,7 +5378,6 @@ async def lookup_ewaybill_details(
     manually updates the E-Way Bill number and explicitly clicks Refresh.
     """
     actor = _require_authenticated_user(request=request, authorization=authorization)
-    ewb_rr_key = str((actor or {}).get("id") or (actor or {}).get("mobile") or "").strip()
 
     is_web = str(req.client_source or "").strip().lower() == "web"
     manual_set = {str(k).strip() for k in (req.manual_fields or []) if str(k).strip()}
@@ -5336,7 +5389,6 @@ async def lookup_ewaybill_details(
             manual_fields=manual_set,
             requested_ewaybill_no=req.ewaybill_no,
             ocr_field_values=req.ocr_field_values,
-            round_robin_key=ewb_rr_key or None,
         )
         if enrichment_meta.get("status") in ("success", "partial_success", "verified"):
             _post_ewb_recompute_delivery_fields(enriched_data, web_mode=is_web)
@@ -6174,6 +6226,15 @@ class ExportMetaRequest(BaseModel):
 _USER_EXCEL_BYTES_CACHE: dict[str, bytes] = {}
 _USER_EXCEL_OWNER_CACHE: dict[str, dict[str, str]] = {}
 _USER_EXCEL_CACHE_LOCK = threading.RLock()
+_MAX_USER_EXCEL_CACHE_ITEMS = 50
+
+
+def _evict_user_excel_cache_locked() -> None:
+    """Caps ephemeral Excel RAM caches at _MAX_USER_EXCEL_CACHE_ITEMS (caller holds _USER_EXCEL_CACHE_LOCK)."""
+    while len(_USER_EXCEL_BYTES_CACHE) > _MAX_USER_EXCEL_CACHE_ITEMS:
+        first_k = next(iter(_USER_EXCEL_BYTES_CACHE))
+        _USER_EXCEL_BYTES_CACHE.pop(first_k, None)
+        _USER_EXCEL_OWNER_CACHE.pop(first_k, None)
 
 def _build_dual_workbooks_sync(
     docs: list[SingleDocumentExport],
@@ -6343,10 +6404,7 @@ async def api_export_excel_meta(
         _USER_EXCEL_OWNER_CACHE[audit_filename] = owner_meta
         _USER_EXCEL_OWNER_CACHE[export_id] = owner_meta
         _USER_EXCEL_OWNER_CACHE[alias_name] = owner_meta
-        while len(_USER_EXCEL_BYTES_CACHE) > 50:
-            first_k = next(iter(_USER_EXCEL_BYTES_CACHE))
-            _USER_EXCEL_BYTES_CACHE.pop(first_k, None)
-            _USER_EXCEL_OWNER_CACHE.pop(first_k, None)
+        _evict_user_excel_cache_locked()
 
     persist_res = await asyncio.to_thread(
         _persist_export_outputs_sync,
@@ -6456,6 +6514,7 @@ def _load_fallback_download_bytes_sync(
                 _USER_EXCEL_BYTES_CACHE[safe_name] = clean_bytes
                 if owner_meta is not None:
                     _USER_EXCEL_OWNER_CACHE[safe_name] = owner_meta
+                _evict_user_excel_cache_locked()
             return clean_bytes
         except Exception as e_stream:
             print(f"[Export Download Stream Error] {e_stream}")
@@ -7235,7 +7294,7 @@ async def delete_user_cloud_lr(
                         reason="LR deleted from batch by user"
                     )
     except Exception as e:
-        logger.warning(f"[delete_user_cloud_lr] Lifecycle sync notice: {e}")
+        print(f"[delete_user_cloud_lr] Lifecycle sync notice: {e}")
 
     return result
 
@@ -7363,7 +7422,7 @@ async def get_single_file_metadata(
 
 class RecordLifecycleEventRequest(BaseModel):
     file_id_or_name: str
-    action: str  # "edit", "export", "delete", "create"
+    action: str  # "edit", "export", "delete"
     user_name: str = ""
     details: Any = None
     file_type: str | None = None
@@ -7381,41 +7440,32 @@ async def record_lifecycle_event(
     actor = _require_authenticated_user(request=request, authorization=authorization)
     action = (req.action or "").lower().strip()
     actor_name = actor["user_name"]
-    res = None
-    if action in ("edit", "export", "delete"):
-        meta = _require_owned_lifecycle_entry(req.file_id_or_name, actor)
-        target_id = meta["file_id"]
-        if action == "edit":
-            res = file_lifecycle_service.record_file_edit(
-                file_id_or_path=target_id,
-                user_name=actor_name,
-                action="manual_edit",
-                details=req.details,
-                diff=req.diff,
-                new_data=req.new_data
-            )
-        elif action == "export":
-            res = file_lifecycle_service.record_file_export(
-                file_id_or_path=target_id,
-                user_name=actor_name,
-                destination="client_export",
-                extra_details={"details": req.details} if req.details else None
-            )
-        elif action == "delete":
-            res = file_lifecycle_service.record_file_deletion(
-                file_id_or_path=target_id,
-                user_name=actor_name,
-                reason=str(req.details or "Deleted by user")
-            )
-    elif action == "create":
-        res = file_lifecycle_service.record_file_creation(
-            file_path=req.file_id_or_name,
-            file_type=req.file_type or "unknown",
+    if action not in ("edit", "export", "delete"):
+        raise HTTPException(status_code=400, detail="Unsupported lifecycle action.")
+
+    meta = _require_owned_lifecycle_entry(req.file_id_or_name, actor)
+    target_id = meta["file_id"]
+    if action == "edit":
+        res = file_lifecycle_service.record_file_edit(
+            file_id_or_path=target_id,
             user_name=actor_name,
-            user_mobile=actor["user_mobile"],
-            user_id=actor["user_id"],
-            custom_meta={"details": req.details, "user_id": actor["user_id"], "user_mobile": actor["user_mobile"]} if req.details else {"user_id": actor["user_id"], "user_mobile": actor["user_mobile"]},
-            initial_data=req.new_data
+            action="manual_edit",
+            details=req.details,
+            diff=req.diff,
+            new_data=req.new_data
+        )
+    elif action == "export":
+        res = file_lifecycle_service.record_file_export(
+            file_id_or_path=target_id,
+            user_name=actor_name,
+            destination="client_export",
+            extra_details={"details": req.details} if req.details else None
+        )
+    else:
+        res = file_lifecycle_service.record_file_deletion(
+            file_id_or_path=target_id,
+            user_name=actor_name,
+            reason=str(req.details or "Deleted by user")
         )
     return {"success": True, "action": action, "entry": res}
 

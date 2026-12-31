@@ -138,5 +138,43 @@ class TestUnverifiedRemovalBackend(unittest.TestCase):
         self.assertEqual(len(user_b_data["active_batch"]), 1, "User B's data must remain intact")
         self.assertEqual(user_b_data["active_batch"][0]["id"], "doc-b")
 
+    def test_same_filename_does_not_overwrite_or_delete_other_lr(self):
+        """Two distinct LRs sharing generic filename 'scan.pdf' must never collide."""
+        user_cloud_service.record_uploaded_lr(self.test_mobile, {
+            "id": "lr-scan-1",
+            "filename": "scan.pdf",
+            "saved_filename": "LR_20261231_001_scan.pdf",
+            "data": {"LR No *": "10001"},
+        })
+        user_cloud_service.record_uploaded_lr(self.test_mobile, {
+            "id": "lr-scan-2",
+            "filename": "scan.pdf",
+            "saved_filename": "LR_20261231_002_scan.pdf",
+            "data": {"LR No *": "10002"},
+        })
+
+        data_after_upload = user_cloud_service.get_user_cloud_data(self.test_mobile)
+        self.assertEqual({d["id"] for d in data_after_upload["active_batch"]}, {"lr-scan-1", "lr-scan-2"})
+        self.assertEqual({d["id"] for d in data_after_upload["uploaded_lrs"]}, {"lr-scan-1", "lr-scan-2"})
+
+        # Delete first scan.pdf (even when caller also passes generic 'scan.pdf')
+        user_cloud_service.delete_user_lr_record(
+            self.test_mobile,
+            ["lr-scan-1", "scan.pdf", "LR_20261231_001_scan.pdf"],
+        )
+
+        # Save batch with second scan.pdf -> must remain intact and NOT be dismissed by 'scan.pdf'
+        user_cloud_service.save_user_active_batch(self.test_mobile, [{
+            "id": "lr-scan-2",
+            "filename": "scan.pdf",
+            "saved_filename": "LR_20261231_002_scan.pdf",
+            "data": {"LR No *": "10002"},
+            "is_verified": True,
+        }])
+
+        data_after_delete = user_cloud_service.get_user_cloud_data(self.test_mobile)
+        self.assertEqual([d["id"] for d in data_after_delete["active_batch"]], ["lr-scan-2"])
+        self.assertEqual([d["id"] for d in data_after_delete["uploaded_lrs"]], ["lr-scan-2"])
+
 if __name__ == "__main__":
     unittest.main()
