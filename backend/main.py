@@ -2198,13 +2198,8 @@ def serve_static_asset(file_path: str, request: Request, v: str | None = Query(d
     asset_hash = _get_file_short_hash(candidate)
     version = _get_web_version_info()["version"]
     etag = f'"{asset_hash}"'
-    cache_control = (
-        "public, max-age=31536000, immutable"
-        if (v and v.strip() == asset_hash)
-        else "no-cache, must-revalidate"
-    )
     headers = {
-        "Cache-Control": cache_control,
+        "Cache-Control": "no-cache",
         "ETag": etag,
         "X-App-Version": version,
     }
@@ -2232,22 +2227,25 @@ def get_web_version():
 
 @app.get("/")
 @app.get("/web")
-def serve_web_component():
+def serve_web_component(request: Request):
     index_file = os.path.join(STATIC_DIR, "index.html")
     if os.path.exists(index_file):
         version_info = _get_web_version_info()
+        etag = f'"{version_info["version"]}"'
+        headers = {
+            "Cache-Control": "no-cache",
+            "ETag": etag,
+            "X-App-Version": version_info["version"],
+        }
+        inm = request.headers.get("if-none-match", "")
+        if inm:
+            tokens = [t.strip().removeprefix("W/") for t in inm.split(",")]
+            if etag in tokens or "*" in tokens:
+                return Response(status_code=304, headers=headers)
         with open(index_file, "r", encoding="utf-8") as f:
             html = f.read()
         html = _inject_web_versioning(html, version_info)
-        return HTMLResponse(
-            content=html,
-            headers={
-                "Cache-Control": "no-cache, no-store, must-revalidate",
-                "Pragma": "no-cache",
-                "Expires": "0",
-                "X-App-Version": version_info["version"],
-            }
-        )
+        return HTMLResponse(content=html, headers=headers)
     return {
         "status": "online",
         "service": "OCR to Excel Dual-Component Studio",

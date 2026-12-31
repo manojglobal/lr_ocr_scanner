@@ -35,13 +35,23 @@ class TestWebVersioningAndPermanentBoxPacking(unittest.TestCase):
             resp = self.client.get(route)
             self.assertEqual(resp.status_code, 200)
             self.assertEqual(resp.headers.get("x-app-version"), version)
-            cc = resp.headers.get("cache-control", "")
-            self.assertIn("no-cache", cc)
-            self.assertIn("no-store", cc)
-            self.assertIn("must-revalidate", cc)
+            self.assertEqual(resp.headers.get("cache-control"), "no-cache")
+            self.assertEqual(resp.headers.get("etag"), f'"{version}"')
             self.assertIn(f'/static/multi_lr.js?v={multi_lr_hash}', resp.text)
             self.assertIn(f'<meta name="app-version" content="{version}" />', resp.text)
             self.assertIn(f'window.__APP_VERSION__ = "{version}";', resp.text)
+            self.assertIn('<meta http-equiv="Cache-Control" content="no-cache" />', resp.text)
+            self.assertNotIn('http-equiv="Pragma"', resp.text)
+            self.assertNotIn('http-equiv="Expires"', resp.text)
+            self.assertNotIn("no-store", resp.headers.get("cache-control", ""))
+
+            # Same version ETag -> 304 so browser reuses cached HTML
+            not_mod = self.client.get(route, headers={"If-None-Match": f'"{version}"'})
+            self.assertEqual(not_mod.status_code, 304)
+
+            # Different version ETag -> 200 fresh HTML
+            stale = self.client.get(route, headers={"If-None-Match": '"000000000000"'})
+            self.assertEqual(stale.status_code, 200)
 
     def test_02_version_and_health_endpoints(self):
         v_resp = self.client.get("/api/version")
@@ -59,28 +69,32 @@ class TestWebVersioningAndPermanentBoxPacking(unittest.TestCase):
         info = main._get_web_version_info()
         asset_hash = info["assets"]["multi_lr.js"]
 
-        # Version-matched request -> immutable long-term cache
+        # Cache-Control: no-cache lets the browser store and revalidate via ETag
         ok_ver = self.client.get(f"/static/multi_lr.js?v={asset_hash}")
         self.assertEqual(ok_ver.status_code, 200)
-        self.assertIn("immutable", ok_ver.headers.get("cache-control", ""))
+        self.assertEqual(ok_ver.headers.get("cache-control"), "no-cache")
+        self.assertIsNone(ok_ver.headers.get("pragma"))
         self.assertEqual(ok_ver.headers.get("etag"), f'"{asset_hash}"')
         self.assertEqual(ok_ver.headers.get("x-app-version"), info["version"])
 
-        # Matching If-None-Match -> 304 Not Modified
+        # Same version/ETag -> 304 Not Modified (browser reuses cached file)
         not_mod = self.client.get(
             f"/static/multi_lr.js?v={asset_hash}",
             headers={"If-None-Match": f'"{asset_hash}"'},
         )
         self.assertEqual(not_mod.status_code, 304)
 
-        # Unversioned or stale ?v=... -> must revalidate
+        # Unversioned or changed ETag -> 200 with fresh file and no-cache
         unver = self.client.get("/static/multi_lr.js")
         self.assertEqual(unver.status_code, 200)
-        self.assertEqual(unver.headers.get("cache-control"), "no-cache, must-revalidate")
+        self.assertEqual(unver.headers.get("cache-control"), "no-cache")
 
-        stale = self.client.get("/static/multi_lr.js?v=000000000000")
+        stale = self.client.get(
+            f"/static/multi_lr.js?v={asset_hash}",
+            headers={"If-None-Match": '"000000000000"'},
+        )
         self.assertEqual(stale.status_code, 200)
-        self.assertEqual(stale.headers.get("cache-control"), "no-cache, must-revalidate")
+        self.assertEqual(stale.headers.get("cache-control"), "no-cache")
 
         # Traversal blocked
         trav = self.client.get("/static/..%2Fmain.py")

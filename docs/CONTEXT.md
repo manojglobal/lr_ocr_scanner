@@ -157,8 +157,8 @@ The Backend (`LR_FORMAT_58_HEADERS`, with compatibility aliases `LR_FORMAT_52_HE
 
 | Endpoint | Method | Payload / Params | Description |
 |---|:---:|---|---|
-| `/` & `/web` | `GET` | None | Serves [`backend/static/index.html`](../backend/static/index.html) with automatic `?v=<hash>` asset rewriting, `window.__APP_VERSION__`, `X-App-Version`, and `no-cache, no-store, must-revalidate`. |
-| `/static/{file_path}` | `GET` | Optional query: `v` | Serves static assets with `ETag`, `X-App-Version`, `immutable` caching when `?v` matches the SHA-256 short hash, and `no-cache, must-revalidate` otherwise (traversal-protected). |
+| `/` & `/web` | `GET` | None | Serves [`backend/static/index.html`](../backend/static/index.html) with automatic `?v=<hash>` asset rewriting, `window.__APP_VERSION__`, `X-App-Version`, `ETag` (`304 Not Modified` when unchanged), and `Cache-Control: no-cache`. |
+| `/static/{file_path}` | `GET` | Optional query: `v` | Serves static assets with `ETag` (`304 Not Modified` when unchanged), `X-App-Version`, and `Cache-Control: no-cache` (traversal-protected). |
 | `/api/version` | `GET` | None | Returns automatic frontend build version (`version`) and per-asset hashes (`assets`) with `no-store`. |
 | `/api/health` | `GET` | None | Healthcheck reporting status, model, `app_version`, and endpoints. |
 | `/api/config` | `GET` | None | Serves centralized remote config (`server_config.json` / environment). |
@@ -317,8 +317,9 @@ ocr_to_excel/
 
 * **Automatic Web Frontend Versioning & Cache Busting (`backend/main.py`, `backend/static/index.html`)**:
   * Added `_get_file_short_hash()`, `_get_web_version_info()` (12-char SHA-256 cached by `(mtime_ns, size)` across `index.html` and `.js`/`.css` assets under `backend/static/`), and `_inject_web_versioning()`. Zero manual version bumping is required — modifying any frontend file automatically updates both the asset hash and `app_version`.
-  * `GET /` and `GET /web` now rewrite local `/static/*` URLs (e.g., `/static/multi_lr.js?v=<hash>`), inject `<meta name="app-version">` and `window.__APP_VERSION__`, and serve with `Cache-Control: no-cache, no-store, must-revalidate` and `X-App-Version`.
-  * Replaced the plain `StaticFiles` mount for `/static` with `GET /static/{file_path:path}` enforcing `realpath` traversal protection, `ETag` / `304 Not Modified`, `Cache-Control: public, max-age=31536000, immutable` when `?v=<current_hash>` matches, and `no-cache, must-revalidate` when unversioned or stale.
+  * `GET /` and `GET /web` now rewrite local `/static/*` URLs (e.g., `/static/multi_lr.js?v=<hash>`), inject `<meta name="app-version">` and `window.__APP_VERSION__`, and serve with `Cache-Control: no-cache`, `ETag` (`304 Not Modified` when unchanged), and `X-App-Version`.
+  * Replaced the plain `StaticFiles` mount for `/static` with `GET /static/{file_path:path}` enforcing `realpath` traversal protection, `ETag` / `304 Not Modified`, `X-App-Version`, and `Cache-Control: no-cache` so browsers always revalidate with the server and reuse the cached file when unchanged.
+  * Added HTML `<meta http-equiv="Cache-Control" content="no-cache" />` in `backend/static/index.html`.
   * Added `GET /api/version` (`no-store`) and `"app_version"` in `GET /api/health`.
   * Added a subtle bottom-right version badge (`#appVersionBadge`) and a non-destructive top-center update banner (`#appUpdateBanner`) in `backend/static/index.html` that polls `GET /api/version` on tab visibility and every 5 minutes, offering **Reload** / **Later** without force-reloading mid-edit.
 * **Permanent `"Box"` in `Packing` Column (`backend/main.py`, `backend/static/index.html`)**:
