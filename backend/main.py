@@ -2185,11 +2185,26 @@ def _guess_static_media_type(file_path: str) -> str:
     return guessed or "application/octet-stream"
 
 
+@app.middleware("http")
+async def add_app_version_header(request: Request, call_next):
+    response = await call_next(request)
+    if "x-app-version" not in response.headers:
+        response.headers["X-App-Version"] = _get_web_version_info()["version"]
+    existing_expose = response.headers.get("access-control-expose-headers", "")
+    expose_items = [h.strip() for h in existing_expose.split(",") if h.strip()]
+    if not any(h.lower() == "x-app-version" for h in expose_items):
+        expose_items.append("X-App-Version")
+        response.headers["Access-Control-Expose-Headers"] = ", ".join(expose_items)
+    return response
+
+
 @app.get("/static/{file_path:path}")
 def serve_static_asset(file_path: str, request: Request, v: str | None = Query(default=None)):
     raw_rel = str(file_path or "").replace("\\", "/").lstrip("/")
     if not raw_rel or ".." in raw_rel.split("/"):
         raise HTTPException(status_code=404, detail="Static file not found.")
+    if raw_rel.lower() == "index.html":
+        return serve_web_component(request)
     base_dir = os.path.realpath(STATIC_DIR)
     candidate = os.path.realpath(os.path.join(base_dir, raw_rel))
     if not candidate.startswith(base_dir + os.sep) or not os.path.isfile(candidate):

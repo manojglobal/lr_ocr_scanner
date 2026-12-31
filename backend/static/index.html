@@ -22776,7 +22776,12 @@
   <script>
     (function () {
       const currentVersion = typeof window.__APP_VERSION__ === 'string' ? window.__APP_VERSION__ : '';
+      const reloadKey = 'bnf_reloaded_for_version';
       let dismissedVersion = '';
+      let lastCheckMs = 0;
+      let pendingVersion = '';
+      let pendingTimer = null;
+      let activeFetches = 0;
       const badge = document.getElementById('appVersionBadge');
       const banner = document.getElementById('appUpdateBanner');
       const bannerText = document.getElementById('appUpdateBannerText');
@@ -22788,6 +22793,7 @@
       }
       if (reloadBtn) {
         reloadBtn.addEventListener('click', function () {
+          try { sessionStorage.removeItem(reloadKey); } catch (_e) {}
           window.location.reload();
         });
       }
@@ -22800,29 +22806,92 @@
         });
       }
 
-      async function checkForWebAppUpdate() {
+      function isSafeToAutoReload() {
+        const active = document.querySelector('.screen-view.active');
+        const id = active ? active.id : '';
+        return id !== 'screen3_ocr' && id !== 'screen4_edit' && id !== 'screen4b_customization';
+      }
+
+      function showUpdateBanner(latest) {
+        if (!banner || !bannerText || latest === dismissedVersion) return;
+        banner.dataset.version = latest;
+        bannerText.textContent = 'New version available (v.' + latest + ').';
+        banner.classList.remove('hidden');
+      }
+
+      function handleNewVersion(latest) {
+        const target = typeof latest === 'string' ? latest.trim() : '';
+        if (!currentVersion || !target || target === currentVersion) return;
+        pendingVersion = target;
+        if (pendingTimer) return;
+        pendingTimer = setTimeout(function () {
+          pendingTimer = null;
+          const ver = pendingVersion;
+          if (!ver || ver === currentVersion) return;
+          if (activeFetches === 0 && isSafeToAutoReload()) {
+            let alreadyReloaded = '';
+            try { alreadyReloaded = sessionStorage.getItem(reloadKey) || ''; } catch (_e) {}
+            if (alreadyReloaded !== ver) {
+              try { sessionStorage.setItem(reloadKey, ver); } catch (_e) {}
+              window.location.reload();
+              return;
+            }
+          }
+          showUpdateBanner(ver);
+        }, 300);
+      }
+
+      async function checkForWebAppUpdate(force) {
         if (!currentVersion || typeof fetch !== 'function') return;
+        const now = Date.now();
+        if (!force && now - lastCheckMs < 5000) return;
+        lastCheckMs = now;
         try {
           const resp = await fetch('/api/version', { cache: 'no-store' });
           if (!resp.ok) return;
           const data = await resp.json();
           const latest = data && typeof data.version === 'string' ? data.version.trim() : '';
-          if (!latest || latest === currentVersion || latest === dismissedVersion) return;
-          if (banner && bannerText) {
-            banner.dataset.version = latest;
-            bannerText.textContent = 'New version available (v.' + latest + ').';
-            banner.classList.remove('hidden');
-          }
+          handleNewVersion(latest);
         } catch (_err) {
           // Ignore transient offline/network errors during background version checks.
         }
       }
 
+      // Passive version check on every same-origin API response (zero extra requests).
+      if (typeof window.fetch === 'function' && !window.fetch.__bnfVersionWrapped) {
+        const nativeFetch = window.fetch.bind(window);
+        const wrappedFetch = async function () {
+          const arg0 = arguments[0];
+          const urlStr = typeof arg0 === 'string' ? arg0 : (arg0 && arg0.url ? arg0.url : '');
+          const isVersionEndpoint = urlStr.indexOf('/api/version') !== -1;
+          if (!isVersionEndpoint) activeFetches++;
+          try {
+            const resp = await nativeFetch.apply(window, arguments);
+            if (!isVersionEndpoint && resp && resp.headers) {
+              const serverVer = resp.headers.get('X-App-Version');
+              if (serverVer && serverVer !== currentVersion) {
+                handleNewVersion(serverVer);
+              }
+            }
+            return resp;
+          } finally {
+            if (!isVersionEndpoint) activeFetches = Math.max(0, activeFetches - 1);
+          }
+        };
+        wrappedFetch.__bnfVersionWrapped = true;
+        window.fetch = wrappedFetch;
+      }
+
       window.checkForWebAppUpdate = checkForWebAppUpdate;
       document.addEventListener('visibilitychange', function () {
-        if (document.visibilityState === 'visible') checkForWebAppUpdate();
+        if (document.visibilityState === 'visible') checkForWebAppUpdate(false);
       });
-      setInterval(checkForWebAppUpdate, 5 * 60 * 1000);
+      window.addEventListener('focus', function () { checkForWebAppUpdate(false); });
+      window.addEventListener('pageshow', function (ev) {
+        if (ev && ev.persisted) checkForWebAppUpdate(true);
+      });
+      setInterval(function () { checkForWebAppUpdate(true); }, 60 * 1000);
+      checkForWebAppUpdate(true);
     })();
   </script>
 

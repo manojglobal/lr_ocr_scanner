@@ -31,7 +31,7 @@ class TestWebVersioningAndPermanentBoxPacking(unittest.TestCase):
         version = version_info["version"]
         multi_lr_hash = version_info["assets"]["multi_lr.js"]
 
-        for route in ("/", "/web"):
+        for route in ("/", "/web", "/static/index.html"):
             resp = self.client.get(route)
             self.assertEqual(resp.status_code, 200)
             self.assertEqual(resp.headers.get("x-app-version"), version)
@@ -64,6 +64,12 @@ class TestWebVersioningAndPermanentBoxPacking(unittest.TestCase):
         h_resp = self.client.get("/api/health")
         self.assertEqual(h_resp.status_code, 200)
         self.assertEqual(h_resp.json().get("app_version"), data["version"])
+        self.assertEqual(h_resp.headers.get("x-app-version"), data["version"])
+        self.assertIn("X-App-Version", h_resp.headers.get("access-control-expose-headers", ""))
+
+        c_resp = self.client.get("/api/config")
+        self.assertEqual(c_resp.status_code, 200)
+        self.assertEqual(c_resp.headers.get("x-app-version"), data["version"])
 
     def test_03_static_asset_cache_headers_etag_and_traversal(self):
         info = main._get_web_version_info()
@@ -167,8 +173,12 @@ class TestWebVersioningAndPermanentBoxPacking(unittest.TestCase):
         self.assertRegex(html, r"case 'Packing':\s*return 'Box';")
         self.assertIn("d['packing'] = 'Box';", html)
         self.assertIn("setVal('edit_packing', 'Box');", html)
-        self.assertIn("id=\"appVersionBadge\"", html)
-        self.assertIn("id=\"appUpdateBanner\"", html)
+        self.assertIn('id="appVersionBadge"', html)
+        self.assertIn('id="appUpdateBanner"', html)
+        self.assertIn("pageshow", html)
+        self.assertIn("bnf_reloaded_for_version", html)
+        self.assertIn("resp.headers.get('X-App-Version')", html)
+        self.assertIn("isSafeToAutoReload", html)
 
         # Validate the newly added inline versioning script parses cleanly with Node
         scripts = re.findall(r"<script>\s*([\s\S]*?)\s*</script>", html)
