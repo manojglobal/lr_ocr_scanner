@@ -4259,8 +4259,10 @@ async def extract_handwriting(
                     response_mime_type="application/json",
                     response_schema=_to_gemini_compatible_schema(GeminiOCRResponse),
                     temperature=0.0,
+                    max_output_tokens=8192,
                 ),
                 safety_settings=SAFETY_SETTINGS,
+                request_options={"timeout": 45},
             )
 
         payload_bytes = sum(

@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+import time
 import uuid
 from datetime import datetime
 from typing import Any, Awaitable, Callable
@@ -38,7 +39,7 @@ class MultiLrGroupingResponse(BaseModel):
 
 
 class PageTriageItem(BaseModel):
-    page: int
+    page: str
     is_consignment_note: bool = False
     is_new_lr_start: bool = False
     lr_number: str = ""
@@ -166,6 +167,47 @@ def _strip_json_fences(raw_txt: str) -> str:
     return txt.strip()
 
 
+def _safe_parse_json(raw_txt: str) -> Any:
+    """Parses JSON safely without crashing on runaway giant integer tokens."""
+    return json.loads(
+        _strip_json_fences(raw_txt),
+        parse_int=lambda s: int(s) if len(s) <= 6 else -1,
+    )
+
+
+def _extract_page_index(raw_page: Any, n_pages: int) -> int | None:
+    """Parses a 1-based page number from str/int safely into a 0-based index."""
+    if isinstance(raw_page, bool) or raw_page is None:
+        return None
+    if isinstance(raw_page, int):
+        p_num = raw_page
+    else:
+        m = re.fullmatch(r"\s*(?:page\s*)?(\d{1,3})\s*", str(raw_page), re.IGNORECASE)
+        if not m:
+            return None
+        p_num = int(m.group(1))
+    p_idx = p_num - 1
+    return p_idx if 0 <= p_idx < n_pages else None
+
+
+def _get_resp_diag(resp: Any) -> str:
+    finish = "unknown"
+    out_tok = None
+    try:
+        cands = getattr(resp, "candidates", None) or []
+        if cands:
+            finish = str(getattr(cands[0], "finish_reason", "unknown"))
+    except Exception:
+        pass
+    try:
+        um = getattr(resp, "usage_metadata", None)
+        if um is not None:
+            out_tok = getattr(um, "candidates_token_count", None)
+    except Exception:
+        pass
+    return f"finish_reason={finish} output_tokens={out_tok}"
+
+
 def triage_pdf_lr_groups_gemini(
     *,
     model: Any,
@@ -193,7 +235,7 @@ def triage_pdf_lr_groups_gemini(
             "one or MULTIPLE distinct LR / Consignment Note (Bilty) documents.\n"
             f"Total pages: {n_pages} (1-based: 1..{n_pages}).\n\n"
             "For EVERY page, return:\n"
-            "- page: 1-based page number.\n"
+            "- page: 1-based page number as a short numeric string (e.g. '1', '2', ..., up to '" + str(n_pages) + "').\n"
             "- is_consignment_note: true ONLY if this page is an LR / Bilty / Consignment Note / G.R. "
             "(false for Tax Invoices, E-Way Bills, packing lists, RC/DL/PAN, gate passes, blank/back pages).\n"
             "- is_new_lr_start: true if this page starts a NEW distinct LR / Consignment Note "
@@ -215,6 +257,7 @@ def triage_pdf_lr_groups_gemini(
         parts.append(f"--- Page {idx + 1} ({lbl}) ---{snippet}")
         parts.append({"mime_type": "image/jpeg", "data": p_bytes})
 
+    t_start = time.monotonic()
     try:
         resp = model.generate_content(
             parts,
@@ -222,26 +265,30 @@ def triage_pdf_lr_groups_gemini(
                 response_mime_type="application/json",
                 response_schema=to_gemini_schema_fn(MultiLrTriageResponse),
                 temperature=0.0,
+                max_output_tokens=1024,
             ),
             safety_settings=safety_settings,
+            request_options={"timeout": 20},
         )
-        parsed = json.loads(_strip_json_fences(resp.text or ""))
+        elapsed_s = time.monotonic() - t_start
+        diag_str = _get_resp_diag(resp)
+        parsed = _safe_parse_json(resp.text or "")
         raw_pages = parsed.get("pages") if isinstance(parsed, dict) else None
         if not isinstance(raw_pages, list) or not raw_pages:
+            print(f"[Multi-LR Triage] Empty/invalid response (duration={elapsed_s:.2f}s {diag_str}); falling back.")
             return None
+        print(f"[Multi-LR Triage] OK duration={elapsed_s:.2f}s pages={len(raw_pages)}/{n_pages} {diag_str}")
     except Exception as exc:
-        print(f"[Multi-LR Triage] Notice: triage failed, falling back to single-call path: {exc}")
+        elapsed_s = time.monotonic() - t_start
+        print(f"[Multi-LR Triage] Notice: triage failed (duration={elapsed_s:.2f}s), falling back to single-call path: {exc}")
         return None
 
     page_info: dict[int, dict[str, Any]] = {}
     for entry in raw_pages:
         if not isinstance(entry, dict):
             continue
-        try:
-            p_idx = int(entry.get("page")) - 1
-        except (TypeError, ValueError):
-            continue
-        if 0 <= p_idx < n_pages and p_idx not in page_info:
+        p_idx = _extract_page_index(entry.get("page"), n_pages)
+        if p_idx is not None and p_idx not in page_info:
             page_info[p_idx] = entry
 
     if not page_info:
@@ -343,6 +390,7 @@ def detect_lr_page_groups_gemini(
         parts.append(f"--- Page {idx + 1} ({lbl}) ---{snippet}")
         parts.append({"mime_type": "image/jpeg", "data": p_bytes})
 
+    t_start = time.monotonic()
     try:
         resp = model.generate_content(
             parts,
@@ -350,22 +398,18 @@ def detect_lr_page_groups_gemini(
                 response_mime_type="application/json",
                 response_schema=to_gemini_schema_fn(MultiLrGroupingResponse),
                 temperature=0.0,
+                max_output_tokens=1024,
             ),
             safety_settings=safety_settings,
+            request_options={"timeout": 25},
         )
-        raw_txt = (resp.text or "").strip()
-        if raw_txt.startswith("```json"):
-            raw_txt = raw_txt[7:]
-        if raw_txt.startswith("```"):
-            raw_txt = raw_txt[3:]
-        if raw_txt.endswith("```"):
-            raw_txt = raw_txt[:-3]
-        parsed = json.loads(raw_txt.strip())
+        parsed = _safe_parse_json(resp.text or "")
         raw_groups = parsed.get("groups") if isinstance(parsed, dict) else None
         if not isinstance(raw_groups, list):
             return []
+        print(f"[Multi-LR Grouping] OK duration={time.monotonic() - t_start:.2f}s groups={len(raw_groups)} {_get_resp_diag(resp)}")
     except Exception as exc:
-        print(f"[Multi-LR Grouping] Notice: grouping failed: {exc}")
+        print(f"[Multi-LR Grouping] Notice: grouping failed (duration={time.monotonic() - t_start:.2f}s): {exc}")
         return []
 
     merged_by_lr: dict[str, dict[str, Any]] = {}

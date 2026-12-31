@@ -41,15 +41,19 @@ class _FakeModel:
     def __init__(self, responses: list[object]):
         self._responses = list(responses)
         self.calls: list[list[object]] = []
+        self.configs: list[object] = []
+        self.request_options: list[object] = []
 
-    def generate_content(self, parts, generation_config=None, safety_settings=None):
+    def generate_content(self, parts, generation_config=None, safety_settings=None, request_options=None):
         self.calls.append(list(parts))
+        self.configs.append(generation_config)
+        self.request_options.append(request_options)
         if not self._responses:
             raise RuntimeError("No fake response queued")
         item = self._responses.pop(0)
         if isinstance(item, Exception):
             raise item
-        return SimpleNamespace(text=json.dumps(item))
+        return SimpleNamespace(text=item if isinstance(item, str) else json.dumps(item))
 
 
 class TestOptimalMultiLrSplitting(unittest.TestCase):
@@ -139,6 +143,27 @@ class TestOptimalMultiLrSplitting(unittest.TestCase):
             clean_grno_fn=main._clean_grno,
         )
         self.assertIsNone(res)
+
+        # Runaway 65,504-digit unquoted integer must NOT raise ValueError and must safely skip invalid page
+        giant_json = '{"pages": [{"page": ' + ('1' * 65504) + ', "is_consignment_note": true}]}'
+        fake_giant = _FakeModel([giant_json])
+        res_giant = multi_lr_service.triage_pdf_lr_groups_gemini(
+            model=fake_giant,
+            thumbnail_bytes_list=[b"img", b"img"],
+            page_labels=["Page 1", "Page 2"],
+            page_texts=["", ""],
+            safety_settings={},
+            to_gemini_schema_fn=main._to_gemini_compatible_schema,
+            normalize_lr_fn=main._normalize_lr_candidate,
+            clean_grno_fn=main._clean_grno,
+        )
+        self.assertIsNone(res_giant)
+        self.assertEqual(fake_giant.configs[0].max_output_tokens, 1024)
+        self.assertEqual(fake_giant.request_options[0], {"timeout": 20})
+        self.assertEqual(
+            main._to_gemini_compatible_schema(multi_lr_service.MultiLrTriageResponse)["properties"]["pages"]["items"]["properties"]["page"]["type"],
+            "string",
+        )
 
     def test_04_process_multi_lr_uses_precomputed_groups_in_parallel_and_keeps_order(self):
         pdf_bytes = _make_pdf(["p1", "p2", "p3", "p4"])
@@ -255,7 +280,7 @@ class TestOptimalMultiLrSplitting(unittest.TestCase):
             def __init__(self, _name):
                 pass
 
-            def generate_content(self, parts, generation_config=None, safety_settings=None):
+            def generate_content(self, parts, generation_config=None, safety_settings=None, request_options=None):
                 joined = " ".join(p for p in parts if isinstance(p, str))
                 if "TASK: Classify each page" in joined:
                     model_calls.append("triage")
